@@ -279,6 +279,7 @@ int gte_sxp(int s, double out[3]) {
     for (int k = 0; k < 3; k++) out[k] = SXP[s][k];
     return 1;
 }
+int16_t *gte_rot(void) { return &RT[0][0]; }   /* rotation matrix (hooks.c: Stu's stretched shins) */
 int32_t gte_ws_x(int32_t x) { return opt.widescreen ? (int32_t)((int64_t)x * ws_num / ws_den) : x; }
 /* inverse of the squeeze (4/3), for models that must keep their 4:3 screen position (hooks.c 8003f934) */
 int64_t ws_hud_num(void) { return ws_den; }
@@ -364,7 +365,8 @@ static void rtp(int i, int last) {
     if (dv && gte_dcls == DCLS_OBJ) {   /* model id (object sort fix): one model = one rotation + translation */
         uint32_t h = (uint32_t)TR[0] * 73856093u ^ (uint32_t)TR[1] * 19349663u ^ (uint32_t)TR[2] * 83492791u;
         for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) h = h * 31u + (uint32_t)(uint16_t)RT[a][b];
-        subpx_cur_oid = (1 + (h ^ h >> 16) % 4095u) | gte_oid_bits;
+        subpx_cur_oid = (gte_oid_fixed ? gte_oid_fixed : 1 + (h ^ h >> 16) % 4090u) | gte_oid_bits;   /* fixed: one id for
+                                                                                   every bone of a posed parent (hooks.c, 4092..4095) or Stu's crate (4091); hashed ids stay below */
     }
     if (precise || dv)
         subpx_put(((uint32_t)(uint16_t)sy << 16) | (uint16_t)sx, precise, (int)floor(fxp * 256.0 + 0.5),

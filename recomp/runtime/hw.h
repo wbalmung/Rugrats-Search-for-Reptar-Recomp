@@ -41,6 +41,7 @@ uint32_t gpu_stat(void);
 void gpu_vblank(void);
 /* sub-pixel vertices: the GTE records the fraction it drops from each projected X/Y, keyed by the packed
    SXY word the game copies into GPU packets; the GPU looks vertex words up for hi-res drawing */
+int16_t *gte_rot(void);                                /* GTE rotation matrix RT[3][3] (row major, 4.12) */
 int32_t gte_ws_x(int32_t x);                          /* widescreen squeeze of a camera-space x */
 /* also the vertex depth for the hi-res depth check (iz = 4096 / camera z, < 0 = none) and its kind (gte_dcls) */
 void subpx_put(uint32_t sxy, int has_fx, int fx, int fy, float iz, int cls); /* fractions in 1/256 pixel */
@@ -72,6 +73,7 @@ void gpu_glass_flush(void);                            /* draws the held-back gl
 #define OID_MASK 0x1FFFu                               /* the part stored with object depth and compared */
 int gpu_propsort(void);                                /* still props hide each other's faces behind them (gpu.c) */
 extern unsigned gte_oid_bits;                          /* OID_ACTOR / OID_STATIC of the object being drawn (hooks.c) */
+extern unsigned gte_oid_fixed;                         /* != 0: model id for every point of the object being drawn (hooks.c, posed parents) */
 int subpx_oid(uint32_t sxy);                           /* model id of the object point(s) on that pixel, 0 = none / mixed */
 extern uint16_t vram[512 * 1024];
 void gpu_set_scale(int s);          /* internal resolution 1..4 (shadow VRAM, see gpu.c) */

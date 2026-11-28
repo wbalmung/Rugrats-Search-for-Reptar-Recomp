@@ -139,6 +139,34 @@ float gpu_objsort_k(void) {   /* (room gap - object gap) / 4096 */
     }
     return k;
 }
+/* Posed parents (hooks.c: Grandpa, DiDi, Stu in the hub; 2026-11-26, user: Stu's thigh texture flickered while the
+   camera moved). They get one model id each (4093..4095, gte_oid_fixed) and their own object gap
+   (RUGRATS_POSEDGAP, default 2 camera units instead of 24): their bent legs put thigh, knee and shin faces within a
+   few units of each other, and with the 24-unit gap those kept the game's per-face order, which changes as the
+   camera moves. A small gap sorts them by their true depth. */
+float gpu_posed_k(void) {
+    static float k = -1;
+    if (k < 0) {
+        const char *e = getenv("RUGRATS_POSEDGAP");
+        float og = e ? (float)atof(e) : 2.0f;
+        k = gpu_depth_k() - og / 4096.0f;
+        if (k < 0) k = 0;
+    }
+    return k;
+}
+/* Stu's legs (hooks.c, bones 1 2 3 5 6 7 = id 4092) are hidden behind his body (4093: hips / shorts, torso) even when
+   up to this many camera units in front of it: his bent pose pushes the thigh ends and shin tops out through the
+   shorts, and the user wants the shorts shown there (2026-11-26). The margin pushes the leg pixel FARTHER (k is
+   reduced; the first version added it, which made hiding less likely). 400 also hid the near thigh's top behind
+   the hips seen through it; 100 is enough for the joint. Same constant in the D3D11 shader (lowhid). */
+#define POSED_LOW_GAP 100.0f
+/* ...and behind Stu's crate (hooks.c gives it id 4091 and the posed parents' small gap) where it is nearer by true
+   depth: the game drew his shins after the crate, over its near side, from cameras behind him (2026-11-28). */
+#define POSED_CRATE_GAP 2.0f
+static inline float objsort_store_id(float iz, unsigned id) {   /* depth value a DM_TW pixel of model id stores */
+    float k = iz * ((id & 0xFFFu) >= 4091u ? gpu_posed_k() : gpu_objsort_k());
+    return k >= 0.99f ? 1e29f : iz / (1.0f - k);
+}
 static inline float objsort_store(float iz) {   /* depth value a DM_TW pixel stores */
     float k = iz * gpu_objsort_k();
     return k >= 0.99f ? 1e29f : iz / (1.0f - k);
@@ -1324,6 +1352,12 @@ static void tri_t(const St *st, const Tgt *T, int band, int nb, Vtx a, Vtx b, Vt
                 if (zrow[x] > 0 && depth_reach((float)fz) < zrow[x]) continue;
                 /* behind a nearer face of the same model (objsort) */
                 const unsigned myid = (unsigned)a.oid & OID_MASK;
+                if ((myid & 0xFFFu) == 4092u && ozrow[x] > 0) {   /* posed low part behind his body / his crate */
+                    const unsigned lo = oz_id(ozrow[x]) & 0xFFFu;
+                    const float g = lo == 4093u ? POSED_LOW_GAP : lo == 4091u ? POSED_CRATE_GAP : -1.0f;
+                    const float kl = (float)fz * (gpu_depth_k() - g / 4096.0f);   /* < 0: pushed farther */
+                    if (g >= 0 && kl < 0.999f && (float)fz / (1.0f - kl) < ozrow[x]) continue;
+                }
                 if (ozrow[x] > 0 && depth_reach((float)fz) < ozrow[x]) {
                     const unsigned oi = oz_id(ozrow[x]);
                     if (myid && (oi == myid || (oi == (myid | OID_ACTOR) && gpu_propsort()))) continue;   /* own model (a still
@@ -1337,7 +1371,7 @@ static void tri_t(const St *st, const Tgt *T, int band, int nb, Vtx a, Vtx b, Vt
                 }
                 if (dm == DM_TW) {
                     const unsigned st_bit = myid && ((unsigned)a.oid & OID_STATIC) && gpu_propsort() ? OID_ACTOR : 0;
-                    float zs = oz_pack(objsort_store((float)fz), myid | st_bit);
+                    float zs = oz_pack(objsort_store_id((float)fz, myid), myid | st_bit);
                     if (zs > ozrow[x]) ozrow[x] = zs;
                 }
             }
@@ -2469,6 +2503,12 @@ static void clamp_draw(const Vtx *const src[3], const double P[3][3], const doub
         w->r = (int)lround(q->r); w->g = (int)lround(q->g); w->b = (int)lround(q->b);
         w->iz = w->izn = (float)(4096.0 / q->p[2]);
         w->pw = textured && opt.perspective ? w->iz : 0;
+        /* Unclassified (HTEST: no room / object id at its pinned corners) but drawn from true points, so its depth is
+           known: test it like an object face (2026-11-28, user: the desk's near side, a corner pinned at -1024, drew
+           as a thin purple wedge through Stu's back although ~1000 units behind him). RUGRATS_CLAMPTEST=0 = off. */
+        {   static int ct = -1;
+            if (ct < 0) { const char *e = getenv("RUGRATS_CLAMPTEST"); ct = e ? atoi(e) != 0 : 1; }
+            if (ct && opt.depthfix && w->dm == DM_HTEST) { w->dm = DM_TEST; w->oid = (int)OID_GLASS; } }   /* GLASS bit: behind any stored model pixel */
         if (w->iz > zmax) zmax = w->iz;
     }
     if (centre_guard)   /* the view centre and 60 lines below it (the player), as bigtri's rule */

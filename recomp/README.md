@@ -350,7 +350,11 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   1..4095, kept per pixel in the sub-pixel table, up to four models per pixel since boxes touch the shelf and each
   other and an animated model like Tommy's head can add more; extra ones are dropped; a polygon takes the one model all its corners share, none if two or none); the stored depth
   carries it in its 13 lowest mantissa bits. Different models (a clerk running past a stand, Tommy's limbs, shadows)
-  keep the game's order: hiding across models showed faces the game paints over (pie gallery). **Props in front of
+  keep the game's order: hiding across models showed faces the game paints over (pie gallery). A face with a corner
+  pinned at the GTE's screen limit and no model id (drawn from its true 3D points) is depth-tested and hidden behind
+  any stored model pixel (`RUGRATS_CLAMPTEST=0` = off; the hub desk's near side drew as a purple wedge through Stu).
+  Stu's crate is drawn the same way (hidden behind any nearer model pixel), so its top no longer paints over his back
+  and seat where the game sorts it after him (`RUGRATS_BOXBEHIND=0` = off). It also gets a fixed model id (4091), and Stu's legs drawn after it are hidden where it is nearer by true depth, so his shins hanging in front of it no longer paint over its near side from behind (`RUGRATS_LEGCRATE=0` = off). **Props in front of
   props** (2026-11-20, `RUGRATS_PROPSORT=0` = off): two props that stand still (see below, `OID_STATIC`) may hide each
   other: a still prop's pixel is stored with the character bit, so a later face of another still prop clearly behind
   it (object gap; faces seen from above also the floor gap) is hidden, as behind a character. In the laundry room
@@ -1043,9 +1047,32 @@ cutscene runs. His eyes are shut too: character eye strips are TIMs on the disc 
 open / shut / half) and a per-level mask (table `0x800B91A0`, loader `80074b9c`) says which ones a level loads; the
 house leaves out Grandpa's (`GREYES.TIM`, bit 0x40), so its VRAM only has the open eyes. With the option on, the
 house's mask gets that bit (the game loads and frees the 1.6 KB strip itself) and the shut frame is uploaded through
-the game's `80075304(13, 1)` once per visit; a streamed cutscene puts the open frame back. A save state made in the
-house by an older build has no strip: the eyes stay open until the house loads again. Debug: `RUGRATS_GRANDPALOG=1`; `RUGRATS_OBJLIST=<vblank>[,...]` (one value < 100 = every n*100
+the game's `80075304(13, 1)` once per visit; a streamed cutscene puts the open frame back. When no strip is loaded (a save state
+made in the house by an older build) the shut frame is read from the disc's `GREYES.TIM` and written to VRAM directly. Debug: `RUGRATS_GRANDPALOG=1`; `RUGRATS_OBJLIST=<vblank>[,...]` (one value < 100 = every n*100
 vblanks) logs every object in the room lists and the id table cutscenes use.
+
+DiDi at the sink, Stu at the computer (same option; hooks.c "Posed parents", `hooks_didi_frame`): DiDi (character
+id 0x10) and Stu (0xf) are parked out of sight by the front door like Grandpa. In house gameplay DiDi stands at the
+kitchen sink washing up and Stu sits on a basement crate typing at the computer: both use their standing idle (111
+poses) read once from `CINEPAK4.BIN` on the player's disc (streamed cutscene files interleave 4 streams; each data
+sector is a u32 stream id plus one packet in the `OPEN.BIN` layout), played forwards then backwards, with a pose added
+on top per bone (DiDi: leaned in, both hands in the basin, the right one circling; Stu: seated, hands on the keyboard,
+elbows tapping). The crate (prop 0x2d spawned at 16616,7521,-10291) is moved in front of the desk and 200 units down
+into the floor (Stu's seat reached below its top, so the top hid his seat at some camera angles); its collision is the
+object's, so it moves too (Tommy can still climb it). `RUGRATS_STUBOXY=<y>` (default 7721) sets the crate height.
+Stu's legs are drawn longer while he sits there (shins x1.8 so his shoes reach the floor, thighs x1.35 so his knees
+sit further out, hips x1.3 front to back so his seat shows past the jacket hem from above): only during his draw, by scaling the leg bones' length offsets and the GTE matrix of the leg meshes,
+so game data, states and cutscenes never see it. `RUGRATS_STUSHIN=<x>` / `RUGRATS_STUTHIGH=<x>` (1 = off), `RUGRATS_STUHIPS=<axis>,<x>`. No collision of their own. The computer on the desk is lifted 70 units so the desk
+top no longer paints over the keyboard's front rows from close by (the original does that too). Drawing: each bone of
+a character gets its own model id, so the model sort fix never sorted a posed parent's limbs against each other and
+Stu's bent legs flickered as the camera turned; all points of Grandpa, DiDi and Stu now share one id
+(`gte_oid_fixed`, set in `dcls_run`; `RUGRATS_POSEDSORT=0` = off), while other models keep the game's order. Their
+own faces use a 2-unit gap instead of 24 (`RUGRATS_POSEDGAP`), and Stu's legs (bones 1 2 3 5 6 7, id 4092, switched
+per part in the model draw hook `80010000`) are hidden behind his body (id 4093) even up to 100 units in front of it
+(`POSED_LOW_GAP`, `RUGRATS_POSEDLOW=0` = off), so his shorts show over the bent knees. Debug: `RUGRATS_STUHIDE=<bone>,...`
+skips drawing those parts. Debug per character (prefix `DIDI` /
+`STU`): `RUGRATS_<p>=0/1`, `<p>LOG`, `<p>POS=x,y,z[,yaw]`, `<p>ROT=bone:ax,ay,az[:amx,amy,amz[:phase]];...` (replaces
+the pose), `<p>HZ`, `<p>CLIP`, `<p>ID`; `RUGRATS_OBJMOVE=<hex obj>,x,y,z` (header comment in hooks.c).
 
 Disable Stage Timers (Enhancements page, ini `[game] no_timers`: 0 Off = default = original, 1 On;
 `RUGRATS_NOTIMERS`). The game has one stage clock (gp+0x5b0, 1/300 s ticks, counted down by `8007f5a8`); when it

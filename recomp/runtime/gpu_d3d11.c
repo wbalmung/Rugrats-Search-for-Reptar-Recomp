@@ -92,15 +92,28 @@ static const char hw_src[] =
        with bit 12 like a character's, so a later still prop face of another model clearly behind it is hidden like
        one behind a character; its own model still matches (id | 0x1000) */
     "#define SAME(oi, id) ((id) != 0u && ((oi) == (id) || (cf2.z != 0u && (oi) == ((id) | 0x1000u))))\n"
+    /* posed parents (hooks.c, model ids 4093..4095): stored with their own small gap (cf2.w = gpu_posed_k) */
+    "float OZK(P i) { return ((i.a.z >> 16) & 0xFFFu) >= 4091u ? asfloat(cf2.w) : asfloat(cfg.w); }\n"
     "uint OZID(P i) { uint id = (i.a.z >> 16) & 0x1FFFu;\n"
     "  return id | (cf2.z != 0u && id != 0u && (i.a.z & 0x20000000u) != 0u ? 0x1000u : 0u); }\n"
     /* MSAA: the oz readers shade once per pixel and test oz for every sample, writing the passing samples as
        SV_Coverage (ANDed with the raster coverage by the hardware). They used to run per sample (SV_SampleIndex),
        which made 4x MSAA shade objects and most room pixels 4 times: 9x + 4x MSAA 4.3 -> ~3 ms GPU (goose level,
        2026-11-15). Depth tests use the pixel centre's depth, like every other MS shader. */
+    /* posed parent low parts (hooks.c: Stu's legs, id 4092) are hidden behind his body (4093) even when up to 100
+       camera units in front of it (gpu.c POSED_LOW_GAP; 0.0244 = 100 / 4096) */
+    /* ...and behind Stu's crate (id 4091) where it is nearer by true depth (gpu.c POSED_CRATE_GAP; 2 / 4096) */
+    "bool lowhid(float iz, uint id, float o) {\n"
+    "  if ((id & 0xFFFu) != 4092u || o <= 0) return false;\n"
+    "  uint lo = asuint(o) & 0xFFFu;\n"
+    "  float g = lo == 4093u ? 0.0244140625 : lo == 4091u ? 0.00048828125 : -1.0;\n"
+    "  float k = iz * (asfloat(cfg.z) - g);\n"
+    "  return g >= 0 && k < 0.999 && iz / (1.0 - k) < o;\n"
+    "}\n"
     "bool ohid(P i, float o) {\n"
     "  float iz = i.p.z * 64.0, k = iz * asfloat(cfg.z);\n"
     "  uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;\n"
+    "  if (lowhid(iz, id, o)) return true;\n"
     "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&\n"
     "      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
     "       (oi != 0u && (i.a.z & 0x80000000u) != 0u))) {\n"
@@ -126,6 +139,7 @@ static const char hw_src[] =
     /* model id: faces of the same model hide each other; a character's pixel (bit 12, OID_ACTOR) also hides faces
        of still props (flag bit 29 = OID_STATIC of the polygon, gpu.c exec_poly) */
     "  uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;\n"
+    "  if (lowhid(iz, id, o)) discard;\n"
     "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&\n"
     "      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
     /* glass drawn at the end of the list (bit 31, OID_GLASS, gpu.c glass_q): behind ANY stored model pixel */
@@ -142,7 +156,7 @@ static const char hw_src[] =
     "struct OZ { float o : SV_Target0; float d : SV_Depth; };\n"
     "OZ ps_ow(P i) {\n"
     "  OT t = ps_test(i); OZ z; z.d = t.d;\n"
-    "  float iz = i.p.z * 64.0, k = iz * asfloat(cfg.w);\n"
+    "  float iz = i.p.z * 64.0, k = iz * OZK(i);\n"
     "  z.o = asfloat((asuint(k >= 0.99 ? 1e29 : iz / (1.0 - k)) & ~0x1FFFu) | OZID(i));\n"
     "  return z;\n"
     "}\n"
@@ -217,7 +231,7 @@ static const char hw_src[] =
     "O ps_toe(P i) { O t = shade(i); if (ohid(i, OZL(i.p.xy, 0u))) discard; return t; }\n"
     "#endif\n"
     "float ps_owe(P i) : SV_Target0 {\n"
-    "  O t = shade(i); float iz = i.p.z * 64.0, k = iz * asfloat(cfg.w);\n"
+    "  O t = shade(i); float iz = i.p.z * 64.0, k = iz * OZK(i);\n"
     "  return asfloat((asuint(k >= 0.99 ? 1e29 : iz / (1.0 - k)) & ~0x1FFFu) | OZID(i));\n"
     "}\n"
     "float ps_oce(P i) : SV_Target0 { O t = shade(i); return 0; }\n"
@@ -404,6 +418,7 @@ static ID3D11RenderTargetView *ortv;
 static ID3D11ShaderResourceView *osrv;
 float gpu_depth_k(void);                /* gpu.c: depth gap / 4096 */
 float gpu_objsort_k(void);              /* gpu.c: (room gap - object gap) / 4096 */
+float gpu_posed_k(void);               /* gpu.c: the same for posed parents (ids 4093..4095) */
 static ID3D11InputLayout *layout;
 static ID3D11Buffer *vb, *cb;
 static ID3D11BlendState *bs_dual, *bs_sub;
@@ -911,6 +926,7 @@ static void set_pass(int pass) {
     struct { float rt[4]; uint32_t cfg[4]; float ex[4]; uint32_t cf2[4]; } c = { { 2.0f / W, 2.0f / H, 1.0f / S, 0.5f / S }, { (uint32_t)S, (uint32_t)pass, 0, 0 },
                                                                  { gpu_room_obj_k(), 64.0f * S * gpu_depth_slope(), (float)gpu_room_obj_span(), gpu_floor_k() },
                                                                  { (uint32_t)(an > 1 ? an : 1), (uint32_t)aniso_show(), (uint32_t)gpu_propsort(), 0 } };
+    { float pk = gpu_posed_k(); memcpy(&c.cf2[3], &pk, 4); }
     float k = gpu_depth_k(), k2 = gpu_objsort_k();
     memcpy(&c.cfg[2], &k, 4);
     memcpy(&c.cfg[3], &k2, 4);

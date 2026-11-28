@@ -1271,6 +1271,8 @@ void hooks_state(StateIO *s) {
     hooks_egg_state(s);
     void hooks_grandpa_state(StateIO *s);
     hooks_grandpa_state(s);
+    void hooks_didi_state(StateIO *s);
+    hooks_didi_state(s);
     if (st_loading(s)) { void hooks_dmg_reset(void); hooks_dmg_reset(); }
 }
 
@@ -2698,6 +2700,8 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) tv_frame();      /* TV to Final Level: once per game frame, before the timers fire */
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
+    if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
+    if (!lbl_inside) { void hooks_objmove_frame(void); hooks_objmove_frame(); }
     if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame(); }   /* "Let There Be Light" Fixes (furniture) */
     if (lbl_inside || !opt.fixed_timestep) return 0;
     lbl_inside = 1;
@@ -2802,6 +2806,7 @@ uint32_t hooks_gap_fill(uint32_t col) {
 #define ACTOR_LIST_RA 0x80033a7cu
 #define ACTOR_STILL 10
 unsigned gte_oid_bits;
+unsigned gte_oid_fixed;
 int gte_obj_backface;
 int hooks_actor_front(void) {
     static int m = -1;
@@ -2826,6 +2831,7 @@ static int dcls_run(void (*fn)(void), int *inside, int cls) {
     int prev = gte_dcls;
     const unsigned prev_bits = gte_oid_bits;
     const int prev_bf = gte_obj_backface;
+    const unsigned prev_fixed = gte_oid_fixed;
     *inside = 1; gte_dcls = cls;
     if (cls == DCLS_OBJ) {
         const int m = hooks_actor_front();
@@ -2834,15 +2840,51 @@ static int dcls_run(void (*fn)(void), int *inside, int cls) {
         const int still = cpu.r[31] != ACTOR_LIST_RA && cpu.r[4] != RCAM_PLAYER ? prop_still(cpu.r[4]) : 0;
         occl_still_obj = still ? cpu.r[4] : 0;
         gte_oid_bits = !m ? 0 : actor ? OID_ACTOR : cpu.r[31] == ACTOR_LIST_RA ? 0 : (m == 2 || still) ? OID_STATIC : 0;
+        /* Posed parents (Hub World Enhancements: Grandpa, DiDi, Stu, 2026-11-26, user: Stu's thigh and shin polygons
+           flickered while the camera turned). Each bone has its own model id (the GTE hashes the matrix in use), so the
+           same-model sort fix never applied between the bent thigh, knee and shin faces and the game's per-face order,
+           which changes with the camera, decided. Now every point of such a character gets one id, so his own faces
+           hide those clearly behind them; other models keep the game's order (a first try that marked him a still prop
+           drew his thigh over the crate's near side). RUGRATS_POSEDSORT=0 = off. */
+        { int hooks_posed_obj(uint32_t obj);
+          const int pk = m && !actor && cpu.r[31] == ACTOR_LIST_RA ? hooks_posed_obj(cpu.r[4]) : 0;
+          gte_oid_fixed = pk ? 4092u + (unsigned)pk : 0;   /* 4093..4095: gpu.c gives them their own small gap */
+          /* and they are characters: still props (Stu's crate) drawn after them are hidden behind their pixels, as
+             behind the player (2026-11-28, user: the crate showed through Stu's back and seat from a close camera
+             behind him; the game's sort drew the crate top after him). RUGRATS_POSEDACTOR=0 = off. */
+          /* Stu's crate: the game's sort drew its top after Stu, over his back and seat (2026-11-28, user, close camera
+             behind him). Its faces get OID_GLASS = hidden behind any stored model pixel clearly nearer (true depth
+             order against every model). Marking Stu a character (OID_ACTOR) instead hatched his own and Grandpa's
+             faces. RUGRATS_BOXBEHIND=0 = off. */
+          extern uint32_t stu_box_obj;
+          static int bb = -1;
+          if (bb < 0) { const char *e = getenv("RUGRATS_BOXBEHIND"); bb = e ? atoi(e) != 0 : 1; }
+          /* It also gets the fixed model id 4091: Stu's legs (4092) drawn after it are hidden where it is nearer by
+             true depth (gpu.c POSED_CRATE_GAP; 2026-11-28, user: his shins hanging in front of the crate drew over
+             its near side from a camera behind him). RUGRATS_LEGCRATE=0 = off. */
+          static int lc = -1;
+          if (lc < 0) { const char *e = getenv("RUGRATS_LEGCRATE"); lc = e ? atoi(e) != 0 : 1; }
+          if (stu_box_obj && cpu.r[4] == stu_box_obj && cpu.r[31] != ACTOR_LIST_RA && mem_r32(0x800C5678u) == 1) {
+              if (bb) gte_oid_bits |= OID_GLASS;
+              if (lc) gte_oid_fixed = 4091u;
+          }
+          /* and Stu himself the same way (2026-11-28, user: turning the camera left, pieces of his shorts drew over the
+             crate and vanished again: the seat dips into the crate top, and faces the game sorted after the crate were
+             never tested against it). Both now meet along their true intersection. RUGRATS_STUBEHIND=0 = off. */
+          static int sbh = -1;
+          if (sbh < 0) { const char *e = getenv("RUGRATS_STUBEHIND"); sbh = e ? atoi(e) != 0 : 0; }
+          if (sbh && pk == 1) gte_oid_bits |= OID_GLASS; }
         /* Tree backs (2026-11-14, user, hedge maze): props (the prop list, not characters) get their back faces drawn
            in the gap-table levels, so flat tree cards seen from behind stay. RUGRATS_TREEBACK=0 = off. */
         static int tb = -1;
         if (tb < 0) { const char *e = getenv("RUGRATS_TREEBACK"); tb = e ? atoi(e) != 0 : 1; }
         gte_obj_backface = tb && cpu.r[31] != ACTOR_LIST_RA && cpu.r[4] != RCAM_PLAYER &&
                            (hooks_gap_level() || (hooks_backface_level() && gte_backface_frame == present_count));
+        { static int sb = -1; if (sb < 0) { const char *e = getenv("RUGRATS_STUBACK"); sb = e ? atoi(e) : 0; }
+          if (sb && gte_oid_fixed == 4093u) gte_obj_backface = 1; }
     }
     fn();                                   /* the original */
-    *inside = 0; gte_dcls = prev; gte_oid_bits = prev_bits; gte_obj_backface = prev_bf;
+    *inside = 0; gte_dcls = prev; gte_oid_bits = prev_bits; gte_obj_backface = prev_bf; gte_oid_fixed = prev_fixed;
     if (cls == DCLS_OBJ) occl_still_obj = 0;
     return 1;
 }
@@ -2926,9 +2968,45 @@ static int pair_panel(uint32_t m, int16_t lo[3], int16_t hi[3]) {
 }
 void f_80010000(void);
 static int obj_trace;   /* (declared again below; debug RUGRATS_OBJTRACE) */
+int hooks_posed_low_mesh(uint32_t mesh);
 int rt_hook_80010000(void) {
     static int in, on = -1, lg = -1;
     if (in) return 0;
+    /* posed parent part (character draw loop 8003205c, one call per skeleton slot): Stu's shins / feet get id 4092 */
+    if (cpu.r[31] == 0x80032348u && (gte_oid_fixed == 4093u || gte_oid_fixed == 4092u)) {
+        gte_oid_fixed = hooks_posed_low_mesh(cpu.r[4]) ? 4092u : 4093u;
+        int hooks_posed_hide_mesh(uint32_t mesh);
+        if (hooks_posed_hide_mesh(cpu.r[4])) return 1;   /* debug RUGRATS_STUHIDE */
+    }
+    {   /* debug RUGRATS_STUHANDLOG=<bone>: that part's GTE rotation (camera space) and mesh extents, once per frame */
+        static int hb = -2;
+        if (hb == -2) { const char *e = getenv("RUGRATS_STUHANDLOG"); hb = e ? atoi(e) : -1; }
+        uint32_t hooks_stu_bone_mesh(int bone);
+        if (hb >= 0 && cpu.r[31] == 0x80032348u && cpu.r[4] && cpu.r[4] == hooks_stu_bone_mesh(hb)) {
+            static uint32_t lastf;
+            if (present_count != lastf) {
+                lastf = present_count;
+                const int16_t *R = gte_rot();
+                const uint32_t m = cpu.r[4]; const int nv = (int16_t)mem_r16(m + 0x10); const uint32_t vp = mem_r32(m + 0x14);
+                int lo[3] = { 99999, 99999, 99999 }, hi[3] = { -99999, -99999, -99999 };
+                for (int i = 0; i < nv && i < 512; i++) for (int c = 0; c < 3; c++) {
+                    const int v = (int16_t)mem_r16(vp + i * 8u + c * 2u); if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; }
+                rt_logf("stuhand f%u bone %d R %d %d %d / %d %d %d / %d %d %d  verts %d x %d..%d y %d..%d z %d..%d\n", present_count, hb,
+                        R[0], R[1], R[2], R[3], R[4], R[5], R[6], R[7], R[8], nv, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+            }
+        }
+    }
+    {   /* Stu's shins drawn stretched along their length (hooks_stu_stretch) */
+        int hooks_stu_shin(uint32_t mesh, double *k, int *col);
+        double k; int col;
+        if (cpu.r[31] == 0x80032348u && hooks_stu_shin(cpu.r[4], &k, &col)) {
+            int16_t *R = gte_rot(), sv[3];
+            for (int i = 0; i < 3; i++) { sv[i] = R[i * 3 + col]; R[i * 3 + col] = (int16_t)lround(sv[i] * k); }
+            in = 1; f_80010000(); in = 0;
+            for (int i = 0; i < 3; i++) R[i * 3 + col] = sv[i];
+            return 1;
+        }
+    }
     if (on < 0) { const char *e = getenv("RUGRATS_PAIRCULL"); on = e ? atoi(e) != 0 : 1; }
     if (lg < 0) lg = getenv("RUGRATS_PAIRLOG") != NULL;
     const uint32_t m = cpu.r[4], obj = cpu.r[16];
@@ -3383,7 +3461,14 @@ int rt_hook_8003205c(void) {
     static int in;
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
-    return obj_draw(f_8003205c, &in, DCLS_OBJ);
+    if (in) return 0;
+    void hooks_stu_stretch(uint32_t obj, int on);
+    const uint32_t o = cpu.r[4];
+    hooks_stu_stretch(o, 1);                  /* Stu's longer shins: foot offsets only for this draw */
+    const int r = obj_draw(f_8003205c, &in, DCLS_OBJ);
+    if (!r) { in = 1; f_8003205c(); in = 0; }
+    hooks_stu_stretch(o, 0);
+    return 1;
 }
 /* Object near cull in widescreen (2026-11-14, user: kitchen counter cabinet popping at the left screen edge while
    turning the stick camera right). The object draw 80031b84 gets the object's camera-space centre z from 8001eb4c
@@ -4477,10 +4562,39 @@ int rt_hook_80074b9c(void) {
     return 0;
 }
 void f_80075304(void);
+void gpu_vram_patch(int x, int y, int w, int h, const uint16_t *px);
+/* Fallback when the game has no strip loaded (2026-11-28, user's save: hub mask 0x2b3b, strip pointer 0 - a state
+   chain that began before the eye fix, so the house loader never added bit 0x40): read GREYES.TIM straight from the
+   player's disc (LBA 128219, 1600 B: 4bpp, CLUT block 0x2c, image block 8 x 96 (header x,y 256,384; the game LoadImages it to 832,384) = frames 0 open / 1 shut /
+   2 half, 512 B each) and write that frame to VRAM 832,384 8x32 ourselves. Header checked; 0 = not found. */
+#define GPA_EYES_LBA 128219u
+static int gpa_eye_disc(int frame) {
+    static uint8_t sec[2352];
+    static int ok = 0;   /* 1 = sector read and checked, -1 = failed */
+    if (!ok) {
+        const uint8_t *d = sec + 24;
+        ok = cd_disc_read(GPA_EYES_LBA, sec) && cutp_r32(d, 0) == 0x10u && cutp_r32(d + 4, 0) == 0x08u &&
+             cutp_r32(d + 52, 0) == 0x60cu && cutp_r32(d + 56, 0) == (256u | 384u << 16) && cutp_r32(d + 60, 0) == (8u | 96u << 16) ? 1 : -1;
+        if (ok < 0) rt_logf("grandpa: GREYES.TIM not found at LBA %u\n", GPA_EYES_LBA);
+    }
+    if (ok < 0) return 0;
+    uint16_t px[8 * 32];
+    const uint8_t *f = sec + 24 + 64 + 512 * frame;
+    for (int i = 0; i < 8 * 32; i++) px[i] = (uint16_t)(f[2 * i] | f[2 * i + 1] << 8);
+    gpu_vram_patch(832, 384, 8, 32, px);
+    return 1;
+}
+static int gpa_eyes_disc;                  /* the shut frame came from the disc (no game strip) */
 static void gpa_shut_eyes(void) {
-    if (gpa_eyes || !(mem_r32(0x800C4C70u) & 0x40u) || !mem_r32(0x800C3E80u + 3548)) return;
+    if (gpa_eyes) return;
+    if (!(mem_r32(0x800C4C70u) & 0x40u) || !mem_r32(0x800C3E80u + 3548)) {
+        if (!gpa_eye_disc(1)) return;
+        gpa_eyes = gpa_eyes_disc = 1;
+        if (getenv("RUGRATS_GRANDPALOG")) rt_logf("grandpa: eyes shut from the disc (no strip loaded)\n");
+        return;
+    }
     gcall(0x80073f94u, f_80075304, 13, 1, 0, 0);
-    gpa_eyes = 1;
+    gpa_eyes = 1; gpa_eyes_disc = 0;
     if (getenv("RUGRATS_GRANDPALOG")) rt_logf("grandpa: eyes shut (GREYES frame 1 -> VRAM 832,384)\n");
 }
 /* a streamed cutscene starts (packet hook 8007412c): put the open frame back, as the hub had it, so an awake Grandpa
@@ -4488,7 +4602,8 @@ static void gpa_shut_eyes(void) {
 void hooks_grandpa_cut(void) {
     if (!gpa_eyes) return;
     gpa_eyes = 0;
-    if (mem_r32(0x800C5678u) != 1 || !(mem_r32(0x800C4C70u) & 0x40u) || !mem_r32(0x800C3E80u + 3548)) return;
+    if (mem_r32(0x800C5678u) != 1) return;
+    if (gpa_eyes_disc || !(mem_r32(0x800C4C70u) & 0x40u) || !mem_r32(0x800C3E80u + 3548)) { gpa_eye_disc(0); return; }
     uint32_t save[32];
     memcpy(save, cpu.r, sizeof save);
     gcall(0x80073f94u, f_80075304, 13, 0, 0, 0);
@@ -4505,6 +4620,7 @@ void hooks_grandpa_frame(void) {
     const uint32_t obj = gcall(0x80073c68u, f_800461f4, GPA_ID, 0, 0, 0);
     const uint32_t skel = obj ? mem_r32(obj + 0x154) : 0;
     if (!obj || mem_r8(obj + 0xa6) != 1 || !skel) { memcpy(cpu.r, save, sizeof cpu.r); return; }
+    { extern uint32_t gpa_obj_set(uint32_t); gpa_obj_set(obj); }
     gpa_shut_eyes();
     gpa_ticks +=mem_r32(0x800C3F1Cu);                         /* gp+156: this game frame's ticks */
     const int last = gpa_nf - 1;
@@ -4530,6 +4646,391 @@ void hooks_grandpa_frame(void) {
     memcpy(cpu.r, save, sizeof cpu.r);
 }
 void hooks_grandpa_state(StateIO *s) { ST(s, gpa_ticks); if (st_loading(s)) gpa_eyes = 0; }
+/* ---- Posed parents: DiDi at the kitchen sink, Stu at the basement computer (Hub World Enhancements, 2026-11-26, user)
+   DiDi = character id 0x10 (LP 3), Stu = 0xf (LP 0xa), 16 bones each; both are parked in room 0 by the front door in
+   the hub. With the option on, in db 1 gameplay each is placed every game frame (same path as Grandpa: Euler 0,
+   position + 8004a218 when not there yet, bone quaternions into the skeleton obj+0x154, 8002b240) with a standing idle
+   read once from the player's disc (CINEPAK4.BIN at LBA 35194, stream 1, packets 426..536 = 111 poses of the two of
+   them waiting in the house; streamed cutscene files interleave 4 streams, every data sector = u32 stream id + one
+   packet laid out as in OPEN.BIN), played forwards then backwards, plus a pose added on top (rot: rotations in each
+   bone's own frame, base + amp * wave, wave = sin for x / y, cos for z, at hz, phase in turns). Not during streamed
+   cutscenes. No collision of their own.
+   DiDi (25441,-471,18800, yaw 0 = facing the window) washes up: waist 9 x +30 leans her in, shoulders 10/13 keep the
+   upper arms above the counter edge (the right arm dipped through it at x -70 / swing 6), elbows 11/14 put both hands
+   in the basin, the right hand circles at 2.2 Hz. Axes (DiDi): shoulder x < 0 = forward, z toward the body = +z left
+   (10) / -z right (13); elbow x < 0 = bend; waist x > 0 = lean forward.
+   Stu (18385,7050,-12700, yaw 90 = facing the desk) sits on the basement box (moved, see stu_box) typing: hips 1/5
+   x -85 (thighs forward), knees 2/6 x +85 (shins down, feet under the desk), waist +20, shoulders 10/13 (-45,0,+-35),
+   elbows: far arm 11 bends on y (-55), near arm 14 on x (-55) (Stu's two elbows differ), both tap at 4 Hz in turn; head 16 y -40 faces the monitor (the idle looks off to the side). Hands (2026-11-26, user: flat,
+   thumbs in, right hand on the right of the keyboard, on top of the keys): left wrist 12 x +80; the right wrist's axes
+   differ (x bends it up / down: x +80 pushes it into the desk, x -80 = palm UP with the thumb out, which the user
+   caught), so 15 = entries y +80, z +90 in that order (palm down, fingers forward); right shoulder z -22 (was -35) moves that hand out to
+   the right end; right elbow 14 x -68 and left arm 10 (-55,0,40) + 11 y -35 keep both hands just on top of the keys.
+   Debug (prefix DIDI or STU): RUGRATS_<p>=0/1, <p>LOG=1, <p>ID=<hex>, <p>CLIP=lba,nsec,stream,f0,f1 (stream -1 =
+   OPEN.BIN layout), <p>POS=x,y,z[,yaw deg], <p>ROT=bone:ax,ay,az[:amx,amy,amz[:phase]];... (replaces the pose; "x" =
+   none), <p>HZ=<rate>. RUGRATS_OBJMOVE=<hex obj>,x,y,z[,ry] moves any object every game frame (tests). */
+#define PA_MAXF 256
+#define PA_MAXB 24
+typedef struct { int bone; double a[3], amp[3], ph; } PaRot;
+typedef struct {
+    const char *name, *env;                  /* log name, env prefix */
+    uint32_t id, lba, nsec; int stream, f0, f1;
+    int32_t pos[3]; double yaw, hz;
+    int nrot; PaRot rot[16];
+    int ok, nf, nb, lg, cfg; int32_t pos0[3]; uint8_t bi[PA_MAXB]; int16_t q[PA_MAXF][PA_MAXB][4];
+    uint32_t ticks;                          /* game ticks posed (saved in states) */
+    uint32_t obj;                            /* the object placed this visit (hooks_posed_obj), 0 = none */
+    uint32_t low[6];                         /* meshes of the legs (bones 1 2 3 5 6 7), drawn behind the rest */
+} PosedActor;
+static PosedActor pa_didi = { "didi", "DIDI", 0x10, 35194, 4512, 1, 426, 536, { 25441, -471, 18800 }, 0, 2.2, 5, {
+    {  9, {  30, 0,   0 }, { 1, 2, 0 }, 0.00 },     /* waist: leaning in over the counter, a little sway */
+    { 13, { -80, 0, -38 }, { 3, 0, 8 }, 0.00 },     /* right shoulder: upper arm over the counter edge, scrubbing */
+    { 14, { -50, 0,   0 }, { 6, 0, 0 }, 0.10 },     /* right elbow: forearm down into the basin */
+    { 10, { -80, 0,  38 }, { 2, 0, 2 }, 0.35 },     /* left shoulder: holding the dish, moves a little */
+    { 11, { -50, 0,   0 }, { 3, 0, 0 }, 0.45 },     /* left elbow */
+} };
+static PosedActor pa_stu = { "stu", "STU", 0xf, 35194, 4512, 1, 426, 536, { 18385, 7050, -12610 }, 90, 4.0, 13, {
+    {  1, { -85, 0,   0 }, { 0, 0, 0 }, 0.00 },     /* hips: thighs forward on the box */
+    {  5, { -85, 0,   0 }, { 0, 0, 0 }, 0.00 },
+    {  2, {  72, 0,   0 }, { 0, 0, 0 }, 0.00 },     /* knees: shins down, feet under the desk (left 85 -> 72, 2026-11-28, user:
+                                                       his left shin and foot clipped into the crate; now kicked forward) */
+    {  6, {  85, 0,   0 }, { 0, 0, 0 }, 0.00 },
+    {  9, {  20, 0,   0 }, { 0, 1, 0 }, 0.00 },     /* waist: leaning toward the screen */
+    { 16, {   0, -40, 0 }, { 0, 0, 0 }, 0.00 },     /* head: the idle looks off to his right; turned to the monitor */
+    { 10, { -63, 0,  40 }, { 0, 0, 0 }, 0.00 },     /* left shoulder: hand on the left half of the keyboard (-55 -> -63, 2026-11-28:
+                                                       both hands sat a little below the sloped key tops; keys drew over the fingers) */
+    { 11, {   0, -35, 0 }, { 0, 5, 0 }, 0.50 },     /* left elbow (bends on y): typing, hand resting on the keys */
+    { 12, {  80, 0,   0 }, { 0, 0, 0 }, 0.00 },     /* left wrist: flat, thumb inward (idle: hanging, palm forward) */
+    { 13, { -52, 0, -35 }, { 0, 0, 0 }, 0.00 },     /* right shoulder / elbow: hand on the right half of the keys, back from
+                                                       (shoulder -44 -> -52, same day: hands below the key tops) */
+    { 14, { -90, 0,   0 }, { 0, 0, 0 }, 0.00 },     /*   the tower that stands in front of the keyboard's right end (elbow -75 -> -90) */
+    { 15, { -14.4, -35.2, -3.6 }, { 0, 0, 0 }, 0.00 },  /* right wrist: hand flat on the keys, fingers toward the monitor turned
+                                                       50 deg inward (solvefor.py tilt 0 flip yaw -50: the flat hand is about as deep
+                                                       as the keyboard, pointed straight it reached over the far edge into the monitor) */
+    { 15, {   0, 0,   0 }, { 0, 0, 12 }, 0.00 },    /* tap: joint z = the hand's width axis -> fingers up / down */
+    /* Right hand, 2026-11-28 (user, three rounds: hand rocked sideways, then clipped into the keyboard). The old wrist
+       entries (x +40, y +80, z +90 + an x tap) were tuned by eye and partly while watching the LEFT hand. Now solved:
+       RUGRATS_STUHANDLOG=15 logs the hand mesh's GTE matrix (camera space) and extents. The mesh is a flat 9-vertex
+       card (fingers painted on, one-sided): local x = fingers (19..425), z = width, y = card normal (face = -y). The
+       joint's rotation axes are a MIRRORED frame of the mesh frame (det -1) and entries apply as Rx*Ry*Rz in it
+       (verified: predicted matrices of four combined angles to 0.003). Wrist angles above = the turn that maps the
+       measured matrix (freecam 15800,6050,-13700,0,0, no wrist entries) to fingers -> monitor, face up; re-solve if the
+       arm entries change (scratch solvefor.py, notes in HANDOFF). */
+} };
+static char *pa_getenv(const PosedActor *a, const char *suffix) {
+    char n[64]; snprintf(n, sizeof n, "RUGRATS_%s%s", a->env, suffix); return getenv(n);
+}
+static void pa_cfg(PosedActor *a) {
+    if (a->cfg) return;
+    a->cfg = 1;
+    const char *e;
+    if ((e = pa_getenv(a, "CLIP"))) sscanf(e, "%u,%u,%d,%d,%d", &a->lba, &a->nsec, &a->stream, &a->f0, &a->f1);
+    if ((e = pa_getenv(a, "ID"))) a->id = (uint32_t)strtoul(e, NULL, 16);
+    if ((e = pa_getenv(a, "POS"))) sscanf(e, "%d,%d,%d,%lf", &a->pos[0], &a->pos[1], &a->pos[2], &a->yaw);
+    a->lg = pa_getenv(a, "LOG") != NULL;
+    if ((e = pa_getenv(a, "ROT"))) {
+        a->nrot = 0;
+        while (*e && a->nrot < 16) {
+            PaRot *r = &a->rot[a->nrot];
+            int n = 0;
+            memset(r, 0, sizeof *r);
+            if (sscanf(e, "%d:%lf,%lf,%lf%n", &r->bone, &r->a[0], &r->a[1], &r->a[2], &n) < 4) break;
+            e += n;
+            if (*e == ':' && sscanf(e, ":%lf,%lf,%lf%n", &r->amp[0], &r->amp[1], &r->amp[2], &n) >= 3) e += n;
+            if (*e == ':' && sscanf(e, ":%lf%n", &r->ph, &n) >= 1) e += n;
+            a->nrot++;
+            if (*e == ';') e++; else break;
+        }
+    }
+    if ((e = pa_getenv(a, "HZ"))) a->hz = atof(e);
+}
+static int pa_load(PosedActor *a) {
+    if (a->ok) return a->ok > 0;
+    a->ok = -1;
+    pa_cfg(a);
+    static uint8_t sec[2352];
+    const int pre = a->stream >= 0 ? 4 : 0;
+    int want = a->f0;
+    for (uint32_t lba = a->lba; lba < a->lba + a->nsec && a->nf < PA_MAXF && want <= a->f1; lba++) {
+        if (!cd_disc_read(lba, sec)) break;
+        if (sec[18] != 0x08) continue;
+        if (pre && (int)cutp_r32(sec + 24, 0) != a->stream) continue;
+        const uint8_t *p = sec + 24 + pre;
+        const uint32_t w0 = cutp_r32(p, 0);
+        if (!w0 || w0 == 0xDDDDDDDDu || w0 == 0xF00DBABEu || w0 == 0xBABED00Du || (int)(w0 & 0xFFFF) != want) continue;
+        want++;
+        const uint32_t no = cutp_r32(p, 0x10) >> 26, nc = cutp_r32(p, 0x14) >> 26;
+        uint32_t o = 0x18 + no * 0x18;
+        for (uint32_t i = 0; i < nc && o + 0x10 <= 2048u - pre; i++) {
+            const uint32_t nb = p[o + 0xe];
+            if (o + 0x10 + nb * 8 > 2048u - pre) break;
+            if ((cutp_r32(p, o + 0xc) & 0xFFFF) == a->id) {
+                if (a->nf == 0) {
+                    if (!nb || nb > PA_MAXB) break;
+                    for (int k = 0; k < 3; k++) a->pos0[k] = (int32_t)cutp_r32(p, o + k * 4);
+                    a->nb = (int)nb;
+                    for (uint32_t b = 0; b < nb; b++) a->bi[b] = (uint8_t)(cutp_r32(p, o + 0x10 + b * 8) >> 26);
+                } else if ((int)nb != a->nb) break;
+                for (uint32_t b = 0; b < nb; b++) {
+                    int32_t q[4]; q_unpack(cutp_r32(p, o + 0x10 + b * 8), cutp_r32(p, o + 0x14 + b * 8), q);
+                    for (int k = 0; k < 4; k++) a->q[a->nf][b][k] = (int16_t)q[k];
+                }
+                a->nf++;
+                break;
+            }
+            o += 0x10 + nb * 8;
+        }
+    }
+    if (a->nf >= 2) a->ok = 1;
+    rt_logf("%s: %d poses (lba %u stream %d frames %d..%d id %x), %d bones, clip at %d %d %d\n", a->name, a->nf, a->lba,
+            a->stream, a->f0, a->f1, a->id, a->nb, a->pos0[0], a->pos0[1], a->pos0[2]);
+    return a->ok > 0;
+}
+static int pa_on(PosedActor *a) {
+    const char *e = pa_getenv(a, "");
+    return e ? atoi(e) != 0 : hubrooms_on();
+}
+/* r = a * b (x,y,z,w; 4096 = 1) */
+static void q_mul(const double a[4], const double b[4], double r[4]) {
+    r[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    r[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    r[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    r[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+/* unit quaternion (x,y,z,w, 1 = 1.0) for rotations about x, then y, then z (degrees) */
+static void q_euler(double ax, double ay, double az, double q[4]) {
+    const double d = 3.14159265358979 / 360.0;
+    const double qx[4] = { sin(ax * d), 0, 0, cos(ax * d) }, qy[4] = { 0, sin(ay * d), 0, cos(ay * d) }, qz[4] = { 0, 0, sin(az * d), cos(az * d) };
+    double t[4]; q_mul(qy, qx, t); q_mul(qz, t, q);
+}
+static void pa_frame(PosedActor *a) {
+    if (!pa_on(a) || !pa_load(a)) return;
+    uint32_t save[32];
+    memcpy(save, cpu.r, sizeof save);
+    const uint32_t obj = gcall(0x80073c68u, f_800461f4, a->id, 0, 0, 0);
+    const uint32_t skel = obj ? mem_r32(obj + 0x154) : 0;
+    if (!obj || mem_r8(obj + 0xa6) != 1 || !skel) { a->obj = 0; memcpy(cpu.r, save, sizeof cpu.r); return; }
+    a->obj = obj;
+    {   /* skeleton slot of bone b = byte skel+0x14+b; slot mesh = word skel + slot * 0x28 + 0x58 (draw loop 8003205c) */
+        static const uint8_t lb[6] = { 1, 2, 3, 5, 6, 7 };
+        for (int k = 0; k < 6; k++) {
+            const uint32_t sl = mem_r8(skel + 0x14 + lb[k]);
+            a->low[k] = sl == 0xff ? 0 : mem_r32(skel + sl * 0x28u + 0x58u);
+        }
+    }
+    a->ticks += mem_r32(0x800C3F1Cu);
+    const int last = a->nf - 1;
+    const double per = 2.0 * last, ph = fmod(a->ticks / 10.0, per);
+    const double u = ph > last ? per - ph : ph;
+    int i = (int)u; if (i >= last) i = last - 1;
+    const double t = u - i;
+    mem_w16(obj + 0x24, 0); mem_w16(obj + 0x26, 0); mem_w16(obj + 0x28, 0);
+    int moved = 0;
+    for (int k = 0; k < 3; k++) if ((int32_t)mem_r32(obj + 0x18 + k * 4) != a->pos[k]) { mem_w32(obj + 0x18 + k * 4, (uint32_t)a->pos[k]); moved = 1; }
+    if (moved) gcall(0x80074030u, f_8004a218, obj, 0, 0, 0);
+    for (int b = 0; b < a->nb; b++) {
+        const uint32_t slot = mem_r8(skel + 0x14 + a->bi[b]);
+        if (slot == 0xff) continue;
+        int32_t qa[4], qb[4], q[4];
+        for (int k = 0; k < 4; k++) { qa[k] = a->q[i][b][k]; qb[k] = a->q[i + 1][b][k]; }
+        q_blend(qa, qb, t, q);
+        if (a->bi[b] == 0 && a->yaw != 0) {   /* turn the whole body about the vertical axis */
+            const double h = a->yaw * 3.14159265358979 / 360.0;
+            const double y[4] = { 0, sin(h), 0, cos(h) }, v[4] = { q[0], q[1], q[2], q[3] };
+            double r[4]; q_mul(y, v, r);
+            for (int k = 0; k < 4; k++) q[k] = (int32_t)lround(r[k]);
+        }
+        for (int r = 0; r < a->nrot; r++) {
+            const PaRot *R = &a->rot[r];
+            if (R->bone != a->bi[b]) continue;
+            const double ang = 2 * 3.14159265358979 * (a->ticks / 300.0 * a->hz + R->ph), sn = sin(ang), cs = cos(ang);
+            double e[4], v[4] = { q[0], q[1], q[2], q[3] }, o[4];
+            q_euler(R->a[0] + R->amp[0] * sn, R->a[1] + R->amp[1] * sn, R->a[2] + R->amp[2] * cs, e);
+            q_mul(v, e, o);
+            for (int k = 0; k < 4; k++) q[k] = (int32_t)lround(o[k]);
+        }
+        for (int k = 0; k < 4; k++) mem_w32(skel + slot * 40u + 0x38u + k * 4, (uint32_t)q[k]);
+    }
+    gcall(0x800740fcu, f_8002b240, obj + 0x18, obj + 0x140, obj + 0x13c, obj + 0x8c);
+    mem_w32(obj + 0x148, mem_r32(obj + 0x13c));
+    if (a->lg) rt_logf("%s: obj %08x room %d pose %.2f\n", a->name, obj, (int8_t)mem_r8(obj + 0x3b), u);
+    if (a->lg) { static int once; if (!once++) for (int b = 0; b < 24; b++) { const uint32_t sl = mem_r8(skel + 0x14 + b); if (sl == 0xff) continue;
+        const uint32_t p = skel + 0x34 + sl * 40u; char t[300]; int n = 0;
+        for (int k = 0; k < 40; k += 4) n += snprintf(t + n, sizeof t - n, " %08x", mem_r32(p + k));
+        rt_logf("%s: bone %d slot %u:%s\n", a->name, b, sl, t); } }
+    memcpy(cpu.r, save, sizeof cpu.r);
+}
+/* Stu's box: the basement crate nearest the desk (prop id obj+150 = 0x2d, one of three, spawned at 16616,7521,-10291)
+   moves to 18385,7521,-12200 in front of the keyboard. Its collision is the object's (checked: Tommy hops onto it at a
+   moved spot), so nothing else needs moving. Found by id + spawn position in the room prop lists (room table
+   *0x800C4A8C, 0x70 per room, props +0x48: nodes {+4 next, +8 obj}); a state saved after the move already has it.
+   Also lowered 140 into the floor (y 7521 -> STU_BOX_Y, 2026-11-28, user: "butt cheek polygons" blink in as the camera
+   turns): Stu's seat (hips mesh, pose y 7050) reached ~150 below the crate top, so the crate top hid the cheeks and the
+   cut line blinked with the sort order. Lifting Stu instead would move his hands off the tuned keyboard pose. Probe:
+   RUGRATS_STUPOS y 6900 = whole seat, 6850 = gap under him. A state saved before this has the crate at y 7521: matched
+   by its desk position too. RUGRATS_STUBOXY=<y> (test). */
+#define STU_BOX_Y 7721   /* 7661 -> 7721 (2026-11-28, user: pieces of his shorts drew over the crate and vanished while the
+                            camera turned; the stretched seat still dipped ~60 into the crate top and the depth gaps are
+                            larger than that, so the seat now rests on the top instead: probe RUGRATS_STUPOS y +30 still
+                            showed teeth, +60 clean, no gap from the side) */
+uint32_t stu_box_obj;   /* the crate once found (dcls_run: drawn behind nearer model pixels) */
+static void stu_box(void) {
+    if (!pa_on(&pa_stu)) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu);
+    const int nrooms = (int)mem_r32(0x800C4A9Cu);
+    if (!tbl || nrooms <= 0 || nrooms > 128) return;
+    static int by = 0;
+    if (!by) { const char *e = getenv("RUGRATS_STUBOXY"); by = e ? atoi(e) : STU_BOX_Y; }
+    for (int r = 0; r < nrooms; r++) {
+        int g = 0;
+        for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+            const uint32_t o = mem_r32(nd + 8);
+            const int32_t y = o ? (int32_t)mem_r32(o + 0x1c) : 0;
+            if (!o || mem_r16(o + 150) != 0x2d || (y != 7521 && y != 7661 && y != by)) continue;   /* 7661: states from before 2026-11-28 noon */
+            const int32_t x = (int32_t)mem_r32(o + 0x18), z = (int32_t)mem_r32(o + 0x20);
+            if (!((x == 16616 && z == -10291 && y == 7521) || (x == 18385 && z == -12200))) continue;
+            stu_box_obj = o;
+            if (y == by && x == 18385) return;
+            mem_w32(o + 0x18, 18385u); mem_w32(o + 0x1c, (uint32_t)by); mem_w32(o + 0x20, (uint32_t)-12200);
+            if (pa_stu.lg) rt_logf("stu: box %08x (room %d) moved to the desk\n", o, r);
+            return;
+        }
+    }
+}
+/* Stu's computer lifted 70 units (2026-11-26, user: "part of the keyboard isn't rendering right" from the camera by
+   Stu's crate). The computer (monitor + keyboard + tower, prop 0x2b at 17389,6190,-14265) stands on the desk (prop 0x3a
+   at 17759,7440,-14354); the keyboard's front rows lie almost in the desk top, and from close by (only reachable from
+   the moved crate) the desk painted over them: the old exe without any of this does the same, hiding the desk shows the
+   whole keyboard. Moving the desk to the front of the room prop list changed nothing (the order comes from depth
+   sorting, and the prop-sort fix only hides a face more than its gap behind another prop). Lifting the computer by 70
+   (y 6190 -> 6120) puts the keys clearly above the desk; at eye level no gap shows. Same match rule as the crate. */
+static void stu_computer(void) {
+    if (!pa_on(&pa_stu)) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu);
+    const int nrooms = (int)mem_r32(0x800C4A9Cu);
+    if (!tbl || nrooms <= 0 || nrooms > 128) return;
+    for (int r = 0; r < nrooms; r++) {
+        int g = 0;
+        for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+            const uint32_t o = mem_r32(nd + 8);
+            if (!o || mem_r16(o + 150) != 0x2b || (int32_t)mem_r32(o + 0x18) != 17389 || (int32_t)mem_r32(o + 0x1c) != 6190 ||
+                (int32_t)mem_r32(o + 0x20) != -14265) continue;
+            mem_w32(o + 0x1c, 6120u);
+            if (pa_stu.lg) rt_logf("stu: computer %08x (room %d) lifted\n", o, r);
+            return;
+        }
+    }
+}
+void hooks_didi_frame(void) {   /* once per game frame (rt_hook_80072bf0) */
+    if (mem_r32(0x800C5678u) != 1 || hooks_cutscene_running()) return;
+    pa_frame(&pa_didi);
+    stu_box();
+    stu_computer();
+    pa_frame(&pa_stu);
+}
+static uint32_t gpa_obj;   /* Grandpa's object while he is placed (hooks_grandpa_frame) */
+int hooks_posed_hide_mesh(uint32_t mesh) {   /* debug: RUGRATS_STUHIDE=<bone>[,<bone>...] skips drawing those parts */
+    static int n = -1; static int b[8];
+    if (n < 0) { n = 0; const char *e = getenv("RUGRATS_STUHIDE"); while (e && *e && n < 8) { b[n++] = atoi(e); e = strchr(e, ','); if (e) e++; } }
+    const uint32_t skel = pa_stu.obj ? mem_r32(pa_stu.obj + 0x154) : 0;
+    for (int k = 0; k < n && skel; k++) {
+        const uint32_t sl = mem_r8(skel + 0x14 + (uint32_t)b[k]);
+        if (sl != 0xff && mem_r32(skel + sl * 0x28u + 0x58u) == mesh) return 1;
+    }
+    return 0;
+}
+int hooks_posed_low_mesh(uint32_t mesh) {   /* rt_hook_80010000: a lower-leg / foot mesh of Stu */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_POSEDLOW"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || !mesh) return 0;
+    for (int k = 0; k < 6; k++) if (pa_stu.low[k] == mesh) return 1;
+    return 0;
+}
+/* Stu's longer legs (2026-11-28, user, low camera beside the crate: "his legs should be longer and his feet should at
+   least be closer to the floor", then "his knees are a bit too close to his body"). Seated on the crate his feet hung
+   half way down it. Shin = 666 / 654 units (foot bones 3 / 7: offset from the knee along the shin's local y), thigh =
+   425 / 434 (knee bones 2 / 6: offset from the hip along the thigh's local y). While his object is drawn
+   (rt_hook_8003205c) those offsets' y is multiplied (knees by STU_THIGH, feet by STU_SHIN) and put back right after,
+   so nothing else (states, cutscenes, collision) ever sees them; the thigh / shin meshes (bones 1 5 / 2 6) are drawn
+   with the GTE rotation matrix's local-y column scaled by the same factor (rt_hook_80010000), so a point (x,y,z)
+   goes to (x,k*y,z) and the joints meet exactly. Hub posing only (db 1, no streamed cutscene). Skeleton part = skel
+   + 0x34 + slot * 40: +0 depth << 16, +4 quaternion x y z w, +0x14 offset x y z from the parent joint, +0x24 mesh.
+   Feet at 1.8 = floor level (crate bottom) from the side; 2.1 goes into the floor.
+   RUGRATS_STUSHIN=<factor>, RUGRATS_STUTHIGH=<factor> (1 = off). */
+#define STU_SHIN 1.8
+#define STU_THIGH 1.35
+/* Hips / shorts (bone 0) deeper front to back (local z x STU_HIPS, same GTE column trick), 2026-11-28, user (camera
+   above and behind his right): "Stu's right cheek has disappeared". From above the jacket hem (pushed back by the
+   20 degree waist lean) hid the right half of his seat; 1.2+ shows it past the hem, 1.3 used. Local x = width, y =
+   height. RUGRATS_STUHIPS=<col>,<factor> (test; factor 1 = off). */
+#define STU_HIPS 1.3
+static double stu_leg_k(int thigh) {
+    static double k[2] = { -1, -1 };
+    if (k[thigh] < 0) {
+        const char *e = getenv(thigh ? "RUGRATS_STUTHIGH" : "RUGRATS_STUSHIN");
+        k[thigh] = e ? atof(e) : thigh ? STU_THIGH : STU_SHIN;
+        if (k[thigh] < 0.5 || k[thigh] > 3.0) k[thigh] = 1.0;
+    }
+    return k[thigh];
+}
+static int stu_str_on;
+static uint32_t stu_hip_mesh;   /* hips / shorts mesh (bone 0) */
+static uint32_t stu_str_addr[4], stu_str_save[4];
+void hooks_stu_stretch(uint32_t obj, int on) {
+    if (!on) {
+        if (stu_str_on) for (int f = 0; f < 4; f++) mem_w32(stu_str_addr[f], stu_str_save[f]);
+        stu_str_on = 0;
+        return;
+    }
+    stu_str_on = 0;
+    if ((stu_leg_k(0) == 1.0 && stu_leg_k(1) == 1.0) || !obj || obj != pa_stu.obj || mem_r32(0x800C5678u) != 1 ||
+        hooks_cutscene_running()) return;
+    const uint32_t skel = mem_r32(obj + 0x154);
+    if (!skel) return;
+    static const uint8_t cb[4] = { 2, 6, 3, 7 };   /* knees (thigh length), feet (shin length) */
+    for (int f = 0; f < 4; f++) {
+        const uint32_t sl = mem_r8(skel + 0x14 + cb[f]);
+        if (sl == 0xff) return;
+        stu_str_addr[f] = skel + 0x34 + sl * 40u + 0x18;   /* offset y */
+    }
+    for (int f = 0; f < 4; f++) {
+        stu_str_save[f] = mem_r32(stu_str_addr[f]);
+        mem_w32(stu_str_addr[f], (uint32_t)(int32_t)lround((int32_t)stu_str_save[f] * stu_leg_k(f < 2)));
+    }
+    stu_str_on = 1;
+    { const uint32_t sl = mem_r8(skel + 0x14); stu_hip_mesh = sl == 0xff ? 0 : mem_r32(skel + 0x34 + sl * 40u + 0x24); }
+}
+int hooks_stu_shin(uint32_t mesh, double *k, int *col) {   /* rt_hook_80010000: a leg mesh of Stu while drawn stretched */
+    if (!stu_str_on || !mesh) return 0;
+    *col = 1;
+    {   static int hc = -2; static double hk = 1;
+        if (hc == -2) { const char *e = getenv("RUGRATS_STUHIPS"); hc = 2; hk = STU_HIPS; if (e) sscanf(e, "%d,%lf", &hc, &hk); }
+        if (hc >= 0 && hc < 3 && hk != 1.0 && mesh == stu_hip_mesh) { *col = hc; *k = hk; return 1; } }
+    if (mesh == pa_stu.low[0] || mesh == pa_stu.low[3]) { *k = stu_leg_k(1); return *k != 1.0; }
+    if (mesh == pa_stu.low[1] || mesh == pa_stu.low[4]) { *k = stu_leg_k(0); return *k != 1.0; }
+    return 0;
+}
+uint32_t hooks_stu_bone_mesh(int bone) {   /* debug: mesh of one of Stu's skeleton bones (0 = none) */
+    const uint32_t skel = pa_stu.obj ? mem_r32(pa_stu.obj + 0x154) : 0;
+    if (!skel || bone < 0 || bone > 23) return 0;
+    const uint32_t sl = mem_r8(skel + 0x14 + (uint32_t)bone);
+    return sl == 0xff ? 0 : mem_r32(skel + 0x34 + sl * 40u + 0x24);
+}
+uint32_t gpa_obj_set(uint32_t o) { return gpa_obj = o; }
+int hooks_posed_obj(uint32_t obj) {   /* dcls_run: draw this character's faces as a still prop's */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_POSEDSORT"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || !obj || mem_r32(0x800C5678u) != 1 || hooks_cutscene_running()) return 0;
+    return obj == pa_stu.obj ? 1 : obj == pa_didi.obj ? 2 : obj == gpa_obj ? 3 : 0;   /* -> model id 4092 + n */
+}
+void hooks_didi_state(StateIO *s) { ST(s, pa_didi.ticks); ST(s, pa_stu.ticks); }
+void hooks_objmove_frame(void) {   /* debug RUGRATS_OBJMOVE (above) */
+    static int init; static uint32_t o; static int32_t p[4]; static int n;
+    if (!init) { init = 1; const char *e = getenv("RUGRATS_OBJMOVE"); if (e) n = sscanf(e, "%x,%d,%d,%d,%d", &o, &p[0], &p[1], &p[2], &p[3]); }
+    if (n < 4 || mem_r32(0x800C5678u) != 1) return;
+    for (int k = 0; k < 3; k++) mem_w32(o + 0x18 + k * 4, (uint32_t)p[k]);
+    if (n >= 5) mem_w16(o + 0x26, (uint16_t)p[3]);
+}
 /* camera pair a/b: a cut when the eye jumps or turns a lot between two packets */
 static int cut_is_cut(const uint8_t *a, const uint8_t *b) {
     int32_t qa[4], qb[4];
