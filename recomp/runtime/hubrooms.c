@@ -21,10 +21,14 @@
    - DB01LP.BIN (96-byte spawn records): the two door knobs are dropped, db 10's type 1 (static model) objects
      inside the two new rooms are added (17: 14 in the garage - shelves, paint cans, boxes, bags, rake - and 3 in
      the family room). Record indices are not referenced by type 1 objects, so removing and appending is safe.
+     One more record: Touchdown Tommy's bottle (object 259) on the family room rug, a hub entrance to db 21 (+66);
+     hooks.c bonus_frame keeps it locked until that stage is finished.
    - DB01MOD.BIN: an object's model is looked up in a global id -> model bank id table the game builds in RAM
      (56-byte records, +0 = bank id); banks are binary-searched by id, so entries stay sorted. Most of the models already are in the hub's bank with the same pictures
      (checked: same faces, same decoded texels); bank 464 (a family room piece, id 415) differs and 482 / 483
      (garage pieces, ids 176 / 177) are missing: db 10's records, textures moved as above.
+     Bank 521 (object 259's bottle, white in the hub's bank) is replaced by DB21MOD's 1245, the chocolate bottle
+     Touchdown Tommy switches its football to (untextured: its colours are in the model's own colour table).
    - DB01A.RAW: the hub sheet plus the new palettes.
    Memory: the hub is the fullest level (17 KB of its 1.09 MB heap free, 1160 bytes of its 64388-byte object
    pool). The pool size is a per-db table in RAM (0x800B7F20 + db * 4, read by 80046340): raised by 12 KB for the
@@ -54,6 +58,37 @@ extern const unsigned char game_exe[];
 #define HUB_EXT_SIZE 0x80000u
 #define GP        0x800C3E80u
 #define W         576               /* level sheet width in halfwords */
+/* Bonus stage entrances (hooks.c bonus_frame / bonus_ent[] find them by object id and lock them until the stage is
+   finished). Each adds one spawn record (laid out like the Egg Hunt basket's: +36 0x1000, +46 2, +66 db) and puts a
+   donor model into the hub's bank under the bank id the object maps to (global object table: +0 = bank id).
+   - Touchdown Tommy (db 21): object 259 -> bank 521, a white milk bottle (the hub's bank has it, nothing in the hub
+     spawns 259). The stage swaps its football's model to bank 1245 at runtime (80044b74(1245) -> obj+0x88): the same
+     bottle with a chocolate colour table, untextured. DB21MOD's 1245 goes in as 521. Family room rug (model y 1..576,
+     floor 1024).
+   - Gold Rush (db 17): object 798 -> bank 1109, the silver coin pile its ending cutscene moves in front of the babies
+     (spawned out of sight at 3368,0,27126). Only DB17MOD has it; textured (one 4-bit palette on DB17A.RAW), so its
+     texels / palette are moved into the hub sheet like db 10's. Its 32 x 32 coin picture (DB17A.RAW halfwords
+     x 0..7, rows 192..223) is not in the hub sheet, so it is first copied to x 136, row 160: the only 8 x 32 block of
+     the hub sheet that no texture entry or model face of the hub uses and that is all zero (checked offline), then
+     found there. Backyard (room 38), in front of the user's save spot 7249,1163,40704 (Tommy facing -z); model y
+     -39..39.
+   - No More Cookies (db 20): object 442 -> bank 760, the green box of cookies Angelica holds up in Cookie Race's
+     opening cutscene. The hub already has it (its Cookie Race entrance upstairs, record at 22190,-5387,-7410, +66 13;
+     DB13MOD's 760 differs only in texture coordinates), so no model is added (donor_mod 0). Garage (room 46, floor
+     1024; model y -339..220 -> y 804), about 1000 ahead of the user's save spot 48754,779,12497. Turned about y to face
+     that spot (record +24..+39 = rotation quaternion x, y, z, w in 4.12, read by 8001f684; +36 0x1000 = none).
+     hooks.c tells it from the Cookie Race box by its position. */
+static const struct {
+    uint16_t obj, bank, donor_bank, donor_mod, donor_raw;   /* donor_mod 0 = already in the hub's bank; donor_raw 0 = untextured */
+    uint8_t db; int32_t x, y, z;
+    uint16_t sx, sy, sw, sh, dx, dy;                       /* texels to copy first (sw 0 = none), halfwords / rows */
+    int16_t qy, qw;                                         /* rotation about y (quaternion, 4.12) */
+} bonus[] = {
+    { 259,  521, 1245, 263, 0,   21, 35600, 448, -6469,  0, 0, 0, 0, 0, 0,          0, 4096 },
+    { 798, 1109, 1109, 259, 516, 17, 7216, 1369, 39404,  0, 192, 8, 32, 136, 160,  0, 4096 },
+    { 442,  760,    0,   0, 0,   20, 49738, 804, 12310,  0, 0, 0, 0, 0, 0,       3156, 2611 },
+};
+#define NBONUS (sizeof bonus / sizeof bonus[0])
 
 enum { F_LEVEL, F_COL, F_LP, F_MOD, F_RAW, F_N };
 static const uint16_t hub_id[F_N] = { 435, 467, 403, 243, 500 };   /* LEVEL01.BIN .COL DB01LP DB01MOD DB01A.RAW */
@@ -476,6 +511,17 @@ static int build(void) {
             if (v[0] != 1 || !(fam || gar) || hall) continue;
             put(&lp, r, 96); cnt++; added++;
         }
+        for (size_t b = 0; b < NBONUS; b++) {   /* bonus stage entrances (see bonus[]) */
+            uint8_t r[96];
+            memset(r, 0, sizeof r);
+            const int32_t v[5] = { 1, bonus[b].obj, bonus[b].x, bonus[b].y, bonus[b].z };
+            memcpy(r, v, 20);
+            wr32(r + 28, (uint32_t)(int32_t)bonus[b].qy);
+            wr32(r + 36, (uint32_t)(int32_t)bonus[b].qw);
+            wr16(r + 46, 2);
+            wr16(r + 66, bonus[b].db);
+            put(&lp, r, 96); cnt++; added++;
+        }
         wr32(lp.d, cnt);
         NEED(gone == 2);
         if (lg) rt_logf("hubworld: objects -%u knobs +%u\n", gone, added);
@@ -507,6 +553,55 @@ static int build(void) {
                 addid[na] = take[t]; addoff[na++] = rl; rl += dlen;
             }
             free(m);
+        }
+        for (size_t b = 0; b < NBONUS; b++) {   /* bonus entrance models (see bonus[]) */
+            if (!bonus[b].donor_mod) continue;      /* the hub's own model */
+            uint32_t mn = 0, rn = 0, doff, dlen;
+            uint8_t *dm = disc_file(bonus[b].donor_mod, &mn, NULL);
+            uint8_t *dr = bonus[b].donor_raw ? disc_file(bonus[b].donor_raw, &rn, NULL) : NULL;
+            uint8_t *m = NULL, *nb2 = NULL;
+            int bok = dm && bank_rec(dm, mn, bonus[b].donor_bank, &doff, &dlen) && dlen <= 65536 && na < 8 &&
+                      (m = malloc(dlen)) != NULL;
+            if (bok) memcpy(m, dm + doff, dlen);
+            if (bok && bonus[b].donor_raw) {        /* textured: that level's sheet is the donor for this one call */
+                bok = dr && rn == W * 256 * 2 && (nb2 = malloc(256 * NW)) != NULL;
+                for (int y = 0; bok && y < bonus[b].sh; y++) {   /* the picture into an unused block of the hub sheet */
+                    const uint16_t *src = (const uint16_t *)dr + (bonus[b].sy + y) * W + bonus[b].sx;
+                    uint16_t *dst = HA + (bonus[b].dy + y) * W + bonus[b].dx;
+                    for (int x = 0; x < bonus[b].sw; x++) {
+                        if (dst[x] && dst[x] != src[x]) { bok = 0; break; }   /* not free after all: leave it */
+                        dst[x] = src[x];
+                        for (int k = 0; k < 4; k++) NA[(bonus[b].dy + y) * NW + (bonus[b].dx + x) * 4 + k] = (uint8_t)((src[x] >> (4 * k)) & 15);
+                    }
+                }
+                if (bok) {
+                    const uint16_t *hb = HB; uint8_t *nb = NB;
+                    HB = (const uint16_t *)dr; NB = nb2;
+                    for (int y = 0; y < 256; y++)
+                        for (int x = 0; x < NW; x++) NB[y * NW + x] = (uint8_t)((HB[y * W + x / 4] >> (4 * (x % 4))) & 15);
+                    ntcache = 0;                       /* the cache is keyed by donor entries: not shared */
+                    bok = conv_model(m, dlen);
+                    ntcache = 0;
+                    HB = hb; NB = nb;
+                }
+            }
+            if (bok) {
+                recs = realloc(recs, rl + dlen);
+                memcpy(recs + rl, m, dlen);
+                addid[na] = bonus[b].bank; addoff[na++] = rl; rl += dlen;
+                if (lg) rt_logf("hubworld: bonus model %u (db %u) as %u\n", bonus[b].donor_bank, bonus[b].db, bonus[b].bank);
+            } else {                                 /* no model: take its spawn record back out (never spawn it) */
+                rt_logf("hubworld: bonus model %u (db %u) not added\n", bonus[b].donor_bank, bonus[b].db);
+                const uint32_t nl = rd32(lp.d);
+                for (uint32_t i = 0; i < nl; i++) {
+                    uint8_t *r = lp.d + 4 + 96 * i;
+                    if (rd32(r) != 1 || rd32(r + 4) != bonus[b].obj || rd16(r + 66) != bonus[b].db) continue;
+                    memmove(r, r + 96, lp.n - (size_t)(r + 96 - lp.d));
+                    lp.n -= 96; wr32(lp.d, nl - 1);
+                    break;
+                }
+            }
+            free(dm); free(dr); free(m); free(nb2);
         }
         for (uint32_t i = 0; i < n; i++) {
             const uint32_t e = rd32(M + 8 + 4 * i);

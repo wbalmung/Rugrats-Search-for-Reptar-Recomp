@@ -2347,11 +2347,68 @@ static void tv_frame(void) {
     }
     memcpy(cpu.r, save, sizeof save);
 }
+/* ---- Bonus stage entrances in the hub (part of opt.hub_world, 2026-11-28, user) --------------------------------
+   The game sends you to a bonus stage instead of the hub after a number of first-time level clears (80076d6c: count
+   0x800C569A, 2nd clear -> db 20, 3rd -> 15, 5th -> 21 Touchdown Tommy, 7th -> 17 Gold Rush) and never again. Each
+   finished level sets bit db in 0x800C56B0 (+0x38 of the progress block 0x800C5678). hubrooms.c puts Touchdown Tommy's
+   chocolate milk bottle (object id 259, model bank 521, already in the hub's bank) on the family room floor with a
+   spawn record that makes it an ordinary hub entrance to db 21 (record +66; the gate 8004689c lets db 21 through).
+   Gold Rush (db 17): the silver coin pile from its ending cutscene (object 798) in the backyard, the same way.
+   No More Cookies (db 20): the box of cookies from Cookie Race's intro (object 442, as the hub's Cookie Race entrance)
+   in the garage; matched by position too.
+   Here, once per game frame: until bit 21 is set it is a plain bottle (obj+84 = 0 and obj+108 = 0: no Triangle, no
+   label); once set, obj+84 = 8004f78c and obj+108 = 21. The label's difficulty line (db 21 = the green "Easy" case)
+   reads "Bonus" for this object only (the "Easy" pointer 0x800BB85C is pointed at a borrowed 8-byte string slot,
+   both put back after the call). Only the hub's merged object file has the bottle, so Chuckie's Glasses (whose rooms
+   it came from) and Touchdown Tommy are untouched. RUGRATS_BONUSFORCE=1 opens them without the clear (tests). */
+int hubrooms_on(void);
+#define BONUS_SLOT 0x800C4758u     /* the "Hard" string's 8-byte slot, borrowed during the call */
+/* hubrooms.c bonus[]; x / z tell the No More Cookies box from the hub's own Cookie Race box (also object 442) */
+static const struct { uint16_t id; uint8_t db; int32_t x, z; } bonus_ent[] = {
+    { 259, 21, 35600, -6469 }, { 798, 17, 7216, 39404 }, { 442, 20, 49738, 12310 } };
+static int bonus_is(uint32_t o) {
+    for (size_t k = 0; k < sizeof bonus_ent / sizeof bonus_ent[0]; k++)
+        if (mem_r16(o + 150) == bonus_ent[k].id && mem_r8(o + 108) == bonus_ent[k].db) return 1;
+    return 0;
+}
+static void bonus_frame(void) {
+    if (mem_r32(0x800C5678u) != 1 || !hubrooms_on()) return;
+    static int force = -1;
+    if (force < 0) force = getenv("RUGRATS_BONUSFORCE") != 0;
+    const uint32_t done = mem_r32(0x800C56B0u);
+    int g = 0;
+    for (uint32_t n = mem_r32(0x800C4C24u); n && g < 512; n = mem_r32(n + 4), g++) {
+        const uint32_t o = mem_r32(n + 8);
+        if (!o) continue;
+        for (size_t k = 0; k < sizeof bonus_ent / sizeof bonus_ent[0]; k++) {
+            if (mem_r16(o + 150) != bonus_ent[k].id || mem_r32(o + 72) != 0x80049e18u) continue;
+            if ((int32_t)mem_r32(o + 24) != bonus_ent[k].x || (int32_t)mem_r32(o + 32) != bonus_ent[k].z) continue;
+            const int open = force || (done >> bonus_ent[k].db & 1);
+            mem_w32(o + 84, open ? 0x8004f78cu : 0);
+            mem_w32(o, mem_r32(o) & ~0x10000u);       /* object 259's own "can be picked up" bit: never carried */
+            if (bonus_ent[k].id == 259 && (int32_t)mem_r32(o + 24) == 35600 && (int32_t)mem_r32(o + 32) == -6469 &&
+                (int32_t)mem_r32(o + 28) == 204)
+                mem_w32(o + 28, 448);                 /* states made by the first version: it floated at y 204 */
+            mem_w8(o + 108, open ? bonus_ent[k].db : 0);
+        }
+    }
+}
 int rt_hook_80049eec(void) {
     static int inside;
     if (inside) return 0;
     if (!lbl_redraw && lbl_nfired < 16) lbl_fired[lbl_nfired++] = cpu.r[4];
     uint32_t o = cpu.r[4];
+    if (o && mem_r32(0x800C5678u) == 1 && bonus_is(o)) {
+        uint32_t ep = mem_r32(0x800BB85Cu), s0 = mem_r32(BONUS_SLOT), s1 = mem_r32(BONUS_SLOT + 4);
+        mem_w32(BONUS_SLOT, 0x756e6f42u);                         /* "Bonu" */
+        mem_w32(BONUS_SLOT + 4, 0x00000073u);                     /* "s\0\0\0" */
+        mem_w32(0x800BB85Cu, BONUS_SLOT);
+        inside = 1;
+        f_80049eec();
+        inside = 0;
+        mem_w32(0x800BB85Cu, ep); mem_w32(BONUS_SLOT, s0); mem_w32(BONUS_SLOT + 4, s1);
+        return 1;
+    }
     if (!o || o != tv_obj || mem_r8(o + 108) != 7) return 0;
     uint32_t jt = mem_r32(0x80013790u), s0 = mem_r32(0x800C4758u), s1 = mem_r32(0x800C475Cu);
     mem_w32(0x80013790u, 0x80049fa8u);                          /* level 7 -> the red "Hard" case */
@@ -2701,7 +2758,7 @@ int rt_hook_80072d38(void) {
     return 0;
 }
 int rt_hook_80072bf0(void) {
-    if (!lbl_inside) tv_frame();      /* TV to Final Level: once per game frame, before the timers fire */
+    if (!lbl_inside) { tv_frame(); bonus_frame(); }   /* TV to Final Level, bonus entrances: once per game frame */
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */

@@ -1076,6 +1076,22 @@ skips drawing those parts. Debug per character (prefix `DIDI` /
 `STU`): `RUGRATS_<p>=0/1`, `<p>LOG`, `<p>POS=x,y,z[,yaw]`, `<p>ROT=bone:ax,ay,az[:amx,amy,amz[:phase]];...` (replaces
 the pose), `<p>HZ`, `<p>CLIP`, `<p>ID`; `RUGRATS_OBJMOVE=<hex obj>,x,y,z` (header comment in hooks.c).
 
+Bonus stage replay (same option; hubrooms.c `bonus[]` + hooks.c `bonus_frame`): the game sends you to a bonus stage instead of
+the house after a count of first-time level clears (2nd -> No More Cookies, 3rd -> Mirrorland, 5th -> Touchdown Tommy,
+7th -> Gold Rush) and never again. Touchdown Tommy's chocolate milk bottle (object 259; its model is the stage's
+chocolate version, bank 1245 from `DB21MOD.BIN`, put into the house's bank as 521) stands on the family room rug as
+a level entrance to db 21. Once Touchdown Tommy has been finished (bit 21 of `0x800C56B0`) it shows the usual
+sparkles and label ("Bonus" / "Touchdown Tommy") and Triangle starts the stage; before that it is a plain bottle
+(no label, Triangle and Circle do nothing). Gold Rush the same way: the silver coin pile from its ending cutscene
+(object 798, bank 1109 from `DB17MOD.BIN`; textured, so its 32 x 32 coin picture is copied into an unused, all-zero
+block of the house's texture sheet and its palette into a free palette slot) lies on the backyard grass, open once
+Gold Rush has been finished (bit 17). No More Cookies: the green box of cookies Angelica holds up in Cookie Race's
+opening cutscene (object 442, the same box the house already uses as its Cookie Race entrance upstairs, so no model is
+imported) stands on the garage floor, turned to face the doorway side, open once No More Cookies has been finished
+(bit 20); the Cookie Race box upstairs is left as it was (told apart by position). Spawn records carry a rotation
+quaternion at +24..+39 (x, y, z, w in 4.12). Only the house's merged files have them: Chuckie's Glasses and the bonus
+stages themselves are unchanged. Debug: `RUGRATS_BONUSFORCE=1` opens them without the clear.
+
 Disable Stage Timers (Enhancements page, ini `[game] no_timers`: 0 Off = default = original, 1 On;
 `RUGRATS_NOTIMERS`). The game has one stage clock (gp+0x5b0, 1/300 s ticks, counted down by `8007f5a8`); when it
 runs out, each level runs its own timeout handler. In Grandpa's Teeth, 7 Voyages of Cynthia and Mirrorland that kills

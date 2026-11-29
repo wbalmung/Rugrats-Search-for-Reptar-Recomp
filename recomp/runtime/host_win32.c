@@ -1425,7 +1425,8 @@ static MenuItem menu_items[] = {
       "colours get night colours; hedges shed leaves instead of stray markers. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
       "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
-      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer. "
+      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
+      "finished bonus stages can be replayed (bottle, coin pile and cookie box around the house). "
       "Applies the next time the house loads. Off: original.", T_ENH },
     { "Egg Hunt Toys", MI_CHOICE, &opt.egg_toys, v_bool, 2, off_on, NULL, NULL, "game", "egg_toys", NULL,
       "On: in Egg Hunt the living-room toys that can be picked up and thrown in the house (ball, guitar and the "
