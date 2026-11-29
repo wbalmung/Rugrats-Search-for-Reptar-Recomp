@@ -143,7 +143,7 @@ static uint32_t pkt_start, pkt_last, pkt_rooms_off_until;
 static int pkt_env(const char *name, int def) { const char *e = getenv(name); return e ? atoi(e) : def; }
 static uint32_t pkt_ring_kb(void) {
     static int kb = -1;
-    if (kb < 0) { kb = pkt_env("RUGRATS_BIGRING", 2048); if (kb < 0) kb = 0; if (kb > 6140) kb = 6140; }   /* last 4 KB: hedge leaf model (LEAF_ADDR) */
+    if (kb < 0) { kb = pkt_env("RUGRATS_BIGRING", 2048); if (kb < 0) kb = 0; if (kb > 5120) kb = 5120; }   /* up to the hub heap extension (hubrooms.c HUB_EXT 0x80700000) */
     return (uint32_t)kb;
 }
 static void pkt_ring_place(void) {
@@ -159,7 +159,11 @@ static void pkt_ring_place(void) {
     }
     if (!kb || mem_r32(0x800DE3B4u) == PKT_EXT_BASE) return;
     const uint32_t lo = mem_r32(0x800DE3B4u), hi = mem_r32(0x800DE3B8u);
-    if (hi <= lo || lo < 0x80000000u || hi > 0x80200000u) return;   /* not set up yet */
+    /* not set up yet. The game's ring is a heap block, so in the hub with Hub World Enhancements it can sit in the
+       heap extension (hubrooms.c, 0x80700000..0x80780000; 2026-11-28: a 122 KB ring there was never moved, and
+       turning the camera left in the family room took a frame past it -> list loops, lines, crash). */
+    if (hi <= lo || lo < 0x80000000u || hi > 0x80800000u || (lo < PKT_EXT_BASE + kb * 1024u && hi > PKT_EXT_BASE))
+        return;
     mem_w32(0x800DE3B0u, PKT_EXT_BASE);
     mem_w32(0x800DE3B4u, PKT_EXT_BASE);
     mem_w32(0x800DE3B8u, PKT_EXT_BASE + kb * 1024u);

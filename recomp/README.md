@@ -571,7 +571,9 @@ logs every list packet with its layer and each frame's room point count.
   previous frame's lists and they link into the ring; for older states without it those first-frame sends are
   skipped, `dma2_stale` in hw.c; before this fix every load drew one frame from stale ring memory, "DMA2 list loop",
   sometimes a screen full of lines) and at every frame start the ring is moved to 0x80200000, `RUGRATS_BIGRING` KB long (default
-  2048; 0 = the game's own ring). Safety limits, scaled to the ring: back faces only while the frame is under
+  2048, max 5120; 0 = the game's own ring). This includes a game ring the hub allocated in the Hub World heap
+  extension at 0x80700000 (before 2026-11-28 that one was never moved: 122 KB, and a wide family-room / yard view
+  overflowed it). Safety limits, scaled to the ring: back faces only while the frame is under
   `RUGRATS_PKTBUDGET` KB (1280; own ring 128), the extra-room rules pause 2 s after a frame over `RUGRATS_PKTROOMS`
   KB (1536; 200), past `RUGRATS_PKTHARD` KB (1792; 250) further room/object faces are dropped (0 = off).
   `RUGRATS_PKTLOG=1` logs each frame's use, each list send and the ring move. Saves made with this build point the
