@@ -80,6 +80,8 @@ HOOKS = {
     0x8005e134: "player walk step: 30 fps step x ticks/10 with carried remainder (soap walk speed at high fps)",
     0x8005e1f4: "player walk state body (state 2): Wall Bonk option turns its bonk request (state 9) into idle",
     0x80059204: "idle turn query (a0 = obj): Character Turning option keeps AI characters out of the turn-in-place (walk) anim",
+    0x80060f1c: "player jump/fall launch (a0 = obj, a1 = anim): Circus Jump Carryover option clears the Circus ride state outside db 11",
+    0x80061330: "player air movement (a0 = obj): Circus Jump Carryover option clears the Circus ride state outside db 11",
     0x80072d38: "proximity checker (5 objects per frame, in/out-of-range callbacks): runs at 30 Hz game time (door close sound)",
     0x8008864c: "spawn particle from descriptor a0 (feather rate match, RUGRATS_PARTLOG)",
     0x80057214: "set animation speed obj+0xe4 (clamp): Walk After Shooting option resets the walk to 1x after a shot",

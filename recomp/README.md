@@ -981,6 +981,16 @@ turning" for AI characters; they still turn (same headings), in their idle pose.
 No character has a real turn animation; Spike's one unreferenced hub ANM group (slots 860-863) is a lie-down.
 Repro `saves_kept/spike_walk_in_place_1836.state`.
 
+Circus Jump Carryover (Enhancements page, ini `[game] circus_jump`: 1 Fixed = default, 0 Original;
+`RUGRATS_CIRCUSJUMP`, debug `RUGRATS_CJLOG=1`): gp+0xd50 (byte `0x800C4BD0`) is Circus Angelicus' (db 11) ride state,
+stepped by the player update `8005a068` only in db 11 (`8005878c` sets 8 at the ride start; the trike ramp goes
+2 -> 3 -> 1 -> 9; the diving-board launch sets 7). Nothing clears it when the level ends, but the jump/fall launch
+`80060f1c` (anim 0x26 with state 7: vertical speed x2 plus a push from `0x800E31E8`) and the air movement `80061330`
+(state 7: horizontal air step << 3) read it in every level. So after a Circus run that ended in state 7, the player's
+jumps keep accelerating in the air and go much further everywhere until the game is restarted (original game). Fixed:
+hooks on both routines put it back to 0 (a fresh boot's value) outside db 11. Repro saves `saves_kept/tj_s3_1938.state`
+(hub stairs after Circus, state 7) vs `tj_s4_1936.state` (same spot, vanilla).
+
 "Let There Be Light" Fixes (Enhancements page, ini `[game] light_fixes`: 1 Fixed = default, 0 Original; an older ini's
 `fan_still` key is used when `light_fixes` is missing; `RUGRATS_LIGHTFIXES`). Four parts, all only in db 12:
 

@@ -4444,6 +4444,24 @@ int rt_hook_80059204(void) {
     cpu.r[2] = 0;
     return 1;
 }
+/* Circus Jump Carryover (opt.circus_jump). gp+0xd50 (byte 0x800C4BD0) is Circus Angelicus' (db 11) ride state, stepped
+   by the player update 8005a068 only in db 11 (8005878c sets 8 at the ride start; the trike ramp goes 2 -> 3 -> 1 -> 9,
+   the diving-board launch sets 7). Nothing clears it when the level ends, but two player routines read it in every
+   level: the jump/fall launch 80060f1c (anim 0x26 with state 7: vertical launch speed x2 plus the push at 0x800E31E8)
+   and the air movement 80061330 (state 7: horizontal air step << 3). So after a Circus run that ended in state 7,
+   Tommy jumps much further everywhere until the game is restarted (original game; user report 2026-11-28, hub stair
+   hops 591 vs 494 units). A fresh boot has 0 there. Fixed: outside db 11 both routines first put it back to 0. */
+static void circus_state_clear(void) {
+    if (opt.circus_jump && mem_r32(0x800C5678u) != 11 && mem_r8(0x800C4BD0u)) {
+        static int log = -1;
+        if (log < 0) log = getenv("RUGRATS_CJLOG") != NULL;
+        if (log) rt_logf("circus jump: cleared ride state %u in db %u (vbl %u)\n", mem_r8(0x800C4BD0u),
+                         mem_r32(0x800C5678u), hooks_frame());
+        mem_w8(0x800C4BD0u, 0);
+    }
+}
+int rt_hook_80060f1c(void) { circus_state_clear(); return 0; }
+int rt_hook_80061330(void) { circus_state_clear(); return 0; }
 /* Player walk step 8005e134(obj), called by the walk body every frame: adds dir * step to this frame's velocity
    (obj+216/218/220, int16; reset every frame), with dir = VectorNormal(obj+376..384) (8009f278, 4096 = 1) and
    step = trunc(speed obj+388 * ticks * 400 / 4096), each axis then truncated again (80076944: v * step >> 12, rounded

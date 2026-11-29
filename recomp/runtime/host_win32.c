@@ -1432,6 +1432,9 @@ static MenuItem menu_items[] = {
     { "Character Turning", MI_CHOICE, &opt.npc_turn, v_bool, 2, shotwalk_names, NULL, NULL, "game", "npc_turn", NULL,
       "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are "
       "going without walking in place. Original: they play their walk animation in place while they turn.", T_ENH },
+    { "Circus Jump Carryover", MI_CHOICE, &opt.circus_jump, v_bool, 2, shotwalk_names, NULL, NULL, "game", "circus_jump", NULL,
+      "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, "
+      "jumps in every other level go much further until the game is restarted.", T_ENH },
     { "\"Let There Be Light\" Fixes", MI_CHOICE, &opt.light_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "light_fixes", NULL,
       "Fixed: the power is out, so the kitchen ceiling fan stands still and various objects that kept their daytime "
       "colours get night colours; hedges shed leaves instead of stray markers. Original: as on the disc.", T_ENH },
@@ -2860,6 +2863,7 @@ static void load_config(void) {
     opt.wall_bonk = GetPrivateProfileIntA("game", "wall_bonk", 1, ini) != 0;
     opt.shot_walk = GetPrivateProfileIntA("game", "shot_walk", 1, ini) != 0;
     opt.npc_turn = GetPrivateProfileIntA("game", "npc_turn", 1, ini) != 0;
+    opt.circus_jump = GetPrivateProfileIntA("game", "circus_jump", 1, ini) != 0;
     opt.cut_smooth = GetPrivateProfileIntA("video", "cut_smooth", 1, ini) != 0;
     /* "Let There Be Light" Fixes; an ini from before the merge (2026-11-19) may only have the old Ceiling Fan key */
     opt.light_fixes = GetPrivateProfileIntA("game", "light_fixes", GetPrivateProfileIntA("game", "fan_still", 1, ini), ini) != 0;
@@ -2981,6 +2985,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
         if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
         if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_FANSTILL"))) opt.fan_still = atoi(e) != 0;     /* debug: one part alone */

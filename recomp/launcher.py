@@ -216,6 +216,8 @@ SETTINGS = [
      "Fixed: after firing while walking, the walk animation goes back to normal speed. Original: it stays double speed."),
     ("Enhancements", "Character Turning", "game", "npc_turn", 1, BOOL, ["Original", "Fixed"],
      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going without walking in place. Original: they play their walk animation in place while they turn."),
+    ("Enhancements", "Circus Jump Carryover", "game", "circus_jump", 1, BOOL, ["Original", "Fixed"],
+     "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, jumps in every other level go much further until the game is restarted."),
     ("Enhancements", "\"Let There Be Light\" Fixes", "game", "light_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept "
      "their daytime colours get night colours. Original: as on the disc."),
