@@ -1315,6 +1315,70 @@ int rt_hook_80064a34(void) {
     return 1;
 }
 
+/* ---- ledge hop start point (player drifts sideways climbing stairs at high fps) ----------------------------
+   The probe 80064a34 casts three rays from the player's feet, all reaching the same distance ahead along the move
+   direction obj+0x178 (unit, 4.12): centre, and the two bbox corners (+-half width). Its hit (contact obj+0x104..,
+   face normal obj+0x114..) is what the ledge hop snap 80062cf4 uses: position = contact + extent back along the
+   normal, so the hop starts at the contact's sideways place. A corner ray walking slightly off-axis reaches a few
+   units further toward the face than the centre ray (here ~8). At 30 fps (~170 units per frame) both cross the step
+   edge on the same frame and the centre hit wins. At 60+ fps (~85 per frame or less) the corner ray often crosses
+   one frame first, so its corner contact (~half a body width to the side) became the hop start: Chuckie stepped
+   ~230 units sideways on every stair (Chuckie's Glasses, holding Up). Fix: for the player, when the contact is more
+   than 64 units from where the centre ray (from the position along obj+0x178) meets the same face plane, the
+   contact is moved there before the snap, but only when the centre ray fell just short of that plane (plane
+   distance along the move direction > reach, by at most one 30 fps step); within reach, the centre ray passed the
+   plane and met no face (a ledge corner caught off-centre), so the corner hit is real and stays (ledge_edge save).
+   Centre-ray hits are left exactly as they are. RUGRATS_HOPSTART=0 = original,
+   RUGRATS_HOPSTARTLOG=1 logs each correction. */
+void f_80062cf4(void), f_80067ba4(void);
+int rt_hook_80062cf4(void) {
+    static int inside, on = -1, log;
+    if (on < 0) {
+        const char *e = getenv("RUGRATS_HOPSTART");
+        on = e ? atoi(e) != 0 : 1;
+        log = getenv("RUGRATS_HOPSTARTLOG") != NULL;
+    }
+    const uint32_t o = cpu.r[4];
+    if (inside || !on || o != PROBE_PLAYER) return 0;
+    const int64_t px = (int32_t)mem_r32(o + 0x18), pz = (int32_t)mem_r32(o + 0x20);
+    const int64_t cx = (int32_t)mem_r32(o + 0x104), cz = (int32_t)mem_r32(o + 0x10c);
+    const int64_t nx = (int32_t)mem_r32(o + 0x114), nz = (int32_t)mem_r32(o + 0x11c);
+    const int64_t dx = (int32_t)mem_r32(o + 0x178), dz = (int32_t)mem_r32(o + 0x180);
+    const int64_t nd = nx * dx + nz * dz;                    /* < 0: moving into the face */
+    if (nd >= 0) return 0;
+    const int64_t nc = nx * (cx - px) + nz * (cz - pz);      /* face plane distance from the position (x 4096) */
+    const int64_t qx = px + dx * nc / nd, qz = pz + dz * nc / nd;   /* centre ray on that plane */
+    const int64_t ex = qx - cx, ez = qz - cz;
+    if (ex * ex + ez * ez <= 64 * 64) return 0;
+    /* the centre ray's reach, as the probe had it: bbox extent (80067ba4 = the object's bbox) + speed x max(ticks, 10) */
+    const uint32_t ra = cpu.r[31];
+    f_80067ba4();                                            /* a0 = obj; returns the bbox pointer */
+    const uint32_t bb = cpu.r[2];
+    cpu.r[4] = o; cpu.r[31] = ra;
+    int64_t e1 = (int16_t)mem_r16(bb + 4), e2 = (int16_t)mem_r16(bb + 0xc);
+    if (e1 < 0) e1 = -e1;
+    if (e2 < 0) e2 = -e2;
+    uint32_t tk = mem_r32(0x800C3F1Cu);
+    if (tk < 10) tk = 10;
+    const int64_t speed = (int32_t)mem_r32(o + 0x184);
+    const int64_t reach = (e1 > e2 ? e1 : e2) + speed * tk;
+    const int64_t t = nc * 4096 / nd;                        /* distance along the move direction to the face plane */
+    if (log) rt_logf("hopstart: vbl %u t %d reach %d step %d\n", hooks_frame(), (int)t, (int)reach, (int)(speed * 10));
+    if (t <= reach || t > reach + speed * 10 + 16) return 0;   /* centre ray passed the plane (no face there) */
+    mem_w32(o + 0x104, (uint32_t)(int32_t)qx);
+    mem_w32(o + 0x10c, (uint32_t)(int32_t)qz);
+    inside = 1;
+    f_80062cf4();
+    inside = 0;
+    if (!cpu.r[2]) {                                         /* no hop: put the probe's contact back */
+        mem_w32(o + 0x104, (uint32_t)(int32_t)cx);
+        mem_w32(o + 0x10c, (uint32_t)(int32_t)cz);
+    }
+    if (log) rt_logf("hopfix: vbl %u pos %d,%d contact %d,%d -> %d,%d hop %u\n", hooks_frame(), (int)px, (int)pz,
+                     (int)cx, (int)cz, (int)qx, (int)qz, cpu.r[2]);
+    return 1;
+}
+
 /* ---- player damage cooldown --------------------------------------------------------------------------
    80077864(msg) is the damage event (from the event dispatcher at 800771ac): msg+4 = object, msg+0x10 = other
    object (when set, it is the one damaged), msg+0x14 = amount (int32; negative heals). It subtracts the amount from

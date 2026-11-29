@@ -1196,6 +1196,17 @@ shorter one inside it (hit), so the walk body's low-speed branch (`80058da4`, `8
 old start point `obj+0x104/0x10c` at the bottom: endless hop while the stick was held. The hook gives the player's
 probe max(ticks, 10) for the duration of the call (real value restored after).
 
+Ledge hop start point (always on; `RUGRATS_HOPSTART=0` = original, `RUGRATS_HOPSTARTLOG=1`): the probe casts three rays
+along the move direction `obj+0x178` (centre and the two bbox corners); the hop snap `80062cf4` puts the player at the
+hit point `obj+0x104` + extent back along the face normal `obj+0x114`. Walking slightly off-axis, a corner ray reaches
+a few units further than the centre ray; at 30 fps both cross a step edge on the same frame (centre wins), at higher
+fps the corner ray often crosses a frame earlier and its corner hit (half a body width to the side) became the hop
+start: the player drifted ~230 units sideways per stair (Chuckie's Glasses). The hook moves a contact that is more
+than 64 units off the centre ray's hit on the same face plane to that hit, before the snap (player only) Only when the centre
+ray fell just short of that plane (distance along the move direction > its reach = bbox extent + speed x
+max(ticks, 10), by at most one 30 fps step): if the plane is within reach, the centre ray passed it and found no
+face (corner of a ledge caught off-centre), and the corner hit is the real one.
+
 Step-down hop (2026-11-21, always on; `RUGRATS_HOPFIX=0` = original, `RUGRATS_HOPLOG=1`): walking down stairs (hub),
 the movement step `800645d8` sets state 4 (hop, handler `8005f1b4`) when its floor probe sees the drop, ~150 units
 before the edge. At 30 fps that frame also moves the player 170 units, past the edge. At 144 fps only 34: the hop's
