@@ -28,7 +28,7 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | Backspace | Select |
 | Q / E / 1 / 3 | L1 / R1 / L2 / R2 |
 | Xbox pad | standard mapping |
-| Control Bindings | F1 > Audio/Input > Control Bindings... rebinds every PS1 button: one keyboard key and one controller button each (taking one already in use swaps the two; Reset to defaults). Reserved: Esc, Tab, F1-F12, J/L/I/K, L3/R3/PS, right stick; menus keep the default controls. ini `[bindings]` `key_<button>` = Windows VK code, `pad_<button>` = cross/circle/square/triangle/l1/r1/l2/r2/select/start/up/down/left/right (buttons: up down left right cross circle square triangle l1 r1 l2 r2 start select). Menu test `RUGRATS_MENU_BIND=1`. |
+| Control Bindings | F1 > Game/Input > Control Bindings... rebinds every PS1 button: one keyboard key and one controller button each (taking one already in use swaps the two; Reset to defaults). Reserved: Esc, Tab, F1-F12, J/L/I/K, L3/R3/PS, right stick; menus keep the default controls. ini `[bindings]` `key_<button>` = Windows VK code, `pad_<button>` = cross/circle/square/triangle/l1/r1/l2/r2/select/start/up/down/left/right (buttons: up down left right cross circle square triangle l1 r1 l2 r2 start select). Menu test `RUGRATS_MENU_BIND=1`. |
 | DualSense / DualSense Edge / DualShock 4 | native (USB or Bluetooth, no Steam/DS4Windows needed); same layout as the PS1 pad, Create/Share = Select, Options = Start, PS button = options menu |
 | Right stick (Xbox / Sony pad), J / L / I / K | Turn the camera around the player / look up-down (F1 rows "Right-stick camera" Off / On / On, auto-center and "Camera up/down" Normal / Inverted; ini `[input] rstick_camera` 0/1/2 default 1, `rstick_invert`). Once turned, the camera keeps that world direction and always eases back (about 1 s, walking or not) to the game's own follow distance after walls pushed it in; auto-center hands it back to the game after 1.5 s without the stick. R1 (the game's own "camera behind the player" button, whatever it is bound to) snaps the turned camera behind the player at once, like the original; the stick keeps control afterwards. In tunnels it stops at the walls / ceiling (uses the level's collision grid). Debug: `RUGRATS_RCAM`, test input `RUGRATS_RSTICK=<t60 from>:<t60 to>:<x>:<y>,...` |
 | F1, either stick click (pad) | Options menu (pauses the game; saves to `rugrats.ini`) |
@@ -802,8 +802,8 @@ Enter, Esc. Mouse: hover, click (left/right half of the value = down/up), right-
 Pad: d-pad/left stick, A, B. All settings are written to `rugrats.ini` on close. To add a setting, add a row to
 `menu_items[]` in `runtime/host_win32.c` (label, value list, ini key, apply function, page).
 
-Pages (tabs): Display, Video (sub-heading Fixes), Audio/Input (sub-headings Audio, Input; Control Bindings...),
-Game, Enhancements, Debug. A row's `section` field draws a sub-heading above it. The launcher's Settings tab mirrors the same
+Pages (tabs): Display, Video (sub-heading Fixes), Audio (sub-headings Audio, Fixes/Enhancements),
+Game/Input (sub-headings Game, Input; Mods..., Control Bindings...), Enhancements, Debug. A row's `section` field draws a sub-heading above it. The launcher's Settings tab mirrors the same
 pages (not Debug: its rows are live game values, not settings), sub-headings and a Control Bindings dialog (`SETTINGS` / `SECTIONS` / `BINDINGS` in launcher.py). The actions (Quick save, Quick load, Resume, Quit game; page `T_ACTIONS`)
 are pinned at the bottom of every page. Switch pages with Q / E, Tab / Shift+Tab, PgUp / PgDn, LB / RB (L1 / R1 on
 Sony pads), a click on a tab, or the mouse wheel over the tab bar. The last page stays selected between openings.
@@ -846,7 +846,7 @@ its reserved count (`SsSetReservedVoice(14)` at sound init, byte `0x800EAD8C`) =
 ambient loops on voices it picks itself (15..23) = sound effects. CD/XA audio = dialogue, except while the movie
 player `8008b448` runs (movie soundtracks mix music and speech: master volume only).
 
-Chatter Frequency (Enhancements page, ini `[audio] chatter`: 0 Original, 1 Less often, 2 Rarely, 3 Off;
+Chatter Frequency (Audio page, ini `[audio] chatter`: 0 Original, 1 Less often, 2 Rarely, 3 Off;
 `RUGRATS_CHATTER`): the random voice lines during play come from one timer per level (`800818e0` -> e.g. `80080a20`,
 timer `gp+0xe40` in 1/300 s of real time, reset to 6.0..19.6 s, some levels 0..6.8 s). Less often / Rarely stretch
 each new gap x2 / x4, Off keeps the timer from running out. Cutscene and event lines are played from other code.
@@ -858,7 +858,7 @@ bank loader `8008d8e8` points db 17's two slots (file ids 0x249+17, 0x269+17) at
 `DB17.ISF` (only while they hold the known hub values). Its chatter `800813a0` asks for ids 0..4 (no clips), so its
 idle lines come from Restored Lines; its timer and scripted lines play from the EXE id lists.
 
-Restored Lines (Enhancements page, ini `[audio] voice_restore`, default 1 = On; `RUGRATS_RESTORE`): voice lines that
+Restored Lines (Audio page, ini `[audio] voice_restore`, default 1 = On; `RUGRATS_RESTORE`): voice lines that
 are on the disc but that the game never requests. Each level's `DATA/DBxx/SPEECHTB.DAT` maps line ids to clips in
 `DATA/SOUND/XA/DBxx.ISF` (every clip on the disc has an entry). 116 ids (133 entries, ~5.7 min) are requested by no
 call site, no id list in the EXE and no level trigger or hint object (`restore_ids[]` in hooks.c). Lines the game
@@ -879,7 +879,7 @@ chatter function have none of their own. Restored Lines adds a timed one (`hub_c
 (db 1, its 6 Tommy lines) and Egg Hunt (db 18: 686 687 688): after a gap of game time it plays one of that
 level's restored lines (unheard first, then repeats; no other line). Gap: hub 60..120 s; Egg Hunt the game's own
 level chatter gap, 6.0..19.6 s (x2 / x4 with Chatter Frequency Less / Rare). Off with Restored Lines Off or Chatter
-Frequency Off; the hub's also with Unused Hub Lines Off (Enhancements page, ini `[audio] voice_hub`, default 1 = On;
+Frequency Off; the hub's also with Unused Hub Lines Off (Audio page, ini `[audio] voice_hub`, default 1 = On;
 `RUGRATS_HUBLINES`); a line already playing delays it 5 s. Still unheard: Cookie Race (687 688, no chatter). 1135 is one
 of Mr. Friend's own clips (1135..1146): it only stands in for one of his chase lines (1136..1146, which The
 Mysterious Mr. Friend's chatter 80080e08 asks for only while he is after the player), never as ambient chatter
@@ -895,7 +895,7 @@ through the normal swap. Golf holes use
 Ice Cream Mountain's bank (db 8); its 27 restored lines are not mixed into golf chatter, they play at their own
 moment (Golf Reactions below). Debug: `RUGRATS_VOXLOG=1` logs every voice request and each swap.
 
-Golf Reactions (Enhancements page, ini `[audio] voice_golf`, default 1 = On; `RUGRATS_GOLFVOX`). When the ball drops
+Golf Reactions (Audio page, ini `[audio] voice_golf`, default 1 = On; `RUGRATS_GOLFVOX`). When the ball drops
 (`8007a9d8`, holes db 23..31) the game asks for one reaction line and in the same frame starts the next hole (its
 scorecard music takes the CD drive) or the "You were over par" screen (pauses the CD), so in the original these lines
 are never heard; only hole 9's announcer at or under par starts (and is cut off). The hook picks the line (golf character = player
@@ -1197,13 +1197,13 @@ the hurt reaction `8008c124`. The game has no invincibility time, so repeated co
 (`0x800E2B48`) that comes less than 0.4 s of game time after the last accepted one (no damage, no knockback);
 heals and other objects are untouched. Not saved in save states (a load clears the cooldown).
 
-Note Fade-out (Enhancements page, ini `[audio] note_fade`: 1 On = default, 0 Off = original; `RUGRATS_NOTEFADE`):
+Note Fade-out (Audio page, ini `[audio] note_fade`: 1 On = default, 0 Off = original; `RUGRATS_NOTEFADE`):
 the game's music engine releases notes with ADSR2 = 0000 (linear release rate 0 = -16384 per sample), so every note
 end drops from full level to 0 in 2 samples, a click (PCSX-Redux does the same, so it is in the game). On caps one
 release step at 256 (full scale to 0 in ~2.9 ms) for every voice; slower releases are untouched. Off is
 bit-identical to the original behaviour.
 
-Reptar Bar Sound (Enhancements page, ini `[audio] bar_roar`: 1 Chime + roar = original, 0 Chime only, 2 Off;
+Reptar Bar Sound (Audio page, ini `[audio] bar_roar`: 1 Chime + roar = original, 0 Chime only, 2 Off;
 `RUGRATS_BARROAR`): picking up a Reptar bar plays sound id 0x1c through `8006f26c`, called only from `800517a8`
 (bar collected, then the HUD counter update): program 15, one sample (at SPU 0x61b40 in one level, 0x512c0 in the toy store: each level loads its bank elsewhere) that holds both the chime
 (rising tones, first ~0.42 s) and the roar (~1.2 s of noise). Chime only lets it start and has the SPU fade that
@@ -1247,12 +1247,12 @@ gaps where buildings and trees vanished. The same game-time gate as the feathers
 per 300/9.8 ticks (first one of a breath at once). Measured: 7-9 particles per breath at 30, 60, 120 and 144 fps, at
 most ~50 fire packets (Redux: 42-45), no empty ones.
 
-Golf aim speed (Game page, ini `[game] golf_aim`, default 100): in the golf holes the game turns the aim a fixed
+Golf aim speed (Game/Input page, ini `[game] golf_aim`, default 100): in the golf holes the game turns the aim a fixed
 step every game frame, so at 120 fps it turned 4x as fast as on a PS1 (30 game fps). The fix scales that step by the
 real time step; the value is a percent of the PS1 speed (25 / 50 / 75 / 100 / 150 / 200), 0 = "Uncorrected" (old
 frame-rate-bound behaviour). Debug: `RUGRATS_GOLFAIM=<percent>`, `RUGRATS_GOLFLOG=1`.
 
-Skip intro (Game page, ini `[game] skip_intro`, default 0): boots straight to the title screen. The boot function
+Skip intro (Game/Input page, ini `[game] skip_intro`, default 0): boots straight to the title screen. The boot function
 `800185f8` shows the legal screen (`80030010(0xea, 5)`, a still for 5 s) and plays the THQ / Nickelodeon / n-Space
 logos through their movie wrappers `8008b230` / `8008b27c` / `8008b0b4`; hooks skip exactly those calls (checked by
 return address). Attract demos and the credits still play. Takes effect at the next start. Debug: `RUGRATS_SKIPINTRO=0/1`.
@@ -1288,7 +1288,7 @@ Cheats, RAM patches (GameShark codes too), replaced game files (whole files or B
 (hi-res PNGs, GPU renderer; F1 Game > Dump textures writes the originals with their pack names) as mods: a folder
 with a `mod.ini` in `mods\` next to `Rugrats.exe`. Modder's kit: `recomp/tools/modkit.py` (list / extract / TIM<->PNG /
 BPS / pack).
-Add and order them in the launcher's **Mods** tab, switch them in game with F1 > Game > **Mods...** (takes effect at
+Add and order them in the launcher's **Mods** tab, switch them in game with F1 > Game/Input > **Mods...** (takes effect at
 once; mods with files or textures at the next start). Enabled list: `rugrats.ini [mods] enabled=a,b` (later wins). Applied once per vblank; with no mod on nothing
 runs. Save states store the mod list and say so when loaded under other mods. Format, code types and examples:
 [MODDING.md](MODDING.md). Example mods: `recomp/mods/` (copied into the install, off). Debug: `RUGRATS_MODS=<id,id>`,

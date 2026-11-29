@@ -209,7 +209,7 @@ void host_audio_push(const int16_t *lr, int frames) {
 typedef DWORD(WINAPI *XInputGetState_t)(DWORD, XINPUT_STATE *);
 static XInputGetState_t xget;
 
-/* Control bindings (F1 > Audio/Input > Control Bindings...). Each PS1 button (action) has one keyboard key and
+/* Control bindings (F1 > Game/Input > Control Bindings...). Each PS1 button (action) has one keyboard key and
    one controller button. Controller buttons are "physical" PB_* inputs shared by XInput pads and Sony pads over
    HID (A = Cross, ...); the left stick always counts as the d-pad. L3 / R3 / PS stay reserved for the menu and the
    right stick for the camera. Saved in [bindings]: key_<action> = Windows VK code, pad_<action> = PB name. */
@@ -1251,7 +1251,7 @@ typedef struct {
     const char *section;            /* non-NULL: a sub-heading row with this text is drawn above the row */
 } MenuItem;
 enum { T_DISPLAY, T_VIDEO, T_AUDIO, T_GAME, T_ENH, T_DEBUG, T_COUNT, T_ACTIONS = T_COUNT };
-static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio/Input", "Game", "Enhancements", "Debug" };
+static const char *const tab_names[T_COUNT] = { "Display", "Video", "Audio", "Game/Input", "Enhancements", "Debug" };
 /* left edge of tab t (t = T_COUNT: right end) in a bar from a to b; widths follow the label lengths */
 static int tab_edge(int t, int a, int b) {
     int tot = 0, cum = 0;
@@ -1397,17 +1397,18 @@ static MenuItem menu_items[] = {
     { "Dialogue", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
       "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.", T_AUDIO },
     { "Chatter Frequency", MI_CHOICE, &opt.chatter, v_chatter, 4, chatter_names, NULL, NULL, "audio", "chatter", NULL,
-      "How often the babies say random lines while you play. Cutscenes are not affected.", T_ENH },
+      "How often the babies say random lines while you play. Cutscenes are not affected.", T_AUDIO,
+      "Fixes/Enhancements" },
     { "Restored Lines", MI_CHOICE, &opt.voice_restore, v_bool, 2, off_on, NULL, NULL, "audio", "voice_restore", NULL,
-      "On: lines the game recorded but never plays come back: in random chatter (unheard first, then repeating), the deli clerks in the pie gallery, Phil's trike target landing.", T_ENH },
+      "On: lines the game recorded but never plays come back: in random chatter (unheard first, then repeating), the deli clerks in the pie gallery, Phil's trike target landing.", T_AUDIO },
     { "Unused Hub Lines", MI_CHOICE, &opt.voice_hub, v_bool, 2, off_on, NULL, NULL, "audio", "voice_hub", NULL,
-      "On: in the house between levels, Tommy now and then says one of his unused lines (needs Restored Lines On).", T_ENH },
+      "On: in the house between levels, Tommy now and then says one of his unused lines (needs Restored Lines On).", T_AUDIO },
     { "Golf Reactions", MI_CHOICE, &opt.voice_golf, v_bool, 2, off_on, NULL, NULL, "audio", "voice_golf", NULL,
-      "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original.", T_ENH },
+      "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original.", T_AUDIO },
     { "Reptar Bar Sound", MI_CHOICE, &opt.bar_roar, v_barsnd, 3, barsnd_names, NULL, NULL, "audio", "bar_roar", NULL,
-      "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.", T_ENH },
+      "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.", T_AUDIO },
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
-      "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_ENH },
+      "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
     { "Extended View Distance", MI_CHOICE, &opt.view_ext, v_chatter, 4, viewext_names, NULL, NULL, "video", "view_ext", NULL,
       "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; "
       "far parts can then be missing. Off: original.", T_ENH },
@@ -1437,14 +1438,8 @@ static MenuItem menu_items[] = {
     { "Final Level Behavior", MI_CHOICE, &opt.final_level, v_bool, 2, finallevel_names, NULL, NULL, "game", "final_level", NULL,
       "Enhanced: after the last puzzle piece you stay in the level; the TV in the house (Triangle) starts Reptar 2010; "
       "after the credits you keep your pieces and bars. Default: straight on to the final level.", T_ENH },
-    { "Right-stick camera", MI_CHOICE, &opt.rcam, v_rcam, 3, rcam_names, NULL, NULL, "input", "rstick_camera", NULL,
-      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_AUDIO, "Input" },
-    { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
-      "Normal: stick up looks up. Inverted: stick up looks down.", T_AUDIO },
-    { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
-      "Choose the keyboard key and controller button for each PS1 button.", T_AUDIO },
     { "Real-time game step", MI_CHOICE, &opt.fixed_timestep, v_bool, 2, off_on, NULL, NULL, "video",
-      "realtime_step", NULL, "Game time follows real time. Needed for correct speed above 60 fps.", T_GAME },
+      "realtime_step", NULL, "Game time follows real time. Needed for correct speed above 60 fps.", T_GAME, "Game" },
     { "CPU overclock", MI_CHOICE, &opt.overclock, v_oc, 6, NULL, "%dx", NULL, "video", "overclock", NULL,
       "Virtual PS1 CPU speed. Takes effect after a restart.", T_GAME },
     { "Golf aim speed", MI_CHOICE, &opt.golf_aim, v_golf, 7, NULL, NULL, show_golf, "game", "golf_aim", NULL,
@@ -1458,8 +1453,14 @@ static MenuItem menu_items[] = {
     { "Dump textures", MI_CHOICE, &opt.tex_dump, v_bool, 2, off_on, NULL, NULL, "textures", "dump", ap_texdump,
       "For texture pack makers: every texture the game draws is saved once as a PNG named for packs, in "
       "textures_dump next to the game (GPU renderer). See MODDING.md.", T_GAME },
-    { "Mods...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_mods,  /* last on its page */
+    { "Mods...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_mods,  /* last of the Game section */
       "Turn installed mods on or off (cheats and RAM patches take effect right away). Add mods with the launcher.", T_GAME },
+    { "Right-stick camera", MI_CHOICE, &opt.rcam, v_rcam, 3, rcam_names, NULL, NULL, "input", "rstick_camera", NULL,
+      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME, "Input" },
+    { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
+      "Normal: stick up looks up. Inverted: stick up looks down.", T_GAME },
+    { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
+      "Choose the keyboard key and controller button for each PS1 button.", T_GAME },
     { "Puzzle pieces", MI_CHOICE, &dbg_pieces, v_pieces, 13, NULL, NULL, show_pieces, NULL, NULL, ap_pieces,
       "Pieces you have earned. Fewer: unplaced pieces go first. More: new pieces wait in the puzzle screen. 12 opens the "
       "final level. Changes your progress (saved with the next memory card save).", T_DEBUG },
@@ -1816,7 +1817,7 @@ static void mod_draw(HDC dc, int cw, int ch) {
          x0 + pw - pad, hy + rowh * 3 / 2, dim, DT_CENTER);
 }
 
-/* Control Bindings (Audio/Input page row): one row per PS1 button with a Keyboard and a Controller cell, then
+/* Control Bindings (Game/Input page row): one row per PS1 button with a Keyboard and a Controller cell, then
    "Reset to defaults". Enter / A / click on a cell waits for the new key or button; Esc (or L3 / R3 / PS) cancels.
    Written to the ini when the page closes. */
 #define BND_ROWS (BA_N + 1)                  /* actions + reset */
@@ -2355,7 +2356,7 @@ static void menu_test_step(int step) {
         int ns2 = (int)(sizeof bs / sizeof bs[0]);
         if (step >= ns2) { menu_open = 0; return; }
         int k = bs[step];
-        if (k == -2) { menu_set_tab(T_AUDIO); ac_binds(); return; }
+        if (k == -2) { menu_set_tab(T_GAME); ac_binds(); return; }
         if (k == -3 || k == -4) {
             char kc[16], kx[16];
             key_name(bind_key[BA_CROSS], kc, sizeof kc); key_name(bind_key[BA_CIRCLE], kx, sizeof kx);

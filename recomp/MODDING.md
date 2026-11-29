@@ -166,7 +166,7 @@ renderer draws the original textures.
 
 **Making a pack:**
 
-1. Turn on **F1 > Game > Dump textures** (or `dump=1` under `[textures]` in `rugrats.ini`).
+1. Turn on **F1 > Game/Input > Dump textures** (or `dump=1` under `[textures]` in `rugrats.ini`).
 2. Play through the parts you want to change. Every texture the game draws is saved once to `textures_dump\`
    next to `Rugrats.exe`, already named the way a pack needs it.
 3. Copy the pictures you want to change into your mod's texture folder and edit them. Make them bigger for more

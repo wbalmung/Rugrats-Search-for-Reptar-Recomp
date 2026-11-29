@@ -170,40 +170,40 @@ SETTINGS = [
     ("Video", "Renderer Fixes", "video", "render_fixes", 1, BOOL, OFF_ON,
      "Objects stay hidden behind nearer walls; doubled faces no longer flicker; a model's solid parts hide its parts "
      "behind them; props right at the camera keep their faces up to the screen edge. Off: original."),
-    ("Audio/Input", "Volume", "audio", "volume", 100, VOL, _pct, "Master volume."),
-    ("Audio/Input", "Music", "audio", "music", 100, VOL, _pct, "Background music."),
-    ("Audio/Input", "Sound effects", "audio", "sfx", 100, VOL, _pct, "Effects and ambient sounds."),
-    ("Audio/Input", "Dialogue", "audio", "dialogue", 100, VOL, _pct,
+    ("Audio", "Volume", "audio", "volume", 100, VOL, _pct, "Master volume."),
+    ("Audio", "Music", "audio", "music", 100, VOL, _pct, "Background music."),
+    ("Audio", "Sound effects", "audio", "sfx", 100, VOL, _pct, "Effects and ambient sounds."),
+    ("Audio", "Dialogue", "audio", "dialogue", 100, VOL, _pct,
      "Spoken lines in play and in-game cutscenes. Movies follow only the master volume."),
-    ("Audio/Input", "Right-stick camera", "input", "rstick_camera", 1, [0, 1, 2], ["Off", "On", "On, auto-center"],
-     "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released."),
-    ("Audio/Input", "Camera up/down", "input", "rstick_invert", 0, BOOL, ["Normal", "Inverted"],
-     "Normal: stick up looks up. Inverted: stick up looks down."),
-    ("Game", "Real-time game step", "video", "realtime_step", 1, BOOL, OFF_ON,
+    ("Audio", "Chatter Frequency", "audio", "chatter", 0, [0, 1, 2, 3], ["Original", "Less often", "Rarely", "Off"],
+     "How often the babies say random lines while you play. Cutscenes are not affected."),
+    ("Audio", "Restored Lines", "audio", "voice_restore", 1, BOOL, OFF_ON,
+     "On: lines the game recorded but never plays come back: in random chatter (unheard first, then repeating), the deli clerks in the pie gallery, Phil's trike target landing."),
+    ("Audio", "Unused Hub Lines", "audio", "voice_hub", 1, BOOL, OFF_ON,
+     "On: in the house between levels, Tommy now and then says one of his unused lines (needs Restored Lines On)."),
+    ("Audio", "Golf Reactions", "audio", "voice_golf", 1, BOOL, OFF_ON,
+     "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original."),
+    ("Audio", "Reptar Bar Sound", "audio", "bar_roar", 1, [1, 0, 2], ["Chime + roar", "Chime only", "Off"],
+     "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing."),
+    ("Audio", "Note Fade-out", "audio", "note_fade", 1, BOOL, OFF_ON,
+     "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks)."),
+    ("Game/Input", "Real-time game step", "video", "realtime_step", 1, BOOL, OFF_ON,
      "Game time follows real time. Needed for correct speed above 60 fps."),
-    ("Game", "CPU overclock", "video", "overclock", 4, [1, 2, 3, 4, 6, 8], lambda v: f"{v}x", "Virtual PS1 CPU speed."),
-    ("Game", "Golf aim speed", "game", "golf_aim", 100, [0, 25, 50, 75, 100, 150, 200], _golf,
+    ("Game/Input", "CPU overclock", "video", "overclock", 4, [1, 2, 3, 4, 6, 8], lambda v: f"{v}x", "Virtual PS1 CPU speed."),
+    ("Game/Input", "Golf aim speed", "game", "golf_aim", 100, [0, 25, 50, 75, 100, 150, 200], _golf,
      "How fast left/right turns the aim in the golf holes, same at any frame rate. Uncorrected: faster at higher fps."),
-    ("Game", "Skip intro", "game", "skip_intro", 0, BOOL, OFF_ON,
+    ("Game/Input", "Skip intro", "game", "skip_intro", 0, BOOL, OFF_ON,
      "Boot straight to the title: skips the legal screen and logo movies."),
-    ("Game", "Discord status", "discord", "enabled", 1, BOOL, OFF_ON,
+    ("Game/Input", "Discord status", "discord", "enabled", 1, BOOL, OFF_ON,
      "Shows the game and the current level in your Discord profile (Discord desktop app must be running)."),
-    ("Game", "Save slot", "game", "slot", 1, [1, 2, 3, 4], None, "Slot for quick save / quick load. In game: F6 next slot."),
-    ("Game", "Dump textures", "textures", "dump", 0, BOOL, OFF_ON,
+    ("Game/Input", "Save slot", "game", "slot", 1, [1, 2, 3, 4], None, "Slot for quick save / quick load. In game: F6 next slot."),
+    ("Game/Input", "Dump textures", "textures", "dump", 0, BOOL, OFF_ON,
      "For texture pack makers: every texture the game draws is saved once as a PNG named for packs, in "
      "textures_dump next to the game (GPU renderer). See MODDING.md."),
-    ("Enhancements", "Chatter Frequency", "audio", "chatter", 0, [0, 1, 2, 3], ["Original", "Less often", "Rarely", "Off"],
-     "How often the babies say random lines while you play. Cutscenes are not affected."),
-    ("Enhancements", "Restored Lines", "audio", "voice_restore", 1, BOOL, OFF_ON,
-     "On: lines the game recorded but never plays come back: in random chatter (unheard first, then repeating), the deli clerks in the pie gallery, Phil's trike target landing."),
-    ("Enhancements", "Unused Hub Lines", "audio", "voice_hub", 1, BOOL, OFF_ON,
-     "On: in the house between levels, Tommy now and then says one of his unused lines (needs Restored Lines On)."),
-    ("Enhancements", "Golf Reactions", "audio", "voice_golf", 1, BOOL, OFF_ON,
-     "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original."),
-    ("Enhancements", "Reptar Bar Sound", "audio", "bar_roar", 1, [1, 0, 2], ["Chime + roar", "Chime only", "Off"],
-     "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing."),
-    ("Enhancements", "Note Fade-out", "audio", "note_fade", 1, BOOL, OFF_ON,
-     "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks)."),
+    ("Game/Input", "Right-stick camera", "input", "rstick_camera", 1, [0, 1, 2], ["Off", "On", "On, auto-center"],
+     "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released."),
+    ("Game/Input", "Camera up/down", "input", "rstick_invert", 0, BOOL, ["Normal", "Inverted"],
+     "Normal: stick up looks up. Inverted: stick up looks down."),
     ("Enhancements", "Extended View Distance", "video", "view_ext", 2, [0, 1, 2, 3], ["Off", "Short", "Medium", "Full"],
      "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; far parts can then be missing. Off: original."),
     ("Enhancements", "Smooth Cutscenes", "video", "cut_smooth", 1, BOOL, OFF_ON,
@@ -228,9 +228,10 @@ SETTINGS = [
     ("Enhancements", "Final Level Behavior", "game", "final_level", 1, BOOL, ["Default", "Enhanced"],
      "Enhanced: after the last puzzle piece you stay in the level; the TV in the house starts Reptar 2010. Default: straight on."),
 ]
-TABS = ["Display", "Video", "Audio/Input", "Game", "Enhancements"]
+TABS = ["Display", "Video", "Audio", "Game/Input", "Enhancements"]
 # sub-heading drawn above a row, like the in-game menu's `section` field: label -> heading
-SECTIONS = {"Frame overlap": "Fixes", "Volume": "Audio", "Right-stick camera": "Input"}
+SECTIONS = {"Frame overlap": "Fixes", "Volume": "Audio", "Chatter Frequency": "Fixes/Enhancements",
+            "Real-time game step": "Game", "Right-stick camera": "Input"}
 
 # ---- control bindings: mirrors bind_def[] / pb_* in runtime/host_win32.c ([bindings] in rugrats.ini) ------------
 # (label, ini name, default Windows VK code, default controller button)
@@ -1303,7 +1304,7 @@ def gui():
         dlg.grab_set()
         dlg.focus_set()
 
-    bind_page = pages["Audio/Input"]
+    bind_page = pages["Game/Input"]
     bind_btn = ttk.Button(bind_page, text="Control Bindings...", command=bindings_dialog)
     bind_btn.grid(row=bind_page.grid_size()[1], column=0, columnspan=2, sticky="w", padx=(18, 12), pady=(18, 4))
     bind_hint = "Choose the keyboard key and controller button for each PS1 button."
@@ -1381,7 +1382,7 @@ def gui():
     ttk.Label(mod_tab, wraplength=660, justify="left", style="Muted.TLabel", text=(
         "Mods change the game: cheats, memory patches, replaced game files and texture packs. Turn one on with a double-click or Space; "
         "mods lower in the list win over the ones above. Changes to mods with files apply at the next game start. "
-        "In game: F1 > Game > Mods."
+        "In game: F1 > Game/Input > Mods."
     )).pack(fill="x", padx=12, pady=(14, 6))
     mbox = ttk.Frame(mod_tab)
     mbox.pack(fill="both", expand=True, padx=8)
