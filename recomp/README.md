@@ -968,6 +968,19 @@ anims resume at that speed, so the walk plays at 2x until the player stops (same
 `80057214` notes the shot's speed write, and the walk body hook (`8005e1f4`) puts 0x1000 (0x800 for model 8) back on the
 first walking frame where neither layer (`obj+0xa8`, `obj+0xb4`) plays 0x27/0x32.
 
+Character Turning (Enhancements page, ini `[game] npc_turn`: 1 Fixed = default, 0 Original; `RUGRATS_NPCTURN`,
+debug `RUGRATS_TURNLOG=1`): AI characters (`obj+0` flag 0x4000, set up by `80081bac`: Spike, babies following the
+player, Angelica, clerks and other NPCs) turn toward their goal in `800820e0`; while idle with heading left to turn it
+sets `obj+0x688` bit 0x10000, and the idle handler `8005d11c` (via `80059204`, which for AI always says "turn left")
+plays anim 0x3f. The turn ids 0x3f / 0x40 are not turn animations: every character's anim row (`obj+0xEC` -> 4 ANM
+slots via `obj+0xE8`) points them at anims 2 / 1, the two halves of its walk cycle. When the goal keeps moving (a
+follower's goal is the player; Spike's leash in the hub yard keeps him home while his goal tracks Tommy), the
+character walks in place as long as it turns (original game; reported for Spike in the hub yard, Tommy / Phil / Lil
+in Chuckie's Glasses, Angelica in Circus Angelicus, Chuckie in Toy Palace). Fixed: a hook on `80059204` answers "not
+turning" for AI characters; they still turn (same headings), in their idle pose. The player keeps the step-turn.
+No character has a real turn animation; Spike's one unreferenced hub ANM group (slots 860-863) is a lie-down.
+Repro `saves_kept/spike_walk_in_place_1836.state`.
+
 "Let There Be Light" Fixes (Enhancements page, ini `[game] light_fixes`: 1 Fixed = default, 0 Original; an older ini's
 `fan_still` key is used when `light_fixes` is missing; `RUGRATS_LIGHTFIXES`). Four parts, all only in db 12:
 

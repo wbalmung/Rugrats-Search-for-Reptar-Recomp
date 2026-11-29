@@ -826,12 +826,13 @@ void host_state_done(int loaded) {
     state_shot_n = 0;
     snprintf(state_shot_name, sizeof state_shot_name, "state_%s", loaded ? "load" : "save");
 }
+static double test_load_t60 = -1;   /* script clock right after the last state load (RUGRATS_INPUT +t entries) */
 /* host values kept in a state (tests only: the scripted-input clock, so a load replays the same input) */
 void host_state(StateIO *s) {
     st_prefix(s, "host");
     double t = test_t60;
     ST(s, t);
-    if (st_loading(s) && test_frames) { test_t60 = t; rt_logf("test: script clock now t60 %.0f\n", t); }
+    if (st_loading(s) && test_frames) { test_t60 = t; test_load_t60 = t; rt_logf("test: script clock now t60 %.0f\n", t); }
 }
 
 static void bench_save_shot(void) {
@@ -904,8 +905,9 @@ static int test_input(void) {
     if (bench_measure) return bench_input(t);
     {   /* RUGRATS_INPUT=<t60>:<hex buttons>[:<frames held, default 6>],... replaces the default script (tests).
            Buttons (PS1 bits): select 1, start 8, up 10, right 20, down 40, left 80, L2 100, R2 200, L1 400,
-           R1 800, triangle 1000, circle 2000, cross 4000, square 8000. */
-        static int n = -1, given, at[256], len[256], btn[256];
+           R1 800, triangle 1000, circle 2000, cross 4000, square 8000. A time written +<t60> counts from the last
+           state load (the script clock it restored); such entries wait until a load has happened. */
+        static int n = -1, given, at[256], len[256], btn[256], rel[256];
         if (n < 0) {
             n = 0;
             const char *e = getenv("RUGRATS_INPUT");
@@ -913,6 +915,8 @@ static int test_input(void) {
             while (e && *e && n < 256) {
                 int a = 0, l = 6, used = 0;
                 unsigned b = 0;
+                rel[n] = *e == '+';
+                if (rel[n]) e++;
                 if (sscanf(e, "%d:%x%n", &a, &b, &used) < 2) break;
                 e += used;
                 if (*e == ':') { int u2 = 0; sscanf(e + 1, "%d%n", &l, &u2); e += 1 + u2; }
@@ -923,7 +927,11 @@ static int test_input(void) {
         }
         if (given) {
             int m = 0;
-            for (int i = 0; i < n; i++) if (t >= at[i] && t < at[i] + len[i]) m |= btn[i];
+            for (int i = 0; i < n; i++) {
+                if (rel[i] && test_load_t60 < 0) continue;
+                const int a = at[i] + (rel[i] ? (int)test_load_t60 : 0);
+                if (t >= a && t < a + len[i]) m |= btn[i];
+            }
             return m;
         }
     }
@@ -1421,6 +1429,9 @@ static MenuItem menu_items[] = {
     { "Walk After Shooting", MI_CHOICE, &opt.shot_walk, v_bool, 2, shotwalk_names, NULL, NULL, "game", "shot_walk", NULL,
       "Fixed: after firing while walking (Angelica's laser), the walk animation goes back to normal speed. "
       "Original: it keeps playing at double speed until you stop.", T_ENH },
+    { "Character Turning", MI_CHOICE, &opt.npc_turn, v_bool, 2, shotwalk_names, NULL, NULL, "game", "npc_turn", NULL,
+      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are "
+      "going without walking in place. Original: they play their walk animation in place while they turn.", T_ENH },
     { "\"Let There Be Light\" Fixes", MI_CHOICE, &opt.light_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "light_fixes", NULL,
       "Fixed: the power is out, so the kitchen ceiling fan stands still and various objects that kept their daytime "
       "colours get night colours; hedges shed leaves instead of stray markers. Original: as on the disc.", T_ENH },
@@ -2848,6 +2859,7 @@ static void load_config(void) {
     if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1;
     opt.wall_bonk = GetPrivateProfileIntA("game", "wall_bonk", 1, ini) != 0;
     opt.shot_walk = GetPrivateProfileIntA("game", "shot_walk", 1, ini) != 0;
+    opt.npc_turn = GetPrivateProfileIntA("game", "npc_turn", 1, ini) != 0;
     opt.cut_smooth = GetPrivateProfileIntA("video", "cut_smooth", 1, ini) != 0;
     /* "Let There Be Light" Fixes; an ini from before the merge (2026-11-19) may only have the old Ceiling Fan key */
     opt.light_fixes = GetPrivateProfileIntA("game", "light_fixes", GetPrivateProfileIntA("game", "fan_still", 1, ini), ini) != 0;
@@ -2968,6 +2980,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_RCAMOVR"))) opt.rcam_override = atoi(e) != 0;
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;
         if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
         if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_FANSTILL"))) opt.fan_still = atoi(e) != 0;     /* debug: one part alone */

@@ -79,6 +79,7 @@ HOOKS = {
     0x80019c88: "cutscene stream CD callback: arrival time of each packet (Smooth Cutscenes)",
     0x8005e134: "player walk step: 30 fps step x ticks/10 with carried remainder (soap walk speed at high fps)",
     0x8005e1f4: "player walk state body (state 2): Wall Bonk option turns its bonk request (state 9) into idle",
+    0x80059204: "idle turn query (a0 = obj): Character Turning option keeps AI characters out of the turn-in-place (walk) anim",
     0x80072d38: "proximity checker (5 objects per frame, in/out-of-range callbacks): runs at 30 Hz game time (door close sound)",
     0x8008864c: "spawn particle from descriptor a0 (feather rate match, RUGRATS_PARTLOG)",
     0x80057214: "set animation speed obj+0xe4 (clamp): Walk After Shooting option resets the walk to 1x after a shot",

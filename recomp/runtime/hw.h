@@ -175,6 +175,7 @@ typedef struct {
     int wall_bonk;       /* 1 = original: walking into a wall bonks (anim, sound, short lock); 0 = just stop */
     int cut_smooth;      /* 1 = in-engine cutscenes blended between their 18.75/s CD packets (hooks.c), 0 = original */
     int shot_walk;       /* 1 = Fixed: the walk goes back to 1x after shooting while walking; 0 = original (stays 2x) */
+    int npc_turn;        /* 1 = Fixed: AI characters turn toward their goal in their idle pose; 0 = original (walk cycle in place) */
     int light_fixes;     /* "Let There Be Light" Fixes (F1 Enhancements, ini [game] light_fixes). 1 = Fixed: in db 12
                             (power out) the kitchen ceiling fan stands still and the daytime-coloured furniture textures
                             get night colours; 0 = original. Parts below can be turned off alone for debugging. */

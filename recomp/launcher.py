@@ -214,6 +214,8 @@ SETTINGS = [
      "On: walking into a wall bonks (sound, short loss of control). Off: you just stop at the wall."),
     ("Enhancements", "Walk After Shooting", "game", "shot_walk", 1, BOOL, ["Original", "Fixed"],
      "Fixed: after firing while walking, the walk animation goes back to normal speed. Original: it stays double speed."),
+    ("Enhancements", "Character Turning", "game", "npc_turn", 1, BOOL, ["Original", "Fixed"],
+     "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going without walking in place. Original: they play their walk animation in place while they turn."),
     ("Enhancements", "\"Let There Be Light\" Fixes", "game", "light_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept "
      "their daytime colours get night colours. Original: as on the disc."),

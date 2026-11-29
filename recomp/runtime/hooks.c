@@ -4411,6 +4411,39 @@ int rt_hook_8005e1f4(void) {
     if (mem_r8(obj + 396) == 9) mem_w8(obj + 396, 0);
     return 1;
 }
+/* Character Turning (opt.npc_turn). AI characters (obj+0 flag 0x4000, set up by 80081bac: Spike, babies following the
+   player, Angelica, clerks and other NPCs) turn toward their goal obj+0x67c in 800820e0 (called from the character
+   update 8005a068 via 80082264): it sets the target heading obj+0x2c, steps the yaw obj+0x24 by up to gp+0x5c4, and
+   while the character is idle (obj+0x18c == 0) with heading left to turn it sets obj+0x688 bit 0x10000. The idle
+   handler 8005d11c asks 80059204(obj), which for AI characters returns -1 while that bit is set (never +1: always
+   the left turn), and then plays generic anim 0x35 = anim 0x3f (8005bbf4 also asks it for the anim speed). The turn
+   ids 0x3f / 0x40 are no turn animations: each character's anim row (obj+0xEC) points them at the data of anims 2 / 1,
+   the two halves of its walk cycle. When the goal keeps moving (a follower's goal is the player, Spike's leash in the
+   hub yard keeps him home while his goal tracks Tommy), the character walks in place for as long as it turns
+   (original game; user report 2026-11-28: Spike in the hub, Tommy / Phil / Lil in Chuckie's Glasses, Angelica in
+   Circus Angelicus, Chuckie in Toy Palace). Fixed: 80059204 answers 0 for AI characters, so they turn in their idle
+   pose (800820e0 still does the turning; the idle handler puts the idle anim back). The player (no 0x4000 flag) keeps
+   the step-turn. RUGRATS_TURNLOG=1 logs each AI character the first time it would have started the step-turn. */
+int rt_hook_80059204(void) {
+    const uint32_t obj = cpu.r[4];
+    static int log = -1;
+    if (log < 0) log = getenv("RUGRATS_TURNLOG") != NULL;
+    if (log && (mem_r32(obj) & 0x4000u) && (mem_r32(obj + 0x688) & 0x10000u) && cpu.r[31] == 0x8005d81cu) {
+        static uint32_t seen[64]; static int nseen, lvl = -1;
+        if (lvl != hooks_level) { lvl = hooks_level; nseen = 0; }
+        int i = 0;
+        while (i < nseen && seen[i] != obj) i++;
+        if (i == nseen && nseen < 64) {
+            seen[nseen++] = obj;
+            rt_logf("turnlog: db %d obj %08x id %x type %d ai %d state %d anim %x vbl %u\n", hooks_level, obj,
+                    mem_r16(obj + 0x96), (int16_t)mem_r16(obj + 0x15c), mem_r16(obj + 0x66e), mem_r8(obj + 0x699),
+                    (int16_t)mem_r16(obj + 0xa8), hooks_frame());
+        }
+    }
+    if (!opt.npc_turn || !(mem_r32(obj) & 0x4000u)) return 0;
+    cpu.r[2] = 0;
+    return 1;
+}
 /* Player walk step 8005e134(obj), called by the walk body every frame: adds dir * step to this frame's velocity
    (obj+216/218/220, int16; reset every frame), with dir = VectorNormal(obj+376..384) (8009f278, 4096 = 1) and
    step = trunc(speed obj+388 * ticks * 400 / 4096), each axis then truncated again (80076944: v * step >> 12, rounded
