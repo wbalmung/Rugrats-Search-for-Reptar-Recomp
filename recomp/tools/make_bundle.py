@@ -272,8 +272,17 @@ def write_licenses(out):
                 "Neither is changed. The game itself is not included: it is built from your own disc image.\n")
 
 
+def drop_caches(out):
+    """The self-tests run the bundled Python, which leaves __pycache__ folders. Their .pyc files store the full path
+    of the folder they were compiled in, so they must not ship (refuse_game_data checks)."""
+    for d, dirs, _ in os.walk(out):
+        if "__pycache__" in dirs:
+            shutil.rmtree(os.path.join(d, "__pycache__"))
+            dirs.remove("__pycache__")
+
+
 def refuse_game_data(out):
-    """Last check on the finished folder: no file type that could be game data, and no built game."""
+    """Last check on the finished folder: no file type that could be game data, no built game, no .pyc (local paths)."""
     bad = []
     ours = re.compile(r"\.(bin|cue|iso|img|chd|pbp|ecm|state|mcd|mcr|sav|str|xa|tim|vab|vh|vb|ini|log|bps|ips|xdelta|tex|fnt)$", re.I)
     for d, _, names in os.walk(out):
@@ -284,7 +293,7 @@ def refuse_game_data(out):
                 continue
             if rel == "." and n == "RugratsLauncher.exe":            # our own stub, built above from launcher_stub.c
                 continue
-            if n.lower() == "rugrats.exe" or (not third and (ours.search(n) or n.lower().endswith((".exe", ".dll")))):
+            if n.lower() == "rugrats.exe" or n.lower().endswith(".pyc") or (not third and (ours.search(n) or n.lower().endswith((".exe", ".dll")))):
                 bad.append(os.path.join(rel, n))
     if bad:
         sys.exit("refused: the bundle holds files that must not ship:\n  " + "\n  ".join(bad))
@@ -307,6 +316,7 @@ def main():
     test_compile(out)
     build_launcher_exe(out)
     write_licenses(out)
+    drop_caches(out)
     refuse_game_data(out)
     size = sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(out) for n in ns)
     step(f"bundle: {out} ({size / 2**20:.0f} MB)")
