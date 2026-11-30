@@ -1417,6 +1417,9 @@ static MenuItem menu_items[] = {
       "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.", T_AUDIO },
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
       "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
+    { "Cutscene Music", MI_CHOICE, &opt.cine_music, v_bool, 2, shotwalk_names, NULL, NULL, "audio", "cine_music", NULL,
+      "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should. "
+      "Original: the level music keeps playing under the cutscene's own music.", T_AUDIO },
     { "Extended View Distance", MI_CHOICE, &opt.view_ext, v_chatter, 4, viewext_names, NULL, NULL, "video", "view_ext", NULL,
       "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; "
       "far parts can then be missing. Off: original.", T_ENH },
@@ -2853,6 +2856,7 @@ static void load_config(void) {
     opt.chatter = GetPrivateProfileIntA("audio", "chatter", 0, ini);
     if (opt.chatter < 0 || opt.chatter > 3) opt.chatter = 0;
     opt.note_fade = GetPrivateProfileIntA("audio", "note_fade", 1, ini) != 0;
+    opt.cine_music = GetPrivateProfileIntA("audio", "cine_music", 1, ini) != 0;
     opt.voice_restore = GetPrivateProfileIntA("audio", "voice_restore", 1, ini) != 0;
     opt.voice_hub = GetPrivateProfileIntA("audio", "voice_hub", 1, ini) != 0;
     opt.voice_golf = GetPrivateProfileIntA("audio", "voice_golf", 1, ini) != 0;
@@ -2976,6 +2980,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_GOLFAIM"))) opt.golf_aim = atoi(e);
         if ((e = getenv("RUGRATS_CHATTER"))) opt.chatter = atoi(e) & 3;
         if ((e = getenv("RUGRATS_NOTEFADE"))) opt.note_fade = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_CINEMUSIC"))) opt.cine_music = atoi(e) != 0;
         if ((e = getenv("RUGRATS_RESTORE"))) opt.voice_restore = atoi(e) != 0;
         if ((e = getenv("RUGRATS_HUBLINES"))) opt.voice_hub = atoi(e) != 0;
         if ((e = getenv("RUGRATS_GOLFVOX"))) opt.voice_golf = atoi(e) != 0;

@@ -171,6 +171,7 @@ typedef struct {
     int voice_golf;      /* 1 = Golf Reactions: score / fail / ball-rolling lines on the golf holes (hooks.c golf_*) */
     int voice_restore;   /* 1 = idle chatter also plays voice lines the game never requests (hooks.c), 0 = original */
     int note_fade;       /* 1 = released notes fade over >= ~3 ms (game's instant release rate 0 clicks), 0 = original */
+    int cine_music;      /* 1 = Fixed: a cutscene's music stop also stops level music with a resume pending (hooks.c cine_music_fix); 0 = original */
     int rcam_override;   /* 1 = right-stick camera also in levels where it is off by default (hooks.c rcam_excluded) */
     int wall_bonk;       /* 1 = original: walking into a wall bonks (anim, sound, short lock); 0 = just stop */
     int cut_smooth;      /* 1 = in-engine cutscenes blended between their 18.75/s CD packets (hooks.c), 0 = original */

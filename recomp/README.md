@@ -1237,6 +1237,15 @@ end drops from full level to 0 in 2 samples, a click (PCSX-Redux does the same, 
 release step at 256 (full scale to 0 in ~2.9 ms) for every voice; slower releases are untouched. Off is
 bit-identical to the original behaviour.
 
+Cutscene Music (Audio page, ini `[audio] cine_music`: 1 Fixed = default, 0 Original; `RUGRATS_CINEMUSIC`, debug
+`RUGRATS_CINEMUSICLOG=1`): a game bug. At the end of Chuckie's Glasses, cutscene 76 (Phil Loses HideSeek) pauses the
+level music and resumes it when it ends, and cutscene 78 (Chuckie Wins HideSeek) starts in the same frame and calls
+the game's music stop `8006ee14`. That stop only runs libsnd SsSepStop when the sequence's "playing" byte (+0x14) is
+set, but libsnd only sets it on its next tick after a play/resume request (+0x98 bit 0). So the stop is skipped and
+the level music plays under the cutscene's own XA music for the whole cutscene. Fixed: for the cutscene player's stop
+(ra `80074318`) a sequence with a pending play/resume counts as playing, so the game's own stop runs. Original is
+unchanged behaviour.
+
 Reptar Bar Sound (Audio page, ini `[audio] bar_roar`: 1 Chime + roar = original, 0 Chime only, 2 Off;
 `RUGRATS_BARROAR`): picking up a Reptar bar plays sound id 0x1c through `8006f26c`, called only from `800517a8`
 (bar collected, then the HUD counter update): program 15, one sample (at SPU 0x61b40 in one level, 0x512c0 in the toy store: each level loads its bank elsewhere) that holds both the chime

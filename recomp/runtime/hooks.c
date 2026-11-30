@@ -1197,11 +1197,37 @@ int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); return 0; }
 int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); return 0; }
 int rt_hook_80046340(void) { hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);
+/* Cutscene Music (opt.cine_music, user 2026-11-28; game bug, HANDOFF Session log). 8006ee14 = the game's music stop:
+   for the level's sequences (music block gp+0x4b8: +8 SEP id, +0xa / +0xb seq, -1 = none) it calls libsnd SsSepStop
+   800a8d00 only when 800a5e88 says the sequence is playing (libsnd seq struct [0x800E9D00 + 4*sep] + 176*seq, byte
+   +0x14). That byte is set by libsnd's tick, not by the play / resume call itself (those only set +0x98 bit 0, plus
+   bit 3 for a resume). A cutscene with flag 0x20 (cine table 0x800B8BD0 +7) pauses the level music and resumes it at
+   its end; when the next cutscene starts in the same frame (Chuckie's Glasses: cine 76 Phil Loses HideSeek -> 78
+   Chuckie Wins HideSeek), its stop (ra 80074318) sees +0x14 = 0 and skips the stop, so the level music plays under
+   the cutscene's own XA music. Fixed: for that caller, a sequence with a play/resume pending counts as playing (set
+   +0x14 so the game's own stop path runs; SsSepStop clears it). RUGRATS_CINEMUSIC=0/1, RUGRATS_CINEMUSICLOG=1. */
+static void cine_music_fix(void) {
+    static int lg = -1;
+    if (lg < 0) lg = getenv("RUGRATS_CINEMUSICLOG") != NULL;
+    const uint32_t mb = mem_r32(cpu.r[28] + 0x4b8u);
+    if (!mb) return;
+    const uint32_t sep = mem_r8(mb + 8);
+    for (int k = 0; k < 2; k++) {
+        const int seq = (int8_t)mem_r8(mb + 0xa + k);
+        if (seq < 0) continue;
+        const uint32_t ss = mem_r32(0x800E9D00u + 4u * sep) + 176u * (uint32_t)seq;
+        const uint32_t fl = mem_r32(ss + 0x98);
+        if (lg) rt_logf("cinemusic: stop sep %u seq %d state %u flags %x vbl %u%s\n", sep, seq, mem_r8(ss + 0x14), fl,
+                        hooks_frame(), (opt.cine_music && !mem_r8(ss + 0x14) && (fl & 1)) ? " -> pending, stopped" : "");
+        if (opt.cine_music && !mem_r8(ss + 0x14) && (fl & 1)) mem_w8(ss + 0x14, 1);
+    }
+}
 int rt_hook_8006ee14(void) {
     if (cpu.r[31] == 0x80018210u) {
         rt_logf("level: loop returned, next db %d at vblank %u\n", (int)cpu.r[20], hooks_frame());
         if ((int32_t)cpu.r[20] == -1) hooks_keep_progress_snap();
     }
+    if (cpu.r[31] == 0x80074318u) cine_music_fix();
     return 0;
 }
 
