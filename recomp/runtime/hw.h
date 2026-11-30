@@ -161,6 +161,7 @@ typedef struct {
     int renderer;        /* 1 = D3D11 hardware renderer for internal resolution above 1x, 0 = CPU threads */
     int perspective;     /* 1 = perspective-correct textures on 3D polygons with known corner depths (hi-res only; needs depthfix) */
     int subpixel;        /* keep the GTE's sub-pixel screen positions for hi-res drawing (no wobble): 0 off, 1 near only, 2 all */
+    int analog_move;     /* 1 = Analog Movement: left stick reaches the game as a DualShock stick, 360-degree movement (hooks.c rt_hook_8001acc0); 0 = stick = d-pad */
     int rcam;            /* right-stick camera: 0 off, 1 on, 2 on + drifts back behind the player when released */
     int rcam_invert;     /* 1 = stick up looks down */
     int chatter;         /* idle voice lines: 0 original, 1 less often (2x gap), 2 rarely (4x), 3 off */

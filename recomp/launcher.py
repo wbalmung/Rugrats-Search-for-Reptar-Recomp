@@ -203,6 +203,9 @@ SETTINGS = [
     ("Game/Input", "Dump textures", "textures", "dump", 0, BOOL, OFF_ON,
      "For texture pack makers: every texture the game draws is saved once as a PNG named for packs, in "
      "textures_dump next to the game (GPU renderer). See MODDING.md."),
+    ("Game/Input", "Analog Movement", "input", "analog_move", 1, BOOL, OFF_ON,
+     "On: the left stick moves in any direction, and a light push walks slower. "
+     "Off: the left stick acts as the d-pad (8 directions, original)."),
     ("Game/Input", "Right-stick camera", "input", "rstick_camera", 1, [0, 1, 2], ["Off", "On", "On, auto-center"],
      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released."),
     ("Game/Input", "Camera up/down", "input", "rstick_invert", 0, BOOL, ["Normal", "Inverted"],

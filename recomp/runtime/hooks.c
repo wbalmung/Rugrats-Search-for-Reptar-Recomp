@@ -2135,9 +2135,133 @@ static void lock_aim_fix(uint32_t pl, int32_t before, uint32_t ticks, int32_t db
         rt_logf("lockaim: step %d ticks %u cap %d fine %d -> %d (target %d)\n", d, ticks, cap, fine, n, t);
 }
 
+/* ---- Analog Movement (opt.analog_move, user 2026-11-28) ----------------------------------------------------
+   The game supports a DualShock in analog mode. Pad decoder 8001acc0 reads libpad's per-port buffers (0x800CDBB0,
+   12 bytes per port: +0 status 0 = ok, +1 pad ID, +2/+3 buttons active low, +4..+7 RX RY LX LY). With ID bit 1
+   set (0x73) it copies the stick bytes to input slots 17..20 (base 0x800CDA18, 21 words per port) and ALSO sets the
+   d-pad slots when LX / LY pass 52 / 203. Axis objects (0x800CDAC0, 20 bytes: +0 value -4096..4096, +4 type, +8/+12
+   slot ptrs): type 4 = two buttons (d-pad), type 2 = one stick byte (127 centre, +-24 dead zone, 103 -> full).
+   Movement (8005be24, and the second mover around 80061448) takes, per axis, the larger of the d-pad axis
+   (0x800C499C x / 0x800C49B4 y per player) and the stick axis (0x800C49A8 / 0x800C49C4). So even a real DualShock
+   snaps toward the 8 directions once a stick axis passes the d-pad threshold (that axis jumps to full).
+   Our SIO pad is digital (ID 0x41, misc.c) and the host turns the stick into d-pad bits, so the game only ever saw
+   8 directions. Now: before the decoder runs, port 1's buffer is shown as ID 0x73 with the host left stick in LX/LY
+   (radial dead zone from host_lstick; each axis mapped past the game's own +-24 dead zone, so axis = stick x 4096),
+   right stick centred (127; it stays our camera). While the stick is live for player 0 (obj+423 == 0) the four d-pad
+   axis loads in the movers read 0, so the stick alone sets the direction and speed: true 360 degrees, half stick =
+   slower walk (the game's own analog path). The d-pad, keys and menus are unchanged (stick still navigates menus
+   through the d-pad bits). RUGRATS_ANALOG=0/1; RUGRATS_ANALOGLOG=1 logs bytes per decode. */
+static int analog_live;     /* stick outside the dead zone at the last decode (player 0) */
+static int32_t analog_want_prev = -1;   /* last wanted heading seen by rt_load_8005c798; -1 = none (stick released) */
+static double analog_rate;              /* its smoothed rotation rate, heading units per tick */
+static uint8_t analog_byte(float c) {
+    float a = c < 0 ? -c : c;
+    if (a > 1) a = 1;
+    int d = (int)(a * 103.0f + 0.5f);
+    if (d <= 0) return 127;
+    return (uint8_t)(c < 0 ? 127 - 24 - d : 127 + 24 + d);
+}
+int hooks_golf_holding(void);
+int hooks_freecam_engaged(void);
+int rt_hook_8001acc0(void) {
+    analog_live = 0;
+    if (!opt.analog_move) return 0;
+    const uint32_t b = 0x800CDBB0u;                 /* port 1 */
+    /* no pad / not our digital pad. 0x73 = our own rewrite still there: the decoder can run again before libpad
+       refreshes the buffer at the next vblank (then it must still count as live, or the d-pad axis wins that frame:
+       30 degrees flickered with 45 at 60 fps in the first version) */
+    if (mem_r8(b) != 0 || (mem_r8(b + 1) != 0x41 && mem_r8(b + 1) != 0x73)) return 0;
+    float x = 0, y = 0;
+    if (!hooks_golf_holding() && !hooks_freecam_engaged()) host_lstick(&x, &y);   /* x right, y up */
+    {   /* outer dead zone: a push past 90% counts as full (sticks rarely read exactly 1 all the way round) */
+        float m = sqrtf(x * x + y * y);
+        if (m > 0.9f) { x /= m; y /= m; }
+    }
+    uint8_t lx = analog_byte(x), ly = analog_byte(-y);   /* PS1: LY 0 = up */
+    analog_live = lx != 127 || ly != 127;
+    if (!analog_live) { analog_want_prev = -1; analog_rate = 0; }
+    mem_w8(b + 1, 0x73);
+    mem_w8(b + 4, 127); mem_w8(b + 5, 127);
+    mem_w8(b + 6, lx); mem_w8(b + 7, ly);
+    static int lg = -1;
+    if (lg < 0) lg = getenv("RUGRATS_ANALOGLOG") != NULL;
+    if (lg && analog_live) rt_logf("analog: stick %.3f %.3f -> LX %u LY %u (frame %u)\n", x, y, lx, ly, hooks_frame());
+    return 0;
+}
+static uint32_t analog_dpad(uint32_t v, uint32_t obj) {
+    if (analog_live && mem_r8(obj + 423) == 0) return 0;
+    return v;
+}
+/* Walk animation hitch (user 2026-11-28: walking in circles, the walk animation hitched). 8005be24 takes the stick
+   vector's length (80076784, called from 8005c254, ra 8005c25c), clamps it to 4096 (s7, obj+0x1b0) and sets the
+   speed obj+0x184 = s7 x walk speed (gp+896 = 17 here) >> 12. The state machine (8005d554..) picks state 2 (normal
+   walk) when the speed is over 3933/4096 of the walk speed (80059008 / 800590d4), else state 1 (slow walk). So only
+   s7 = 4096 exactly gives speed 17 = state 2; with the stick, the length of the integer axis pair comes out 4038..4095
+   except straight along an axis, so going round flipped 2 <-> 1 every quarter turn (d-pad: always 4096). A length
+   within 5% of full is now 4096 for player 0 while the stick is live (the near-full push already reads as full,
+   see the outer dead zone in rt_hook_8001acc0). */
+void f_80076784(void);
+int rt_hook_80076784(void) {
+    static int inside;
+    if (inside || cpu.r[31] != 0x8005c25cu || !analog_live || mem_r8(cpu.r[17] + 423) != 0) return 0;
+    inside = 1;
+    f_80076784();           /* the original (enters this hook again: `inside`) */
+    inside = 0;
+    if ((int32_t)cpu.r[2] >= 3900 && (int32_t)cpu.r[2] < 4096) cpu.r[2] = 4096;
+    return 1;
+}
+/* Spinning in place (same report: circling the stick fast, the character stopped and spun). In 8005be24 (s6 == 0),
+   s0 = wanted heading - facing (wrapped, clamped +-1536), s5 = last frame's speed obj+0x184. If s5 < gp+1096 (100;
+   walking speed is 17, so always) and |s0| > gp+1100 (1024 = 90 degrees), the character stops and turns in place
+   first (made for flicking the d-pad behind you). The facing turns ~400 degrees/s, so a stick going round faster
+   than that pulls ahead past 90 degrees, he stops, and never catches up: spins. Now, for player 0 with the stick
+   live, while the wanted heading (s2, stick through the camera) is turning smoothly, 120..2000 degrees/s of game
+   time (the stick going round, not held still and not flicked across), the threshold read at 8005c798 returns 0 so
+   the game takes its own walk-while-turning path (8005c8bc: target = wanted, keep walking at speed; the facing
+   still turns at its normal rate): he walks a tight circle instead. A held stick behind him, a flick, or the
+   d-pad turn in place as before. Read on every frame with the stick pushed; it only matters when |s0| > 90 degrees.
+   RUGRATS_ANALOGTURN=0 = original rule. */
+uint32_t rt_load_8005c798(uint32_t v) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_ANALOGTURN"); on = e ? atoi(e) != 0 : 1; }
+    const int32_t want = (int32_t)(cpu.r[18] & 0xfff);
+    const int32_t prev = analog_want_prev;
+    analog_want_prev = want;
+    if (!on || !opt.analog_move || !analog_live || mem_r8(cpu.r[17] + 423) != 0) { analog_want_prev = -1; return v; }
+    if (prev < 0) return v;
+    uint32_t ticks = mem_r32(cpu.r[28] + 156);
+    if (ticks < 1) ticks = 1;
+    if (ticks > 40) ticks = 40;
+    int32_t d = ((want - prev + 2048) & 4095) - 2048;
+    if (d < 0) d = -d;
+    /* rotation rate in heading units per tick (4096 per turn, 300 ticks per second), averaged over ~0.1 s: the
+       stick is read once per game frame and a thumb is not steady, so one frame's step is too noisy (a 720 deg/s
+       circle read as flicks on some frames and stopped him). 120 deg/s = 4.6, 2000 deg/s = 75.9 */
+    const double a = ticks / (ticks + 30.0);
+    analog_rate = analog_rate * (1 - a) + (double)d / ticks * a;
+    if (analog_rate < 4.6 || analog_rate > 75.9) return v;
+    return 0;
+}
+uint32_t rt_load_8005c0b4(uint32_t v) { return analog_dpad(v, cpu.r[17]); }   /* s1 = player */
+uint32_t rt_load_8005c0ec(uint32_t v) { return analog_dpad(v, cpu.r[17]); }
+uint32_t rt_load_80061480(uint32_t v) { return analog_dpad(v, cpu.r[19]); }   /* s3 = player */
+uint32_t rt_load_800614ec(uint32_t v) { return analog_dpad(v, cpu.r[19]); }
+
 int rt_hook_8005be24(void) {
     static int inside;
     if (inside) return 0;
+    {   /* debug: RUGRATS_MOVELOG=1 logs player 0's movement fields at each entry (= result of the last call) */
+        static int ml = -1;
+        if (ml < 0) ml = getenv("RUGRATS_MOVELOG") != NULL;
+        const uint32_t o = cpu.r[4];
+        if (ml && mem_r8(o + 423) == 0)
+            rt_logf("move f%u t%u pos %d %d face %d tgt %d c184 %d st %u mag %d lx %u ly %u thr %d %d anim %08x %08x %08x\n",
+                    hooks_frame(), mem_r32(cpu.r[28] + 156), (int32_t)mem_r32(o + 0x18), (int32_t)mem_r32(o + 0x20),
+                    (int16_t)mem_r16(o + 0x24) & 0xfff, (int16_t)mem_r16(o + 0x2c) & 0xfff, (int32_t)mem_r32(o + 0x184),
+                    mem_r8(o + 0x18c), (int16_t)mem_r16(o + 0x1b0), mem_r8(0x800CDBB6u), mem_r8(0x800CDBB7u),
+                    (int32_t)mem_r32(cpu.r[28] + 1096), (int32_t)mem_r32(cpu.r[28] + 1100),
+                    mem_r32(o + 0x130), (uint32_t)mem_r16(o + 0x15c), (uint32_t)mem_r16(o + 0xa8));
+    }
     /* Camera-cut latch: on a camera cut (80027304 -> 80062a08) the game copies the camera matrix to 0x800E31C8 and
        sets player+0x188 bit 0x800; while a direction stays held, movement uses that copy with left/right MIRRORED
        (the cut is assumed to turn the view around). With the right-stick camera in charge the cut never reaches the

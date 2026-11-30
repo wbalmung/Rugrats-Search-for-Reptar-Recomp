@@ -1031,6 +1031,23 @@ void host_lstick(float *x, float *y) {
         }
         for (int i = 0; i < n; i++)
             if (test_t60 >= from[i] && test_t60 < to[i]) { fx += sx[i]; fy += sy[i]; }
+        /* RUGRATS_LSTICKSPIN=<from t60>:<to t60>:<deg per s>:<magnitude>: stick going round in circles (from up,
+           positive = clockwise); "+" before <from> = relative to the last state load */
+        static int sn = -1;
+        static double sf, st_, sr, sm;
+        if (sn < 0) {
+            sn = 0;
+            const char *e = getenv("RUGRATS_LSTICKSPIN");
+            if (e) { int rel = *e == '+'; if (sscanf(e + rel, "%lf:%lf:%lf:%lf", &sf, &st_, &sr, &sm) == 4) sn = 1 + rel; }
+        }
+        if (sn) {
+            double f0 = sf + (sn == 2 && test_load_t60 >= 0 ? test_load_t60 : 0);
+            if (test_t60 >= f0 && test_t60 < f0 + (st_ - sf)) {
+                double a = (test_t60 - f0) / 60.0 * sr * 3.14159265358979 / 180.0;
+                fx += (float)(sin(a) * sm);
+                fy += (float)(cos(a) * sm);
+            }
+        }
     }
     float px = 0, py = 0;
     if (xget) {
@@ -1472,8 +1489,11 @@ static MenuItem menu_items[] = {
       "textures_dump next to the game (GPU renderer). See MODDING.md.", T_GAME },
     { "Mods...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_mods,  /* last of the Game section */
       "Turn installed mods on or off (cheats and RAM patches take effect right away). Add mods with the launcher.", T_GAME },
+    { "Analog Movement", MI_CHOICE, &opt.analog_move, v_bool, 2, off_on, NULL, NULL, "input", "analog_move", NULL,
+      "On: the left stick moves in any direction, and a light push walks slower. Off: the left stick acts as the "
+      "d-pad (8 directions, original).", T_GAME, "Input" },
     { "Right-stick camera", MI_CHOICE, &opt.rcam, v_rcam, 3, rcam_names, NULL, NULL, "input", "rstick_camera", NULL,
-      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME, "Input" },
+      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME },
     { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
       "Normal: stick up looks up. Inverted: stick up looks down.", T_GAME },
     { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
@@ -2849,6 +2869,7 @@ static void load_config(void) {
     opt.renderer = GetPrivateProfileIntA("video", "renderer", 1, ini) != 0;
     opt.late_present = GetPrivateProfileIntA("video", "overlap", 0, ini) != 0;
     show_fps = GetPrivateProfileIntA("video", "fps_counter", 0, ini) != 0;
+    opt.analog_move = GetPrivateProfileIntA("input", "analog_move", 1, ini) != 0;
     opt.rcam = GetPrivateProfileIntA("input", "rstick_camera", 1, ini);
     if (opt.rcam < 0 || opt.rcam > 2) opt.rcam = 1;
     opt.rcam_invert = GetPrivateProfileIntA("input", "rstick_invert", 0, ini) != 0;
@@ -2977,6 +2998,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_DITHER"))) { opt.dither = atoi(e); if (opt.dither < 0 || opt.dither > 2) opt.dither = 1; }
         if ((e = getenv("RUGRATS_OVERLAP"))) opt.late_present = atoi(e) != 0;
         if ((e = getenv("RUGRATS_RCAM"))) opt.rcam = atoi(e);
+        if ((e = getenv("RUGRATS_ANALOG"))) opt.analog_move = atoi(e) != 0;
         if ((e = getenv("RUGRATS_GOLFAIM"))) opt.golf_aim = atoi(e);
         if ((e = getenv("RUGRATS_CHATTER"))) opt.chatter = atoi(e) & 3;
         if ((e = getenv("RUGRATS_NOTEFADE"))) opt.note_fade = atoi(e) != 0;

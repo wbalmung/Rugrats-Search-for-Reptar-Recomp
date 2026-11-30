@@ -46,6 +46,8 @@ HOOKS = {
     0x80018c38: "level/menu run loop (a0 = mode; returns the next database number); bench logging",
     0x8006ee14: "called by the main loop right after 80018c38 returns (s4 = next database); RUGRATS_LEVEL override",
     0x8002953c: "gameplay camera update (cam, player): right-stick camera puts the game's own eye back",
+    0x80076784: "vector length (a0 = vec): from the player mover (ra 8005c25c) a near-full analog stick counts as full (walk anim state)",
+    0x8001acc0: "pad decoder (libpad buffers 0x800CDBB0 -> input slots): Analog Movement shows the left stick as a DualShock",
     0x8005be24: "player movement (a0 = player): golf aim speed / Aisle 7 pie gallery aim rescale its per-frame aim nudge",
     0x8003f934: "menu/HUD model draw (button icons etc.): widescreen keeps the model's 4:3 screen position",
     0x8002407c: "project N points through the GTE (from 8008f718 = HUD quad, e.g. golf swing meter frame): no widescreen squeeze for the HUD",
@@ -136,6 +138,11 @@ def tag_here(a):
 
 LOAD_HOOKS = {
     0x8005c7ec: "player movement 8005be24: ticks for the turn step (high fps: turn target spun instead of snapping)",
+    0x8005c798: "player movement 8005be24: speed limit gp+1096 for turn-in-place (Analog Movement: 0 = keep walking while the stick goes round)",
+    0x8005c0b4: "player movement 8005be24: d-pad x axis (Analog Movement: 0 while the left stick is live, stick wins)",
+    0x8005c0ec: "player movement 8005be24: d-pad y axis (Analog Movement, same)",
+    0x80061480: "movement 80061448 (second mover): d-pad x axis (Analog Movement, same)",
+    0x800614ec: "movement 80061448: d-pad y axis (Analog Movement, same)",
 }
 
 # `addiu rt, rs, imm` instructions whose constant step is replaced by a native function (runtime/hooks.c):
