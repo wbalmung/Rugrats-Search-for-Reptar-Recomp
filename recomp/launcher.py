@@ -226,11 +226,12 @@ SETTINGS = [
      "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, jumps in every other level go much further until the game is restarted."),
     ("Enhancements", "\"Let There Be Light\" Fixes", "game", "light_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept "
-     "their daytime colours get night colours. Original: as on the disc."),
+     "their daytime colours get night colours; the bathroom ceiling has no hall-coloured patch. Original: as on the disc."),
     ("Enhancements", "Hub World Enhancements", "game", "hub_world", 1, BOOL, OFF_ON,
      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
-     "an alphabet block is back on the living room floor. Applies when the house loads."),
+     "an alphabet block is back on the living room floor; the bathroom ceiling has no hall-coloured patch (also in Chuckie's Glasses and Egg Hunt). "
+     "Applies when the house loads."),
     ("Enhancements", "Egg Hunt Toys", "game", "egg_toys", 1, BOOL, OFF_ON,
      "On: in Egg Hunt the toys that can be picked up in the house, and the alphabet block, can be picked up too."),
     ("Enhancements", "Disable Stage Timers", "game", "no_timers", 0, BOOL, OFF_ON,

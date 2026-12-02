@@ -289,6 +289,72 @@ static int conv_blob(const Lvl *D, uint32_t r, Buf *out) {
     return 1;
 }
 
+/* Bathroom ceiling (2026-12-01, user report): the bathroom (hub room 21) has a flat ceiling at room-local y -2560
+   textured with the green bathroom tile (palette 0x765c). Its two quads just inside the door (x -1024..1024,
+   z -4096..-3072) point at the hall ceiling's entries instead (357 / 652, beige palette 0x771c): a mistake in the
+   game's data (Chuckie's Glasses, Let There Be Light and Egg Hunt have the same two faces). Such faces get the green
+   entry of a neighbouring ceiling quad and their corners in that quad's order (theirs are turned by 90 degrees; the
+   facing stays the same). Mesh section: 28-byte header (+20 vertex count, +24 face list offset), 12-byte vertices
+   {s16 x, y, z, ...}, face groups {u16 type (97 quad, 96 tri), u16 count} + count x {4 vertex index bytes, u32
+   texture index}. Returns the number of faces changed. */
+static int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt) {
+    if (len < 4) return 0;
+    const uint32_t ns = rd32(o);
+    uint32_t p = 4 + 4 * ns, good = 0xffffffffu;
+    int fixed = 0;
+    for (int pass = 0; pass < 2; pass++) {          /* 0: find a green ceiling quad in the usual order, 1: fix */
+        p = 4 + 4 * ns;
+        for (uint32_t k = 0; k < ns && 4 + 4 * k + 4 <= len; k++) {
+            const uint32_t ss = rd32(o + 4 + 4 * k);
+            if (p + 28 > len) return fixed;
+            const uint32_t nv = rd32(o + p + 20);
+            uint32_t q = p + rd32(o + p + 24);
+            if (p + 28 + 12 * nv > len) return fixed;
+            for (;;) {
+                if (q + 4 > len) return fixed;
+                const uint16_t t = rd16(o + q), c = rd16(o + q + 2);
+                if (t == 0xFF) break;
+                if ((t != 96 && t != 97) || q + 4 + 8u * c > len) return fixed;
+                for (uint32_t j = 0; t == 97 && j < c; j++) {
+                    uint8_t *f = o + q + 4 + 8 * j;
+                    const uint32_t ti = rd32(f + 4);
+                    int x[4], y[4], z[4], ok = ti < nt;
+                    for (int v = 0; v < 4 && ok; v++) {
+                        if (f[v] >= nv) { ok = 0; break; }
+                        const uint8_t *vp = o + p + 28 + 12 * f[v];
+                        x[v] = (int16_t)rd16(vp); y[v] = (int16_t)rd16(vp + 2); z[v] = (int16_t)rd16(vp + 4);
+                        ok = y[v] == -2560;
+                    }
+                    if (!ok) continue;
+                    const uint16_t clut = rd16(tx + 12 * ti + 2);
+                    const int x0 = x[0] < x[3] ? x[0] : x[3], x1 = x[0] < x[3] ? x[3] : x[0];
+                    const int z0 = z[0] < z[3] ? z[0] : z[3], z1 = z[0] < z[3] ? z[3] : z[0];
+                    if (pass == 0) {
+                        if (clut == 0x765c && good == 0xffffffffu && x[0] == x0 && z[0] == z0 && x[1] == x1 && z[1] == z0 &&
+                            x[2] == x0 && z[2] == z1 && x[3] == x1 && z[3] == z1) good = ti;
+                        continue;
+                    }
+                    if (clut != 0x771c || good == 0xffffffffu || z0 != -4096 || z1 != -3072 || x1 - x0 != 1024 ||
+                        x0 < -1024 || x1 > 1024) continue;
+                    uint8_t idx[4] = { 0 };   /* corners in the green quads' order: (x0,z0) (x1,z0) (x0,z1) (x1,z1) */
+                    int have = 0;
+                    for (int v = 0; v < 4; v++) {
+                        const int s = (x[v] == x1) + 2 * (z[v] == z1);
+                        if ((x[v] == x0 || x[v] == x1) && (z[v] == z0 || z[v] == z1) && !(have & (1 << s))) { idx[s] = f[v]; have |= 1 << s; }
+                    }
+                    if (have != 15) continue;
+                    memcpy(f, idx, 4);
+                    wr32(f + 4, good);
+                    fixed++;
+                }
+                q += 4 + 8u * c;
+            }
+            p += ss;
+        }
+    }
+    return fixed;
+}
+
 /* ---- models: face groups {u16 type, u16 count}; textured faces (0x24 / 0x2c / 0x34 / 0x3c, 24 bytes) hold their
    texture info at +0xc in the same 12-byte layout as the level's entries; flat ones (12 bytes) have none ---- */
 static int conv_model(uint8_t *m, uint32_t len) {
@@ -390,7 +456,13 @@ static int build(void) {
         }
         pcount[i] = n; np += n;
         const size_t at = blobs.n;
-        if (L == &H) put(&blobs, H.blob[r], H.blen[r]);
+        if (L == &H) {
+            put(&blobs, H.blob[r], H.blen[r]);
+            if (i == 21) {
+                const int nb = bath_ceiling_fix(blobs.d + at, H.blen[r], H.tex, H.nt);
+                if (lg || nb != 2) rt_logf("hubworld: bathroom ceiling %d faces retextured (expected 2)\n", nb);
+            }
+        }
         else if (!conv_blob(&D, r, &blobs)) { free(ports.d); free(blobs.d); rt_logf("hubworld: room %u textures\n", r); goto out; }
         blen[i] = (uint32_t)(blobs.n - at);
     }

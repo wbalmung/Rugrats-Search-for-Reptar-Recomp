@@ -1457,13 +1457,12 @@ static MenuItem menu_items[] = {
       "jumps in every other level go much further until the game is restarted.", T_ENH },
     { "\"Let There Be Light\" Fixes", MI_CHOICE, &opt.light_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "light_fixes", NULL,
       "Fixed: the power is out, so the kitchen ceiling fan stands still and various objects that kept their daytime "
-      "colours get night colours; hedges shed leaves instead of stray markers. Original: as on the disc.", T_ENH },
+      "colours get night colours; hedges shed leaves instead of stray markers; the bathroom ceiling has no "
+      "hall-coloured patch. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
-      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
-      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
-      "finished bonus stages can be replayed (bottle, coin pile and cookie box around the house); "
-      "an alphabet block is back on the living room floor. "
-      "Applies the next time the house loads. Off: original.", T_ENH },
+      "On: explore the family room and garage (from Chuckie's Glasses on your disc); Grandpa naps, DiDi "
+      "washes up, Stu types; replay finished bonus stages; alphabet block back; bathroom ceiling fixed (also "
+      "in Chuckie's Glasses and Egg Hunt). Applies when the house loads. Off: original.", T_ENH },
     { "Egg Hunt Toys", MI_CHOICE, &opt.egg_toys, v_bool, 2, off_on, NULL, NULL, "game", "egg_toys", NULL,
       "On: in Egg Hunt the toys that can be picked up in the house (ball, guitar and the others) and "
       "the alphabet block can be picked up too. Applies the next time Egg Hunt starts. Off: original.", T_ENH },

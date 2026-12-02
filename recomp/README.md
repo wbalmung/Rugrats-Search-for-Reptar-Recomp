@@ -1063,6 +1063,14 @@ almost no memory left, so it gets a 12 KB bigger object pool and a 512 KB heap e
 (kept in save states). Applies the next time the house loads; Off gives the original files. Debug:
 `RUGRATS_HUBLOG=1`, `RUGRATS_HUBDUMP=<dir>` (writes the merged files: game data, never share them). Also new:
 the game's debug pause box (`8001d480`, e.g. "MemAlloc() failed") now writes its text to `rugrats.log`.
+Bathroom ceiling (same option; hubrooms.c `bath_ceiling_fix`): the bathroom's green ceiling had a two-tile beige
+patch just inside the door. The game's level data gives those two ceiling quads the hall ceiling's texture entries
+(palette 0x771c instead of the bathroom's 0x765c). The merged house gives them the bathroom's own entry (corners
+reordered like the neighbouring quads). Chuckie's Glasses (db 10), Let There Be Light (db 12) and Egg Hunt (db 18)
+have the same mistake: cdrom.c `bath_ceiling` rewrites those two 8-byte face entries as the level file's sectors are
+read (only if they still hold the disc's bytes); db 10 / 18 follow this option, db 12 follows "Let There Be Light"
+Fixes. `RUGRATS_BATHCEIL=0/1` overrides both. A save state keeps the level it was saved with until that level loads
+again.
 Alphabet block (same option; hooks.c `hooks_hubblock_frame`): the house loads five alphabet blocks (391..395) on the
 living room floor, but the set-up after the "Reptar Puzzle" cutscene, which also runs on every later visit, hides
 them. Block 392, the one Egg Hunt has, is put back at the same spot as there (10295,765,9197) once per house load,
