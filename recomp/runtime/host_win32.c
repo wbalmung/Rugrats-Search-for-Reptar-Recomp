@@ -1464,8 +1464,8 @@ static MenuItem menu_items[] = {
       "finished bonus stages can be replayed (bottle, coin pile and cookie box around the house). "
       "Applies the next time the house loads. Off: original.", T_ENH },
     { "Egg Hunt Toys", MI_CHOICE, &opt.egg_toys, v_bool, 2, off_on, NULL, NULL, "game", "egg_toys", NULL,
-      "On: in Egg Hunt the living-room toys that can be picked up and thrown in the house (ball, guitar and the "
-      "others) can be picked up and thrown there too. Applies the next time Egg Hunt starts. Off: original.", T_ENH },
+      "On: in Egg Hunt the toys that can be picked up in the house (ball, guitar and the others) and "
+      "the alphabet block can be picked up too. Applies the next time Egg Hunt starts. Off: original.", T_ENH },
     { "Disable Stage Timers", MI_CHOICE, &opt.no_timers, v_bool, 2, off_on, NULL, NULL, "game", "no_timers", NULL,
       "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still, "
       "so it never runs out; collecting everything still ends the round. Off: original.", T_ENH },

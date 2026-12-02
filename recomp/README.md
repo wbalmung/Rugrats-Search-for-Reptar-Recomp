@@ -1125,11 +1125,13 @@ ends the round. Aisle 7's pie gallery, Circus Angelicus and the Training Level u
 not to fail you, so they are left alone.
 
 Egg Hunt Toys (Enhancements page, ini `[game] egg_toys`: 1 On = default, 0 Off = original; `RUGRATS_EGGTOYS`).
-Egg Hunt has the house's living-room toys in the same places, but its object records leave out the "can be picked
-up" bit the house gives them (object flag word bit 0x10000, tested by the idle handler `8005d3b4` before it lifts the
+Egg Hunt has the house's living-room toys in the same places, but the spawner takes the "can be picked up" bit off
+every object there (`80045e40`, levels 18 and 21; object flag word bit 0x10000, tested by the idle handler `8005d3b4` before it lifts the
 faced object). On: the first gameplay frame of each Egg Hunt visit adds the bit to the objects with the same ids as
 the house's pickable living-room toys (396 398 403 581 896: ball, guitar and the others; the red car 401 is not in
-Egg Hunt), so Circle picks them up and throws them as in the house. Nothing else about them changes. Debug:
+Egg Hunt), to the alphabet block (392, which the game lets you pick up in Cookie Race) and to the backyard's ball,
+stick and bone (678 679 680; Egg Hunt's glass doors stay shut, so these can't be reached in normal play). Circle picks
+them up and puts them down as in the house. Nothing else about them changes. Debug:
 `RUGRATS_EGGTOYSLOG=1`.
 
 Final Level Behavior (Enhancements page, ini `[game] final_level`: 1 Enhanced = default, 0 Default = original;

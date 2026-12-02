@@ -232,7 +232,7 @@ SETTINGS = [
      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer. "
      "Applies when the house loads."),
     ("Enhancements", "Egg Hunt Toys", "game", "egg_toys", 1, BOOL, OFF_ON,
-     "On: in Egg Hunt the living-room toys that can be picked up and thrown in the house can be picked up there too."),
+     "On: in Egg Hunt the toys that can be picked up in the house, and the alphabet block, can be picked up too."),
     ("Enhancements", "Disable Stage Timers", "game", "no_timers", 0, BOOL, OFF_ON,
      "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still."),
     ("Enhancements", "Final Level Behavior", "game", "final_level", 1, BOOL, ["Default", "Enhanced"],

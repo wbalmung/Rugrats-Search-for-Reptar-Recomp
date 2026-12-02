@@ -2429,15 +2429,25 @@ void f_80049eec(void);
 static int lbl_inside, lbl_redraw, lbl_nfired;
 static uint32_t lbl_fired[16];
 /* ---- Egg Hunt Toys (opt.egg_toys, 2026-11-26) -------------------------------------------------------------------
-   Egg Hunt (db 18) has the hub's living-room toys in the same places, but its LP records leave out the "can be
-   picked up" bit. The idle handler (8005d3b4, Circle) lifts the faced object (finder 800631d8 -> player+244) only when
+   Egg Hunt (db 18) has the hub's living-room toys in the same places, but without the "can be picked up" bit. The
+   spawner sets it from the object's definition (table *(0x800C4300), 56 bytes per id, u16 +40 != 0; 80046ae8), then
+   takes it off every object again in db 18 and 21 (80045e40, which also clears obj+84). The idle handler (8005d3b4, Circle) lifts the faced object (finder 800631d8 -> player+244) only when
    obj+0 has bit 0x10000, it has no obj+84 handler and the db is not golf (23..31); state 7 then carries it
    (player+496) and a second Circle throws it (state 8). In the hub (db 1) these LP ids have the bit: 396 398 403 581 896
-   (rooms 23 / 25; 401, the red car, is not in Egg Hunt). Here they get it too, once per visit (the game may change
-   the flag word while a toy is carried, so it is never forced again; `egg_done` is in save states). Only the bit is
+   (rooms 23 / 25; 401, the red car, is not in Egg Hunt). The alphabet block 392 (2026-11-30) has the definition flag
+   too and can be picked up in Cookie Race (db 13); the hub spawns it but then hides it (room 255, in no room list)
+   with the other blocks, 391..395, after the "Reptar Puzzle" cutscene (800732d4 case 7), so a list made from the
+   hub's room lists misses it. Here they get it too, once per visit (the game may change
+   the flag word while a toy is carried, so it is never forced again; `egg_done` is in save states and holds the list version, so a save
+   made with an older list only gets the toys added since). Only the bit is
    added; the hub's hint callbacks on 403 / 581 are not copied. RUGRATS_EGGTOYS=0/1 overrides the option. */
-static const uint16_t egg_toy_ids[] = { 396, 398, 403, 581, 896 };
-static int egg_done;
+static const struct { uint16_t id, ver; } egg_toys[] = {   /* ver = the list version that added it */
+    { 396, 1 }, { 398, 1 }, { 403, 1 }, { 581, 1 }, { 896, 1 }, { 392, 2 },
+    { 678, 3 }, { 679, 3 }, { 680, 3 },   /* backyard (rooms 37 / 38), pickable in the hub too: ball, stick, bone.
+       Not reachable in Egg Hunt: its two glass doors (1193 / 1195) have no handler and are the only way out */
+};
+#define EGG_VER 3
+static int egg_done;   /* list version applied this visit, 0 = none */
 static int egg_toys_on(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_EGGTOYS"); env = e ? atoi(e) != 0 : -1; }
@@ -2445,7 +2455,7 @@ static int egg_toys_on(void) {
 }
 static void egg_toys_frame(void) {
     if (mem_r32(0x800C5678u) != 18) { egg_done = 0; return; }
-    if (egg_done || !egg_toys_on()) return;
+    if (egg_done >= EGG_VER || !egg_toys_on()) return;
     const uint32_t tbl = mem_r32(0x800C4A8Cu);
     const int nrooms = (int)mem_r32(0x800C4A9Cu);
     if (!tbl || nrooms <= 0 || nrooms > 128) return;
@@ -2456,8 +2466,8 @@ static void egg_toys_frame(void) {
             const uint32_t o = mem_r32(n + 8);
             if (!o) continue;
             const uint16_t id = mem_r16(o + 150);
-            for (size_t k = 0; k < sizeof egg_toy_ids / sizeof egg_toy_ids[0]; k++)
-                if (id == egg_toy_ids[k]) {
+            for (size_t k = 0; k < sizeof egg_toys / sizeof egg_toys[0]; k++)
+                if (id == egg_toys[k].id && egg_toys[k].ver > egg_done) {
                     const uint32_t f = mem_r32(o);
                     if (!(f & 0x10000u) && !mem_r32(o + 84)) mem_w32(o, f | 0x10000u);
                     found++;
@@ -2467,7 +2477,7 @@ static void egg_toys_frame(void) {
                 }
         }
     }
-    if (found) egg_done = 1;
+    if (found) egg_done = EGG_VER;
 }
 void hooks_egg_state(StateIO *s) { ST(s, egg_done); }
 /* ---- Disable Stage Timers (opt.no_timers, 2026-11-26, default Off) ----------------------------------------------
