@@ -1063,6 +1063,10 @@ almost no memory left, so it gets a 12 KB bigger object pool and a 512 KB heap e
 (kept in save states). Applies the next time the house loads; Off gives the original files. Debug:
 `RUGRATS_HUBLOG=1`, `RUGRATS_HUBDUMP=<dir>` (writes the merged files: game data, never share them). Also new:
 the game's debug pause box (`8001d480`, e.g. "MemAlloc() failed") now writes its text to `rugrats.log`.
+Alphabet block (same option; hooks.c `hooks_hubblock_frame`): the house loads five alphabet blocks (391..395) on the
+living room floor, but the set-up after the "Reptar Puzzle" cutscene, which also runs on every later visit, hides
+them. Block 392, the one Egg Hunt has, is put back at the same spot as there (10295,765,9197) once per house load,
+after that cutscene has been seen; it can be picked up. The other four stay hidden. Debug: `RUGRATS_HUBBLOCKLOG=1`.
 Grandpa asleep (same option, `RUGRATS_GRANDPA=0/1` overrides it; hooks.c `hooks_grandpa_frame`): the opening
 cinematic shows Grandpa asleep in the living room's green armchair. He is in the house as character id 0xd too, but
 parked out of sight. In house gameplay he is put in the chair at the cinematic's spot each game frame and plays its

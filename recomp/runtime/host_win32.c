@@ -1461,7 +1461,8 @@ static MenuItem menu_items[] = {
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
       "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
       "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
-      "finished bonus stages can be replayed (bottle, coin pile and cookie box around the house). "
+      "finished bonus stages can be replayed (bottle, coin pile and cookie box around the house); "
+      "an alphabet block is back on the living room floor. "
       "Applies the next time the house loads. Off: original.", T_ENH },
     { "Egg Hunt Toys", MI_CHOICE, &opt.egg_toys, v_bool, 2, off_on, NULL, NULL, "game", "egg_toys", NULL,
       "On: in Egg Hunt the toys that can be picked up in the house (ball, guitar and the others) and "

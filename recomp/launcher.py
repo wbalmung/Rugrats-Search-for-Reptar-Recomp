@@ -229,8 +229,8 @@ SETTINGS = [
      "their daytime colours get night colours. Original: as on the disc."),
     ("Enhancements", "Hub World Enhancements", "game", "hub_world", 1, BOOL, OFF_ON,
      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
-     "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer. "
-     "Applies when the house loads."),
+     "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
+     "an alphabet block is back on the living room floor. Applies when the house loads."),
     ("Enhancements", "Egg Hunt Toys", "game", "egg_toys", 1, BOOL, OFF_ON,
      "On: in Egg Hunt the toys that can be picked up in the house, and the alphabet block, can be picked up too."),
     ("Enhancements", "Disable Stage Timers", "game", "no_timers", 0, BOOL, OFF_ON,

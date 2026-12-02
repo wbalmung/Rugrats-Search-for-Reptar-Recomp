@@ -1195,7 +1195,8 @@ int rt_hook_80019794(void) { hubrooms_file(cpu.r[4]); return 0; }
 int rt_hook_80019a04(void) { hubrooms_file(cpu.r[4]); return 0; }
 int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); return 0; }
 int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); return 0; }
-int rt_hook_80046340(void) { hubrooms_pool(cpu.r[4]); return 0; }
+static int hubblk_done;   /* hub alphabet block shown this level load (hooks_hubblock_frame) */
+int rt_hook_80046340(void) { hubblk_done = 0; hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);
 /* Cutscene Music (opt.cine_music, user 2026-11-28; game bug, HANDOFF Session log). 8006ee14 = the game's music stop:
    for the level's sequences (music block gp+0x4b8: +8 SEP id, +0xa / +0xb seq, -1 = none) it calls libsnd SsSepStop
@@ -1299,6 +1300,8 @@ void hooks_state(StateIO *s) {
     void hooks_egg_state(StateIO *s);
     st_prefix(s, "hooks");
     hooks_egg_state(s);
+    if (st_loading(s) && !st_has(s, "hubblk_done")) hubblk_done = 0;   /* older state: show it on load */
+    ST(s, hubblk_done);
     void hooks_grandpa_state(StateIO *s);
     hooks_grandpa_state(s);
     void hooks_didi_state(StateIO *s);
@@ -2984,6 +2987,7 @@ int rt_hook_80072d38(void) {
 int rt_hook_80072bf0(void) {
     if (!lbl_inside) { tv_frame(); bonus_frame(); }   /* TV to Final Level, bonus entrances: once per game frame */
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
+    if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
     if (!lbl_inside) { void hooks_objmove_frame(void); hooks_objmove_frame(); }
@@ -4808,6 +4812,28 @@ static uint32_t gcall(uint32_t fn_ra, void (*fn)(void), uint32_t a0, uint32_t a1
 }
 void f_80073b08(void); void f_800461f4(void); void f_8001f88c(void); void f_8001f9fc(void); void f_8004a34c(void);
 void f_8004a218(void); void f_8002b240(void); void f_80019c88(void);
+/* ---- Alphabet block in the hub (part of Hub World Enhancements, 2026-11-30, user) --------------------------------
+   The hub spawns five alphabet blocks (391..395, script ids 55..59) on the living room floor, but the set-up after the
+   "Reptar Puzzle" cutscene (800732d4 case 7, also run on every later hub load: bit 4 of 0x800C56A8) hides them:
+   80078bc4 takes the object out of its room list and sets its room (obj+59) to 255. With the option on, the one block
+   Egg Hunt also has (392, script id 57) is put back at its Egg Hunt spot with the game's own room call (8004a34c, what
+   its show-by-id 80078c68 uses); the other four stay hidden. Only once it IS hidden (so never before the set-up), not
+   in a cutscene, and once per level load (`hubblk_done`, reset by 80046340, in save states): a carried or moved block
+   is left alone. It already has the pick-up bit. Debug: RUGRATS_HUBBLOCKLOG=1. */
+void hooks_hubblock_frame(void) {
+    if (hubblk_done || mem_r32(0x800C5678u) != 1 || !hubrooms_on()) return;
+    if (!(mem_r32(0x800C56A8u) & 4u) || hooks_cutscene_running()) return;
+    uint32_t save[32];
+    memcpy(save, cpu.r, sizeof save);
+    const uint32_t obj = gcall(0x80078be4u, f_800461f4, 57, 0, 0, 0);
+    if (obj && mem_r16(obj + 150) == 392 && mem_r8(obj + 59) == 0xff) {
+        mem_w32(obj + 24, 10295); mem_w32(obj + 28, 765); mem_w32(obj + 32, 9197);
+        gcall(0x80078cbcu, f_8004a34c, obj, 0, 0, 0);
+        if (mem_r8(obj + 59) != 0xff) hubblk_done = 1;
+        if (getenv("RUGRATS_HUBBLOCKLOG")) rt_logf("hubblock: obj %08x shown, room %d flags %08x\n", obj, mem_r8(obj + 59), mem_r32(obj));
+    }
+    memcpy(cpu.r, save, sizeof cpu.r);
+}
 /* ---- Sleeping Grandpa (part of Hub World Enhancements, 2026-11-26, user) -------------------------------------------
    The opening cinematic (OPEN.BIN, before the title) shows Grandpa asleep in the living room's green armchair. He is
    character record id 0xd there (LP 5, 16 bones), at 8652,-70,13155 for packets 1..169 (then moved below the floor).
