@@ -1211,6 +1211,13 @@ shorter one inside it (hit), so the walk body's low-speed branch (`80058da4`, `8
 old start point `obj+0x104/0x10c` at the bottom: endless hop while the stick was held. The hook gives the player's
 probe max(ticks, 10) for the duration of the call (real value restored after).
 
+Object wall test look-ahead (always on; `RUGRATS_THROWFIX=0` = original): the object mover's wall test
+`80087594(obj, vel, newpos)` (thrown items, particles) probes from the position to newpos + direction x radius and
+tests wall faces room by room, entering a room only once the segment reaches its portal. Cookie Race's fence gates
+belong to the room behind them but stand in front of that portal: at 30 fps the segment that reaches the portal still
+starts in front of the gate (the block bounces), at 60 fps it starts past it (the block flew through). Below 10 ticks
+the hook stretches newpos to a 10-tick step for the call and puts the real one back if the routine left it alone.
+
 Ledge hop start point (always on; `RUGRATS_HOPSTART=0` = original, `RUGRATS_HOPSTARTLOG=1`): the probe casts three rays
 along the move direction `obj+0x178` (centre and the two bbox corners); the hop snap `80062cf4` puts the player at the
 hit point `obj+0x104` + extent back along the face normal `obj+0x114`. Walking slightly off-axis, a corner ray reaches

@@ -103,6 +103,7 @@ HOOKS = {
     0x80070064: "sound effect wrapper: sfx debug log",
     0x8007013c: "sound effect wrapper: sfx debug log",
     0x80064a34: "movement collision probe (obj, mode): player probe sees >= 10 ticks (PS1 look-ahead; high fps ledge hop loop)",
+    0x80087594: "object mover wall test (obj, vel, newpos): 10-tick look-ahead below 10 ticks (thrown block through Cookie Race gates at high fps)",
     0x80062cf4: "ledge hop snap (obj): player hop start taken where the centre probe ray meets the face (high fps stair drift)",
     0x80077864: "damage event (a0 = msg: +4 obj, +0x10 other obj, +0x14 amount -> obj+0x1a4): player hit cooldown",
     0x8004e2ac: "spinning prop timer callback (yaw += obj+0x2c.. x vblanks): kitchen ceiling fan still in Let There Be Light (db 12)",

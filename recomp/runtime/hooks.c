@@ -1344,6 +1344,39 @@ int rt_hook_80064a34(void) {
     return 1;
 }
 
+/* ---- object movement collision look-ahead (thrown block flies through gates at high fps) ------------------
+   80087594(obj, vel, newpos) is the wall test of the object mover 80087c5c (thrown items, particles). It probes a
+   segment from the position (obj+16) to newpos + direction x radius (obj+28, min 10) through 80086668, which tests
+   wall faces room by room (80086340): the current room, then each room the segment walks into through portals
+   (8002ade0), then the COL grid (8002cd7c). Cookie Race fences: the gate face belongs to the room behind the gate but
+   stands in front of the portal into it, so that room's faces are only tested on a frame whose segment reaches the
+   portal. At 30 fps (10 ticks, ~271 units a frame) that segment still starts in front of the gate: hit, the block
+   bounces. At 60 fps (5 ticks) the segment that would cross the gate ends short of the portal, and the next one
+   starts already past the face: the block flew through. Fix: when a frame is shorter than 10 ticks, newpos is
+   stretched for the call to where a 10-tick step would end (pos + (newpos - pos) x 10 / ticks); if the routine
+   leaves newpos alone it is put back afterwards, so the object still moves its real step. Bounces at 60 / 120 fps
+   match 30 fps (x 11862 / 11815 vs 11864, velocity -603 vs -602). RUGRATS_THROWFIX=0 = original. */
+void f_80087594(void);
+int rt_hook_80087594(void) {
+    static int inside, on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_THROWFIX"); on = e ? atoi(e) != 0 : 1; }
+    if (inside || !on) return 0;
+    const uint32_t obj = cpu.r[4], np = cpu.r[6], t = mem_r32(cpu.r[28] + 156);
+    if (t == 0 || t >= 10) return 0;
+    int32_t real[3], wide[3];
+    for (int i = 0; i < 3; i++) {
+        real[i] = (int32_t)mem_r32(np + 4 * i);
+        wide[i] = real[i] + (real[i] - (int32_t)mem_r32(obj + 16 + 4 * i)) * (int32_t)(10 - t) / (int32_t)t;
+        mem_w32(np + 4 * i, (uint32_t)wide[i]);
+    }
+    inside = 1;
+    f_80087594();                                    /* the original, with a 10-tick look-ahead */
+    inside = 0;
+    for (int i = 0; i < 3; i++)
+        if ((int32_t)mem_r32(np + 4 * i) == wide[i]) mem_w32(np + 4 * i, (uint32_t)real[i]);
+    return 1;
+}
+
 /* ---- ledge hop start point (player drifts sideways climbing stairs at high fps) ----------------------------
    The probe 80064a34 casts three rays from the player's feet, all reaching the same distance ahead along the move
    direction obj+0x178 (unit, 4.12): centre, and the two bbox corners (+-half width). Its hit (contact obj+0x104..,
