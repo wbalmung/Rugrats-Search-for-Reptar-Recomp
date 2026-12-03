@@ -4965,6 +4965,104 @@ int rt_hook_80074b9c(void) {
     gpa_eyes = 0;
     return 0;
 }
+/* ---- Mini golf mouths (Minigolf Fixes, 2026-12-02, user: Chuckie's mouth doesn't move when he cheers) ----------------
+   80074ec0(a0 = frame, a1 = character id) copies mouth frame a0 (>= 10: minus 10) of that character's strip, 8x32
+   16-bit pixels = 512 B each after a 0x40-byte header, to the face's spot in VRAM, but only when the strip's bit is
+   in the level's mask gp+3568 (loader 80074b9c). The golf holes (db 23..31) load few mouth strips (most: 0x1015 =
+   eyes only; db 25 0x3337, db 27 0x333f, db 30 0x1017), so the cutscene's mouth frames for the others are dropped.
+   With the option on, in golf a frame for a strip that is not loaded is read from the player's disc (the same file
+   the loader would read) and written to that VRAM spot here; no game memory is used. The twins (0x260/0x261) share
+   strip bit 13 (file 0x220, VRAM 704,384). Chuckie: the group cheer at the end of the last hole (and others) gives
+   mouth frames to Tommy, Angelica and the twins but none to Chuckie (0x6f0); when two or more of the others got the
+   same frame within the last 4 vblanks and Chuckie's own record in that packet has none, he gets that frame too
+   (cutscene record hook 80073f08). RUGRATS_MOUTHFIX=0/1 overrides; RUGRATS_MOUTHLOG logs; RUGRATS_MOUTHDISC=1 uses
+   the disc even where the strip is loaded (checked: db 27 cheer byte-identical to the game's strips). */
+typedef struct { int16_t id; uint8_t bit; uint16_t file, x, y; } Mouth;
+static const Mouth mouths[] = {
+    { 0x5d4, 1, 0x213, 704, 256 },    /* Tommy */
+    { 0x6f0, 3, 0x214, 704, 320 },    /* Chuckie */
+    { 0x258, 5, 0x221, 736, 320 },    /* Angelica */
+    { 0x260, 13, 0x220, 704, 384 },   /* Phil / Lil */
+    { 0x261, 13, 0x220, 704, 384 } };
+#define NMOUTH ((int)(sizeof mouths / sizeof mouths[0]))
+void gpu_vram_patch(int x, int y, int w, int h, const uint16_t *px);
+static int mouth_lg = -1;
+static int mouth_on(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_MOUTHFIX"); env = e ? atoi(e) != 0 : -1; }
+    if (!(env >= 0 ? env : opt.golf_fixes)) return 0;
+    const int db = (int32_t)mem_r32(0x800C5678u);
+    return db >= 23 && db <= 31;
+}
+static const Mouth *mouth_of(int id) {
+    for (int i = 0; i < NMOUTH; i++) if (mouths[i].id == id) return &mouths[i];
+    return NULL;
+}
+/* frame of a strip not loaded, from the disc; 0 = no */
+static int mouth_disc(const Mouth *m, int frame) {
+    static const uint16_t ids[4] = { 0x213, 0x214, 0x221, 0x220 };
+    static uint8_t *file[4]; static uint32_t size[4]; static int tried[4];
+    int k = 0;
+    while (k < 4 && ids[k] != m->file) k++;
+    if (k == 4) return 0;
+    if (!tried[k]) {
+        uint8_t *crbath_disc_file(uint32_t, uint32_t *);
+        file[k] = crbath_disc_file(m->file, &size[k]); tried[k] = 1;
+        if (!file[k]) rt_logf("mouths: can't read file %u\n", m->file);
+    }
+    if (!file[k]) return 0;
+    if (frame >= 10) frame -= 10;
+    if (frame < 0 || 0x40u + 512u * (uint32_t)(frame + 1) > size[k]) return 0;
+    uint16_t px[8 * 32];
+    const uint8_t *f = file[k] + 0x40 + 512 * frame;
+    for (int i = 0; i < 8 * 32; i++) px[i] = (uint16_t)(f[2 * i] | f[2 * i + 1] << 8);
+    gpu_vram_patch(m->x, m->y, 8, 32, px);
+    return 1;
+}
+int rt_hook_80074ec0(void) {
+    if (!mouth_on()) return 0;
+    const Mouth *m = mouth_of((int16_t)cpu.r[5]);
+    static int force = -1;   /* debug RUGRATS_MOUTHDISC=1: the disc even when the game has the strip (check against it) */
+    if (force < 0) force = getenv("RUGRATS_MOUTHDISC") != NULL;
+    if (!m || ((mem_r32(0x800C4C70u) >> m->bit & 1u) && !force)) return 0;   /* the game's own strip */
+    if (mouth_lg < 0) mouth_lg = getenv("RUGRATS_MOUTHLOG") != NULL;
+    const int ok = mouth_disc(m, (int)cpu.r[4]);
+    if (mouth_lg) rt_logf("mouths: %03x frame %d from the disc%s\n", m->id, (int)cpu.r[4], ok ? "" : " FAILED");
+    return ok;
+}
+void f_80074ec0(void);
+/* cutscene record player: one character's record (gp+0xdc0: +0xc u16 id, bits 24-27 mouth frame) */
+int rt_hook_80073f08(void) {
+    static uint32_t got_vbl[NMOUTH]; static int got_frame[NMOUTH];
+    if (!mouth_on()) return 0;
+    const uint32_t rec = mem_r32(0x800C3E80u + 0xdc0u), w = mem_r32(rec + 0xc);
+    const int id = (int16_t)(w & 0xffffu), frame = (int)(w >> 24 & 0xfu);
+    const uint32_t now = hooks_frame();
+    if (id != 0x6f0) {
+        for (int i = 0; i < NMOUTH; i++) if (mouths[i].id == id && frame) { got_vbl[i] = now; got_frame[i] = frame; }
+        return 0;
+    }
+    if (frame) return 0;                              /* Chuckie has his own */
+    int best = 0, n = 0;
+    for (int i = 0; i < NMOUTH; i++) {
+        if (mouths[i].id == 0x6f0 || now - got_vbl[i] > 4u || !got_vbl[i]) continue;
+        int same = 0;
+        for (int j = 0; j < NMOUTH; j++)
+            if (j != i && mouths[j].id != 0x6f0 && got_vbl[j] && now - got_vbl[j] <= 4u && got_frame[j] == got_frame[i]) same++;
+        if (same + 1 > n) { n = same + 1; best = got_frame[i]; }
+    }
+    if (n < 2) return 0;
+    static int last = -1; static uint32_t last_vbl;
+    if (best == last && now - last_vbl <= 1u) return 0;
+    last = best; last_vbl = now;
+    if (mouth_lg < 0) mouth_lg = getenv("RUGRATS_MOUTHLOG") != NULL;
+    if (mouth_lg) rt_logf("mouths: Chuckie joins the group, frame %d (%d babies)\n", best, n);
+    uint32_t save[32];
+    memcpy(save, cpu.r, sizeof save);
+    gcall(0x80073fe4u, f_80074ec0, (uint32_t)best, 0x6f0u, 0, 0);   /* the game's strip, or the disc (hook above) */
+    memcpy(cpu.r, save, sizeof cpu.r);
+    return 0;
+}
 void f_80075304(void);
 void gpu_vram_patch(int x, int y, int w, int h, const uint16_t *px);
 /* Fallback when the game has no strip loaded (2026-11-28, user's save: hub mask 0x2b3b, strip pointer 0 - a state

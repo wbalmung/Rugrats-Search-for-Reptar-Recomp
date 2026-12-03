@@ -1472,6 +1472,9 @@ static MenuItem menu_items[] = {
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
       "Fixed: the bulbs over the bathroom mirror get their texture (no green squares) and the living-room toys "
       "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
+    { "Minigolf Fixes", MI_CHOICE, &opt.golf_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "golf_fixes", NULL,
+      "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group "
+      "cheers). Original: as on the disc.", T_ENH },
     { "Disable Stage Timers", MI_CHOICE, &opt.no_timers, v_bool, 2, off_on, NULL, NULL, "game", "no_timers", NULL,
       "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still, "
       "so it never runs out; collecting everything still ends the round. Off: original.", T_ENH },
@@ -2902,6 +2905,7 @@ static void load_config(void) {
     opt.hub_world = GetPrivateProfileIntA("game", "hub_world", 1, ini) != 0;
     opt.cookie_fixes = GetPrivateProfileIntA("game", "cookie_fixes", 1, ini) != 0;
     opt.egg_fixes = GetPrivateProfileIntA("game", "egg_fixes", 1, ini) != 0;
+    opt.golf_fixes = GetPrivateProfileIntA("game", "golf_fixes", 1, ini) != 0;
     /* Minor Fixes (2026-12-02): Character Turning + Armchair Cushion; an ini from before has the two old keys */
     opt.minor_fixes = GetPrivateProfileIntA("game", "minor_fixes",
         GetPrivateProfileIntA("game", "npc_turn", 1, ini) && GetPrivateProfileIntA("game", "chair_cushion", 1, ini), ini) != 0;
@@ -3021,6 +3025,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_RCAMOVR"))) opt.rcam_override = atoi(e) != 0;
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_GOLFFIXES"))) opt.golf_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.minor_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
         if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;

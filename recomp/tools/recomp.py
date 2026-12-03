@@ -109,6 +109,8 @@ HOOKS = {
     0x8004e2ac: "spinning prop timer callback (yaw += obj+0x2c.. x vblanks): kitchen ceiling fan still in Let There Be Light (db 12)",
     0x80056834: "anim update (obj): marks timer-driven characters for in-between smoothing (Chuckie, RUGRATS_AISMOOTH)",
     0x80074b9c: "level eye/mouth strip loader (mask gp+3568): Hub World Enhancements loads Grandpa's eyes in the hub",
+    0x80074ec0: "mouth frame upload (a0 = frame, a1 = char id): Minigolf Fixes reads golf mouths whose strip is not loaded from the disc",
+    0x80073f08: "cutscene record player (one character, gp+0xdc0): Minigolf Fixes gives Chuckie the group's mouth frame in golf",
     0x8007f5a8: "stage timer per frame (gp+0x5b0 -= ticks; at 0 the level's timeout handler): Disable Stage Timers",
     0x8001d480: "debug pause message box (a0 = text; loops forever): text written to rugrats.log",
     0x80019794: "file read by id (a0): Hub World Enhancements points the hub's file slots at the merged house (hubrooms.c)",

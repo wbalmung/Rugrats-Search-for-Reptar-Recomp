@@ -608,3 +608,6 @@ int crbath_sector(uint32_t lba, uint8_t *out) {
     }
     return 0;
 }
+
+/* a whole disc file by file-table id, as the exe's table has it (malloc'd; NULL = not read). hooks.c: golf mouths. */
+uint8_t *crbath_disc_file(uint32_t id, uint32_t *size) { return disc_file(id, size, NULL); }

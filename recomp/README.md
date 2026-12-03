@@ -973,6 +973,17 @@ Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 O
 from before has `npc_turn` / `chair_cushion`, read once as the default) is two small fixes in one row: Character
 Turning and Armchair Cushion (both below).
 
+Minigolf Fixes (Enhancements page, ini `[game] golf_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_GOLFFIXES`) holds the
+mini golf fixes; for now one. Golf mouths (`runtime/hooks.c` `rt_hook_80074ec0`,
+`rt_hook_80073f08`; `RUGRATS_MOUTHFIX=0/1`, `RUGRATS_MOUTHLOG=1`, `RUGRATS_MOUTHDISC=1` = disc even where loaded): `80074ec0(frame, character id)` copies a mouth frame
+(8x32 16-bit pixels, 512 bytes each after a 0x40 header) from the character's mouth strip to the face's VRAM spot, but
+only if the level loaded that strip (bit in the per-level mask gp+3568, loader `80074b9c`). The golf holes (db 23..31)
+load few mouth strips (most none: mask 0x1015 = eyes only), so the babies' mouths stay shut while they talk, and in the
+group cheers Chuckie's records carry no mouth frames at all (same on a PS1). With the option on, in golf a frame whose
+strip is not loaded is read from the player's disc (TOMMOUTH, CHUMOUTH, ANGMOUTH, and file 0x220 for the twins, who share
+VRAM 704,384) and written to VRAM directly (no game memory used), and when two or more of the other babies got the same
+mouth frame in the last 4 vblanks and Chuckie's own record has none, Chuckie gets that frame too.
+
 Character Turning (part of Minor Fixes; debug `RUGRATS_NPCTURN=0/1` alone,
 debug `RUGRATS_TURNLOG=1`): AI characters (`obj+0` flag 0x4000, set up by `80081bac`: Spike, babies following the
 player, Angelica, clerks and other NPCs) turn toward their goal in `800820e0`; while idle with heading left to turn it
