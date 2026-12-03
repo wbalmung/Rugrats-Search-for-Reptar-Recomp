@@ -1128,6 +1128,19 @@ imported) stands on the garage floor, turned to face the doorway side, open once
 quaternion at +24..+39 (x, y, z, w in 4.12). Only the house's merged files have them: Chuckie's Glasses and the bonus
 stages themselves are unchanged. Debug: `RUGRATS_BONUSFORCE=1` opens them without the clear.
 
+Cookie Race Fixes (Enhancements page, ini `[game] cookie_fixes`: 1 Fixed = default, 0 Original; `runtime/crbath.c`): on the disc, Cookie Race's (db 13) toilet was never given its
+texture (every face keeps the placeholder palette 0xffff / page 0x0020, so it draws solid green), the faucet piece
+over the sink has 6 such faces, the sink cabinet is missing (the sink sits on the floor), the trash can is on the
+other side of the toilet, the rug is on other tiles and two small objects are missing. When Cookie Race loads the
+port serves merged copies of its level, collision, object, model and texture files built from the player's disc:
+the bathroom's mesh and its two cabinet-top collision cells from the house, objects 64 / 81 moved and the two 1244
+added as in the house, the toilet and faucet models from the house, and the 6 pictures plus 6 palettes Cookie Race's
+texture sheet lacks copied into empty, unused space of it. The house's Grandpa's Teeth entrance is left out.
+The kitchen's cookie bowl (object 67) and the grey tray beside it (object 66) are spawned 162 and 90 units above the table
+top (on a real PS1 too); the merged DB13LP.BIN puts them at y -910 and -635 so they sit on the table.
+`RUGRATS_CRBATH=0/1` overrides the option (Hub World Enhancements does not affect it); `RUGRATS_CRLOG=1`, `RUGRATS_CRDUMP=<dir>` (merged files: game data, never
+share them). A save state keeps the level it was saved with until Cookie Race loads again.
+
 Disable Stage Timers (Enhancements page, ini `[game] no_timers`: 0 Off = default = original, 1 On;
 `RUGRATS_NOTIMERS`). The game has one stage clock (gp+0x5b0, 1/300 s ticks, counted down by `8007f5a8`); when it
 runs out, each level runs its own timeout handler. In Grandpa's Teeth, 7 Voyages of Cynthia and Mirrorland that kills

@@ -1190,11 +1190,11 @@ int rt_hook_8001d480(void) {
     return 0;
 }
 /* Hub World Enhancements (hubrooms.c): the game's file readers take the file id in a0; the object pool setup the db */
-void hubrooms_file(uint32_t id), hubrooms_pool(uint32_t db);
-int rt_hook_80019794(void) { hubrooms_file(cpu.r[4]); return 0; }
-int rt_hook_80019a04(void) { hubrooms_file(cpu.r[4]); return 0; }
-int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); return 0; }
-int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); return 0; }
+void hubrooms_file(uint32_t id), hubrooms_pool(uint32_t db), crbath_file(uint32_t id);   /* crbath.c: Cookie Race bathroom */
+int rt_hook_80019794(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
+int rt_hook_80019a04(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
+int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
+int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
 static int hubblk_done;   /* hub alphabet block shown this level load (hooks_hubblock_frame) */
 int rt_hook_80046340(void) { hubblk_done = 0; hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);

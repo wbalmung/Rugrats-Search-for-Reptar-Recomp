@@ -227,6 +227,10 @@ SETTINGS = [
     ("Enhancements", "\"Let There Be Light\" Fixes", "game", "light_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept "
      "their daytime colours get night colours; the bathroom ceiling has no hall-coloured patch. Original: as on the disc."),
+    ("Enhancements", "Cookie Race Fixes", "game", "cookie_fixes", 1, BOOL, ["Original", "Fixed"],
+     "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and "
+     "the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it. "
+     "Applies when Cookie Race loads. Original: as on the disc."),
     ("Enhancements", "Hub World Enhancements", "game", "hub_world", 1, BOOL, OFF_ON,
      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "

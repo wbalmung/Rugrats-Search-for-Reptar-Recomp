@@ -1459,6 +1459,10 @@ static MenuItem menu_items[] = {
       "Fixed: the power is out, so the kitchen ceiling fan stands still and various objects that kept their daytime "
       "colours get night colours; hedges shed leaves instead of stray markers; the bathroom ceiling has no "
       "hall-coloured patch. Original: as on the disc.", T_ENH },
+    { "Cookie Race Fixes", MI_CHOICE, &opt.cookie_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "cookie_fixes", NULL,
+      "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is "
+      "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table. "
+      "Applies when Cookie Race loads. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
       "On: explore the family room and garage (from Chuckie's Glasses on your disc); Grandpa naps, DiDi "
       "washes up, Stu types; replay finished bonus stages; alphabet block back; bathroom ceiling fixed (also "
@@ -2895,6 +2899,7 @@ static void load_config(void) {
     opt.fan_still = opt.night_furn = opt.hedge_leaves = opt.kitchen_arch = 1;
     opt.final_level = GetPrivateProfileIntA("game", "final_level", 1, ini) != 0;
     opt.hub_world = GetPrivateProfileIntA("game", "hub_world", 1, ini) != 0;
+    opt.cookie_fixes = GetPrivateProfileIntA("game", "cookie_fixes", 1, ini) != 0;
     opt.egg_toys = GetPrivateProfileIntA("game", "egg_toys", 1, ini) != 0;
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;

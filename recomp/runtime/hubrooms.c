@@ -296,8 +296,8 @@ static int conv_blob(const Lvl *D, uint32_t r, Buf *out) {
    entry of a neighbouring ceiling quad and their corners in that quad's order (theirs are turned by 90 degrees; the
    facing stays the same). Mesh section: 28-byte header (+20 vertex count, +24 face list offset), 12-byte vertices
    {s16 x, y, z, ...}, face groups {u16 type (97 quad, 96 tri), u16 count} + count x {4 vertex index bytes, u32
-   texture index}. Returns the number of faces changed. */
-static int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt) {
+   texture index}. Returns the number of faces changed. Also used by crbath.c on the hub's bathroom it copies. */
+int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt) {
     if (len < 4) return 0;
     const uint32_t ns = rd32(o);
     uint32_t p = 4 + 4 * ns, good = 0xffffffffu;
