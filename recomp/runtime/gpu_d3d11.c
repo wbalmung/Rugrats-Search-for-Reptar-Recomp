@@ -1097,7 +1097,14 @@ void hw_flush(void) {
     const int ez = rtest && early_z() && ps_pw && ps_toe && ps_owe && ps_oce && ps_ome;
     if (rtest) {
         int any = 0;
-        for (int i = 0; i < nruns && !any; i++) any = runs[i].dm == HW_DM_WRITE || runs[i].dm == HW_DM_WNT;
+        /* a fill alone counts too (2026-12-02): with the room test, fills clear depth only in this pass, so a frame of
+           objects only (mini golf's last-hole ice cream mountain cutscene) kept the golf course's depth from the last
+           gameplay frame and that stale "room" hid the mountain where the old ground was nearer (background green
+           showed through until the camera pulled back). RUGRATS_FILLCLEAR=0 = old. */
+        static int fc = -1;
+        if (fc < 0) { const char *e = getenv("RUGRATS_FILLCLEAR"); fc = e ? atoi(e) != 0 : 1; }
+        for (int i = 0; i < nruns && !any; i++)
+            any = runs[i].dm == HW_DM_WRITE || runs[i].dm == HW_DM_WNT || (fc && runs[i].dm == HW_DM_CLEAR);
         if (any) {
             set_pass(0);
             ID3D11DeviceContext_OMSetBlendState(ctx, bs_none, NULL, 0xFFFFFFFF);
