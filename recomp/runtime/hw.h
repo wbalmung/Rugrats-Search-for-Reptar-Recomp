@@ -194,8 +194,10 @@ typedef struct {
                             0 = original. RUGRATS_CRBATH overrides it. */
     int no_timers;       /* Disable Stage Timers (F1 Enhancements, ini [game] no_timers, default 0). 1 = the stage clock
                             stands still in levels where running out fails you (db 2 4 15 17 18); hooks.c rt_hook_8007f5a8 */
-    int egg_toys;        /* Egg Hunt Toys (F1 Enhancements, ini [game] egg_toys, default 1). 1 = in Egg Hunt (db 18)
-                            the living-room toys the hub lets you pick up get the pickup bit too; hooks.c egg_toys_* */
+    int egg_fixes;       /* Egg Hunt Fixes (F1 Enhancements, ini [game] egg_fixes, default 1). 1 = Fixed: Egg Hunt's
+                            (db 18) bathroom mirror bulbs get their texture (hub's bank 895 + pictures); crbath.c. Also the living-room toys the hub lets
+                            you pick up get the pickup bit (hooks.c egg_toys_*). 0 = original. RUGRATS_EGGFIX
+                            overrides the mirror part, RUGRATS_EGGTOYS the toys part. */
     int final_level;     /* Final Level Behavior. 1 = Enhanced: after the last puzzle piece, a "Final level unlocked!"
                             screen, then stay in the level where the bar was taken; the hub TV is the entrance to the
                             final level (db 7) once all 12 pieces are placed. 0 = Default (original: straight on to db 7) */

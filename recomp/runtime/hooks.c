@@ -2464,7 +2464,7 @@ void f_80072bf0(void);
 void f_80049eec(void);
 static int lbl_inside, lbl_redraw, lbl_nfired;
 static uint32_t lbl_fired[16];
-/* ---- Egg Hunt Toys (opt.egg_toys, 2026-11-26) -------------------------------------------------------------------
+/* ---- Egg Hunt Toys (part of Egg Hunt Fixes, opt.egg_fixes; 2026-11-26) -------------------------------------------------------------------
    Egg Hunt (db 18) has the hub's living-room toys in the same places, but without the "can be picked up" bit. The
    spawner sets it from the object's definition (table *(0x800C4300), 56 bytes per id, u16 +40 != 0; 80046ae8), then
    takes it off every object again in db 18 and 21 (80045e40, which also clears obj+84). The idle handler (8005d3b4, Circle) lifts the faced object (finder 800631d8 -> player+244) only when
@@ -2487,7 +2487,7 @@ static int egg_done;   /* list version applied this visit, 0 = none */
 static int egg_toys_on(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_EGGTOYS"); env = e ? atoi(e) != 0 : -1; }
-    return env >= 0 ? env : opt.egg_toys;
+    return env >= 0 ? env : opt.egg_fixes;
 }
 static void egg_toys_frame(void) {
     if (mem_r32(0x800C5678u) != 18) { egg_done = 0; return; }

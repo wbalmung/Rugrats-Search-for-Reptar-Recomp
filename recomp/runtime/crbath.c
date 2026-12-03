@@ -1,4 +1,4 @@
-/* Cookie Race bathroom (2026-12-02, user): the house's bathroom in Cookie Race (db 13) laid out like the hub's (db 1).
+/* Cookie Race bathroom (2026-12-02, user); also the Egg Hunt mirror (see "Egg Hunt" below): the house's bathroom in Cookie Race (db 13) laid out like the hub's (db 1).
 
    On the disc Cookie Race's bathroom (room 21 in both levels, same box and portals) differs from the hub's:
    - the toilet (object 65 -> model bank 384) was never given its texture: every face of DB13MOD's copy still has the
@@ -35,7 +35,7 @@ int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt); 
 extern const unsigned char game_exe[];
 
 #define CR_LBA    446000u         /* virtual sectors (icecream.c 440000.., hubrooms.c 442000..444047) */
-#define CR_NSECT  1024u           /* per level (Cookie Race 446000..) */
+#define CR_NSECT  1024u           /* per level: Cookie Race 446000.., Egg Hunt 447024.. */
 #define FILE_TAB  0x800B2C40u
 #define W         576             /* sheet width in halfwords */
 #define NW        (W * 4)         /* in 4-bit texels */
@@ -46,8 +46,13 @@ enum { F_LEVEL, F_COL, F_LP, F_MOD, F_RAW, F_N };
 static const uint16_t hub_id[F_N] = { 435, 467, 403, 243, 500 };   /* LEVEL01.BIN .COL DB01LP DB01MOD DB01A.RAW; db n = +n-1 */
 static const char *const fext[F_N] = { "LEVEL%02d.BIN", "LEVEL%02d.COL", "DB%02dLP.BIN", "DB%02dMOD.BIN", "DB%02dA.RAW" };
 
+/* Egg Hunt (2026-12-02, user: green squares above the bathroom mirror, on a real PS1 too): the mirror (object 571 ->
+   bank 895) has the same 6 placeholder faces as Cookie Race's (its three bulbs, 0xffff / 0x0020), and Egg Hunt's
+   sheet lacks the bulb picture and palette. Only the model and the sheet are served (the hub's bank 895, same size,
+   pictures copied as above); its bathroom room, collision and objects are left as on the disc.
+   Option: Egg Hunt Fixes (opt.egg_fixes); RUGRATS_EGGFIX=0/1 overrides it. */
 typedef struct { uint32_t lba, n, nsect; uint8_t *d; uint8_t sub[4]; } VFile;
-static int want_cr(void);
+static int want_cr(void), want_egg(void);
 typedef struct {
     int db, full;                 /* full: room 21 + collision + objects too (Cookie Race); else model + sheet only */
     const uint32_t *banks; int nbanks;
@@ -60,8 +65,10 @@ typedef struct {
     int orig_ok[F_N], last;
 } Set;
 static const uint32_t cr_banks[] = { 384, 895 };                    /* toilet, faucet piece / mirror */
+static const uint32_t egg_banks[] = { 895 };                        /* mirror */
 static Set sets[] = {
     { 13, 1, cr_banks, 2, CR_LBA, want_cr, "Cookie Race bathroom as in the house", { { 0 } }, 0, { { 0 } }, { 0 }, -1 },
+    { 18, 0, egg_banks, 1, CR_LBA + CR_NSECT, want_egg, "Egg Hunt bathroom mirror bulbs", { { 0 } }, 0, { { 0 } }, { 0 }, -1 },
 };
 #define NSETS ((int)(sizeof sets / sizeof sets[0]))
 static int set_id(const Set *s, int i) { return s->full || i == F_MOD || i == F_RAW ? hub_id[i] + s->db - 1 : -1; }
@@ -548,6 +555,11 @@ static int want_cr(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_CRBATH"); env = e ? atoi(e) != 0 : -1; }
     return env >= 0 ? env : opt.cookie_fixes;
+}
+static int want_egg(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_EGGFIX"); env = e ? atoi(e) != 0 : -1; }
+    return env >= 0 ? env : opt.egg_fixes;
 }
 static void apply(Set *S) {
     if (lg < 0) lg = getenv("RUGRATS_CRLOG") != NULL;

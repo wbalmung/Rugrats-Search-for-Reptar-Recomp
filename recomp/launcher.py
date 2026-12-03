@@ -236,8 +236,10 @@ SETTINGS = [
      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
      "an alphabet block is back on the living room floor; the bathroom ceiling has no hall-coloured patch (also in Chuckie's Glasses and Egg Hunt). "
      "Applies when the house loads."),
-    ("Enhancements", "Egg Hunt Toys", "game", "egg_toys", 1, BOOL, OFF_ON,
-     "On: in Egg Hunt the toys that can be picked up in the house, and the alphabet block, can be picked up too."),
+    ("Enhancements", "Egg Hunt Fixes", "game", "egg_fixes", 1, BOOL, ["Original", "Fixed"],
+     "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, and "
+     "the toys that can be picked up in the house (and the alphabet block) can be picked up too. "
+     "Applies when Egg Hunt starts. Original: as on the disc."),
     ("Enhancements", "Disable Stage Timers", "game", "no_timers", 0, BOOL, OFF_ON,
      "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still."),
     ("Enhancements", "Final Level Behavior", "game", "final_level", 1, BOOL, ["Default", "Enhanced"],

@@ -1149,7 +1149,9 @@ stands still (it is still shown). The game's own "end now" (timer set to 1 tick 
 ends the round. Aisle 7's pie gallery, Circus Angelicus and the Training Level use the clock to trigger level events,
 not to fail you, so they are left alone.
 
-Egg Hunt Toys (Enhancements page, ini `[game] egg_toys`: 1 On = default, 0 Off = original; `RUGRATS_EGGTOYS`).
+Egg Hunt Fixes (Enhancements page, ini `[game] egg_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_EGGFIX`; `runtime/crbath.c`): on the disc, the mirror over Egg Hunt's (db 18) bathroom sink (object 571, model bank 895) has six placeholder faces (palette 0xffff, page 0x0020; its three bulbs), so they draw from the frame buffer as green squares, on a real PS1 too. With the option on, Egg Hunt is served a DB18MOD.BIN with the hub's bank 895 (same size) and a DB18A.RAW with the bulb picture and palette the sheet lacks copied into empty cells, the same way as Cookie Race Fixes. Applies when Egg Hunt loads. It also makes Egg Hunt's toys pickable (next paragraph).
+
+Egg Hunt toys (part of Egg Hunt Fixes; the old ini key `[game] egg_toys` is no longer read; `RUGRATS_EGGTOYS=0/1` overrides this part).
 Egg Hunt has the house's living-room toys in the same places, but the spawner takes the "can be picked up" bit off
 every object there (`80045e40`, levels 18 and 21; object flag word bit 0x10000, tested by the idle handler `8005d3b4` before it lifts the
 faced object). On: the first gameplay frame of each Egg Hunt visit adds the bit to the objects with the same ids as

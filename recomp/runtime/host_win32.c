@@ -1467,9 +1467,9 @@ static MenuItem menu_items[] = {
       "On: explore the family room and garage (from Chuckie's Glasses on your disc); Grandpa naps, DiDi "
       "washes up, Stu types; replay finished bonus stages; alphabet block back; bathroom ceiling fixed (also "
       "in Chuckie's Glasses and Egg Hunt). Applies when the house loads. Off: original.", T_ENH },
-    { "Egg Hunt Toys", MI_CHOICE, &opt.egg_toys, v_bool, 2, off_on, NULL, NULL, "game", "egg_toys", NULL,
-      "On: in Egg Hunt the toys that can be picked up in the house (ball, guitar and the others) and "
-      "the alphabet block can be picked up too. Applies the next time Egg Hunt starts. Off: original.", T_ENH },
+    { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
+      "Fixed: the bulbs over the bathroom mirror get their texture (no green squares) and the living-room toys "
+      "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
     { "Disable Stage Timers", MI_CHOICE, &opt.no_timers, v_bool, 2, off_on, NULL, NULL, "game", "no_timers", NULL,
       "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still, "
       "so it never runs out; collecting everything still ends the round. Off: original.", T_ENH },
@@ -2900,7 +2900,7 @@ static void load_config(void) {
     opt.final_level = GetPrivateProfileIntA("game", "final_level", 1, ini) != 0;
     opt.hub_world = GetPrivateProfileIntA("game", "hub_world", 1, ini) != 0;
     opt.cookie_fixes = GetPrivateProfileIntA("game", "cookie_fixes", 1, ini) != 0;
-    opt.egg_toys = GetPrivateProfileIntA("game", "egg_toys", 1, ini) != 0;
+    opt.egg_fixes = GetPrivateProfileIntA("game", "egg_fixes", 1, ini) != 0;
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
     bind_load(ini);
