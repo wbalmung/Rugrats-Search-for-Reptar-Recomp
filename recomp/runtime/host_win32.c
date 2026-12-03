@@ -1328,6 +1328,7 @@ static void ap_window(void) { resize_window(); }
 static void ap_fs(void) { if (want_fs != fullscreen) toggle_fullscreen(); opt.fullscreen = want_fs; }
 static void ap_title(void) { update_title(); }
 static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes; }   /* Renderer Fixes */
+static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.minor_fixes; }              /* Minor Fixes */
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
 static void show_res(int v, char *out, int n) {
     const char *tag = v == 9 ? "4K" : v == 6 ? "1440p" : v == 4 ? "~1080p" : NULL;   /* short: must fit the value box */
@@ -1449,9 +1450,6 @@ static MenuItem menu_items[] = {
     { "Walk After Shooting", MI_CHOICE, &opt.shot_walk, v_bool, 2, shotwalk_names, NULL, NULL, "game", "shot_walk", NULL,
       "Fixed: after firing while walking (Angelica's laser), the walk animation goes back to normal speed. "
       "Original: it keeps playing at double speed until you stop.", T_ENH },
-    { "Character Turning", MI_CHOICE, &opt.npc_turn, v_bool, 2, shotwalk_names, NULL, NULL, "game", "npc_turn", NULL,
-      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are "
-      "going without walking in place. Original: they play their walk animation in place while they turn.", T_ENH },
     { "Circus Jump Carryover", MI_CHOICE, &opt.circus_jump, v_bool, 2, shotwalk_names, NULL, NULL, "game", "circus_jump", NULL,
       "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, "
       "jumps in every other level go much further until the game is restarted.", T_ENH },
@@ -1463,6 +1461,10 @@ static MenuItem menu_items[] = {
       "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is "
       "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table. "
       "Applies when Cookie Race loads. Original: as on the disc.", T_ENH },
+    { "Minor Fixes", MI_CHOICE, &opt.minor_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "minor_fixes", ap_minorfix,
+      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are "
+      "going without walking in place; the living-room armchair's front no longer flickers (Cookie Race, No More "
+      "Cookies, Mirrorland, Egg Hunt, Let There Be Light). Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
       "On: explore the family room and garage (from Chuckie's Glasses on your disc); Grandpa naps, DiDi "
       "washes up, Stu types; replay finished bonus stages; alphabet block back; bathroom ceiling fixed (also "
@@ -2891,7 +2893,6 @@ static void load_config(void) {
     if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1;
     opt.wall_bonk = GetPrivateProfileIntA("game", "wall_bonk", 1, ini) != 0;
     opt.shot_walk = GetPrivateProfileIntA("game", "shot_walk", 1, ini) != 0;
-    opt.npc_turn = GetPrivateProfileIntA("game", "npc_turn", 1, ini) != 0;
     opt.circus_jump = GetPrivateProfileIntA("game", "circus_jump", 1, ini) != 0;
     opt.cut_smooth = GetPrivateProfileIntA("video", "cut_smooth", 1, ini) != 0;
     /* "Let There Be Light" Fixes; an ini from before the merge (2026-11-19) may only have the old Ceiling Fan key */
@@ -2901,6 +2902,10 @@ static void load_config(void) {
     opt.hub_world = GetPrivateProfileIntA("game", "hub_world", 1, ini) != 0;
     opt.cookie_fixes = GetPrivateProfileIntA("game", "cookie_fixes", 1, ini) != 0;
     opt.egg_fixes = GetPrivateProfileIntA("game", "egg_fixes", 1, ini) != 0;
+    /* Minor Fixes (2026-12-02): Character Turning + Armchair Cushion; an ini from before has the two old keys */
+    opt.minor_fixes = GetPrivateProfileIntA("game", "minor_fixes",
+        GetPrivateProfileIntA("game", "npc_turn", 1, ini) && GetPrivateProfileIntA("game", "chair_cushion", 1, ini), ini) != 0;
+    opt.npc_turn = opt.chair_cushion = opt.minor_fixes;
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
     bind_load(ini);
@@ -3016,10 +3021,12 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_RCAMOVR"))) opt.rcam_override = atoi(e) != 0;
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.minor_fixes = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
         if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
         if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
         if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_CUSHION"))) opt.chair_cushion = atoi(e) != 0;
         if ((e = getenv("RUGRATS_FANSTILL"))) opt.fan_still = atoi(e) != 0;     /* debug: one part alone */
         if ((e = getenv("RUGRATS_NIGHTFURN"))) opt.night_furn = atoi(e) != 0;
         if ((e = getenv("RUGRATS_HEDGELEAVES"))) opt.hedge_leaves = atoi(e) != 0;

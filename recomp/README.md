@@ -969,7 +969,11 @@ anims resume at that speed, so the walk plays at 2x until the player stops (same
 `80057214` notes the shot's speed write, and the walk body hook (`8005e1f4`) puts 0x1000 (0x800 for model 8) back on the
 first walking frame where neither layer (`obj+0xa8`, `obj+0xb4`) plays 0x27/0x32.
 
-Character Turning (Enhancements page, ini `[game] npc_turn`: 1 Fixed = default, 0 Original; `RUGRATS_NPCTURN`,
+Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_MINORFIXES`; an ini
+from before has `npc_turn` / `chair_cushion`, read once as the default) is two small fixes in one row: Character
+Turning and Armchair Cushion (both below).
+
+Character Turning (part of Minor Fixes; debug `RUGRATS_NPCTURN=0/1` alone,
 debug `RUGRATS_TURNLOG=1`): AI characters (`obj+0` flag 0x4000, set up by `80081bac`: Spike, babies following the
 player, Angelica, clerks and other NPCs) turn toward their goal in `800820e0`; while idle with heading left to turn it
 sets `obj+0x688` bit 0x10000, and the idle handler `8005d11c` (via `80059204`, which for AI always says "turn left")
@@ -1140,6 +1144,14 @@ The kitchen's cookie bowl (object 67) and the grey tray beside it (object 66) ar
 top (on a real PS1 too); the merged DB13LP.BIN puts them at y -910 and -635 so they sit on the table.
 `RUGRATS_CRBATH=0/1` overrides the option (Hub World Enhancements does not affect it); `RUGRATS_CRLOG=1`, `RUGRATS_CRDUMP=<dir>` (merged files: game data, never
 share them). A save state keeps the level it was saved with until Cookie Race loads again.
+
+Armchair Cushion (part of Minor Fixes; `runtime/hooks.c`
+`rt_hook_80031834`): Let There Be Light, Cookie Race, Mirrorland, Egg Hunt and No More Cookies (db 12 13 15 18 20) place
+a separate seat-cushion object (object id 0x83, model 412, an 8-corner box) inside the living-room armchair (0x82,
+model 413), whose model already has its own cushion. The two cushion fronts lie a few units apart, and the PS1 sorts
+each face on its own, so they flicker through each other as the camera turns (on a real console too). The house, Chuckie's
+Glasses and Multiplayer Golf only have the chair. With the option on the extra cushion is not drawn (it has no handler).
+Takes effect at once. Debug `RUGRATS_CUSHION=0/1` alone.
 
 Disable Stage Timers (Enhancements page, ini `[game] no_timers`: 0 Off = default = original, 1 On;
 `RUGRATS_NOTIMERS`). The game has one stage clock (gp+0x5b0, 1/300 s ticks, counted down by `8007f5a8`); when it

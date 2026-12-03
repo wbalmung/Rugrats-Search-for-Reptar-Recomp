@@ -220,8 +220,6 @@ SETTINGS = [
      "On: walking into a wall bonks (sound, short loss of control). Off: you just stop at the wall."),
     ("Enhancements", "Walk After Shooting", "game", "shot_walk", 1, BOOL, ["Original", "Fixed"],
      "Fixed: after firing while walking, the walk animation goes back to normal speed. Original: it stays double speed."),
-    ("Enhancements", "Character Turning", "game", "npc_turn", 1, BOOL, ["Original", "Fixed"],
-     "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going without walking in place. Original: they play their walk animation in place while they turn."),
     ("Enhancements", "Circus Jump Carryover", "game", "circus_jump", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, jumps in every other level go much further until the game is restarted."),
     ("Enhancements", "\"Let There Be Light\" Fixes", "game", "light_fixes", 1, BOOL, ["Original", "Fixed"],
@@ -231,6 +229,10 @@ SETTINGS = [
      "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and "
      "the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it. "
      "Applies when Cookie Race loads. Original: as on the disc."),
+    ("Enhancements", "Minor Fixes", "game", "minor_fixes", 1, BOOL, ["Original", "Fixed"],
+     "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going "
+     "without walking in place; the living-room armchair's front no longer flickers (Cookie Race, No More Cookies, "
+     "Mirrorland, Egg Hunt, Let There Be Light). Original: as on the disc."),
     ("Enhancements", "Hub World Enhancements", "game", "hub_world", 1, BOOL, OFF_ON,
      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "

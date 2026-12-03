@@ -178,6 +178,7 @@ typedef struct {
     int cut_smooth;      /* 1 = in-engine cutscenes blended between their 18.75/s CD packets (hooks.c), 0 = original */
     int shot_walk;       /* 1 = Fixed: the walk goes back to 1x after shooting while walking; 0 = original (stays 2x) */
     int circus_jump;     /* 1 = Fixed: Circus Angelicus' ride state (gp+0xd50) is cleared outside db 11; 0 = original (long jumps carry over) */
+    int minor_fixes;   /* Minor Fixes (F1 Enhancements, ini [game] minor_fixes, default 1): sets npc_turn and chair_cushion */
     int npc_turn;      /* 1 = Fixed: AI characters turn toward their goal in their idle pose; 0 = original (walk cycle in place) */
     int light_fixes;     /* "Let There Be Light" Fixes (F1 Enhancements, ini [game] light_fixes). 1 = Fixed: in db 12
                             (power out) the kitchen ceiling fan stands still and the daytime-coloured furniture textures
@@ -192,6 +193,10 @@ typedef struct {
     int cookie_fixes;    /* Cookie Race Fixes (F1 Enhancements, ini [game] cookie_fixes, default 1). 1 = Fixed: Cookie
                             Race's (db 13) bathroom as in the house (textured toilet, sink cabinet, ...); crbath.c.
                             0 = original. RUGRATS_CRBATH overrides it. */
+    int chair_cushion;   /* Armchair Cushion (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the
+                            extra seat-cushion object (LP id 0x83, bank 412) that db 12 13 15 18 20 place inside the
+                            living-room armchair (whose model has its own cushion) is not drawn; hooks.c
+                            rt_hook_80031834. 0 = original (cushion fronts flicker through each other). */
     int no_timers;       /* Disable Stage Timers (F1 Enhancements, ini [game] no_timers, default 0). 1 = the stage clock
                             stands still in levels where running out fails you (db 2 4 15 17 18); hooks.c rt_hook_8007f5a8 */
     int egg_fixes;       /* Egg Hunt Fixes (F1 Enhancements, ini [game] egg_fixes, default 1). 1 = Fixed: Egg Hunt's

@@ -974,6 +974,15 @@ int rt_hook_80031834(void) {
     int32_t r = (int32_t)cpu.r[4];
     uint32_t rect = cpu.r[5];
     cpu.r[2] = 0;
+    /* Armchair cushion (2026-12-02, user: Cookie Race armchair front flickers, also on a PS1). db 12 13 15 18 20 spawn
+       object 0x83 (bank 412, an 8-vertex cushion box) inside the living-room armchair 0x82 (bank 413), whose model
+       has its own cushion; the two cushion fronts lie ~7 units apart and the per-face sort swaps them as the camera
+       turns. Option on: that object is never drawn (it has no handler; it is decoration). RUGRATS_CUSHION=0/1. */
+    if (opt.chair_cushion && cpu.r[31] == 0x80031c9cu && cpu.r[16] >= 0x80000000u && cpu.r[16] < 0x80200000u &&
+        mem_r16(cpu.r[16] + 150) == 0x83) {
+        const int db = (int)mem_r32(0x800C5678u);
+        if (db == 12 || db == 13 || db == 15 || db == 18 || db == 20) return 1;
+    }
     if (z < -r) return 1;                               /* behind the camera */
     if (z < r) { cpu.r[2] = 1; return 1; }              /* touches the camera plane: draw */
     int32_t sx = div_trunc((int32_t)((uint32_t)x * (uint32_t)h), z);
