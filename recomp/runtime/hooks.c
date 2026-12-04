@@ -6451,9 +6451,135 @@ static void obj_draw_log(uint32_t obj) {
             mem_r16(obj + 0x96), mem_r16(obj + 150), (int)mem_r32(obj + 0x18), (int)mem_r32(obj + 0x1c),
             (int)mem_r32(obj + 0x20), mem_r16(obj + 0x24), mem_r16(obj + 0x26), mem_r16(obj + 0x28), m);
 }
+/* ---- Couch in Let There Be Light (part of opt.light_fixes, 2026-12-03, user: its side is split into differently
+   coloured pieces; the Chuckie's Glasses couch is smooth) -----------------------------------------------------------
+   LTBL's family-room couch is its own model (id 1080, dark blue colour table of 35 shades) with the same 65-vertex mesh
+   as the daytime couch (db 10 id 112, 72 teal shades), but its gouraud faces (group 0x30, 87 faces; word +8 = three
+   colour-table indices) do not give a corner one shade across the faces around it: the indices are scrambled, so
+   neighbouring triangles meet with different shades. 8 faces of the seat are flat (group 0x20, 0x33). Fix: each face
+   gets the daytime couch's indices for the same corners, mapped to the nearest LTBL shade of the daytime blue x 0.54
+   (the mean ratio; within 4 steps), and the flat faces the matching shade 0x25. Words are only changed while they
+   hold the vanilla (or our) value, so it is stateless; off writes the vanilla words back. RUGRATS_COUCH=0/1 overrides. */
+static const uint32_t couch_g[87][2] = {   /* { vanilla, smooth } colour-index word of each gouraud face, in order */
+    { 0xcd020100u, 0xcd1f0609u },
+    { 0xcd050403u, 0xcd0e0218u },
+    { 0xcd000006u, 0xcd090918u },
+    { 0xcd080807u, 0xcd09091cu },
+    { 0xcd010a09u, 0xcd060e0bu },
+    { 0xcd0a0b02u, 0xcd0e181fu },
+    { 0xcd000009u, 0xcd09090bu },
+    { 0xcd090006u, 0xcd0b0918u },
+    { 0xcd010906u, 0xcd060b18u },
+    { 0xcd020009u, 0xcd1f090bu },
+    { 0xcd0a0209u, 0xcd0e1f0bu },
+    { 0xcd0c0c0bu, 0xcd212118u },
+    { 0xcd0b020bu, 0xcd181f18u },
+    { 0xcd010c0du, 0xcd062117u },
+    { 0xcd0e0d0cu, 0xcd021721u },
+    { 0xcd100f0du, 0xcd012217u },
+    { 0xcd051100u, 0xcd060f22u },
+    { 0xcd040d12u, 0xcd1c1717u },
+    { 0xcd0d0e10u, 0xcd170201u },
+    { 0xcd051304u, 0xcd0e0102u },
+    { 0xcd001305u, 0xcd220106u },
+    { 0xcd050513u, 0xcd0e0601u },
+    { 0xcd080507u, 0xcd09061cu },
+    { 0xcd0d0401u, 0xcd171c06u },
+    { 0xcd080708u, 0xcd091c09u },
+    { 0xcd140807u, 0xcd17091cu },
+    { 0xcd0b0c01u, 0xcd182106u },
+    { 0xcd020b01u, 0xcd1f1806u },
+    { 0xcd0b0e0cu, 0xcd180221u },
+    { 0xcd0b0e0bu, 0xcd180218u },
+    { 0xcd161615u, 0xcd00140au },
+    { 0xcd0f1817u, 0xcd0a0011u },
+    { 0xcd17190fu, 0xcd060221u },
+    { 0xcd02090au, 0xcd020601u },
+    { 0xcd030a09u, 0xcd210206u },
+    { 0xcd19090fu, 0xcd022102u },
+    { 0xcd091903u, 0xcd210601u },
+    { 0xcd170417u, 0xcd1f101fu },
+    { 0xcd0a171au, 0xcd1c1f14u },
+    { 0xcd170917u, 0xcd1f141fu },
+    { 0xcd04171au, 0xcd101f10u },
+    { 0xcd0a031bu, 0xcd062112u },
+    { 0xcd191b03u, 0xcd10051bu },
+    { 0xcd021118u, 0xcd041b05u },
+    { 0xcd091811u, 0xcd1b031cu },
+    { 0xcd1b1917u, 0xcd031b14u },
+    { 0xcd180917u, 0xcd180309u },
+    { 0xcd090a09u, 0xcd031400u },
+    { 0xcd11140au, 0xcd180221u },
+    { 0xcd141409u, 0xcd021814u },
+    { 0xcd0a090au, 0xcd210e02u },
+    { 0xcd1b121cu, 0xcd0e2102u },
+    { 0xcd180a1cu, 0xcd21020bu },
+    { 0xcd1b1c0au, 0xcd020c21u },
+    { 0xcd081e1du, 0xcd031600u },
+    { 0xcd1c000au, 0xcd010016u },
+    { 0xcd101e13u, 0xcd0c2121u },
+    { 0xcd0f1817u, 0xcd211221u },
+    { 0xcd17190fu, 0xcd0b1a0au },
+    { 0xcd19090fu, 0xcd060b0bu },
+    { 0xcd091914u, 0xcd030601u },
+    { 0xcd0f0e18u, 0xcd0b0106u },
+    { 0xcd0e0f09u, 0xcd210119u },
+    { 0xcd17090cu, 0xcd062119u },
+    { 0xcd191014u, 0xcd0a0b0bu },
+    { 0xcd0e0a18u, 0xcd18210au },
+    { 0xcd09180au, 0xcd0b0a21u },
+    { 0xcd101917u, 0xcd040304u },
+    { 0xcd180917u, 0xcd14141fu },
+    { 0xcd09120cu, 0xcd081616u },
+    { 0xcd091012u, 0xcd161608u },
+    { 0xcd090a10u, 0xcd130a1au },
+    { 0xcd12100au, 0xcd1c031cu },
+    { 0xcd101212u, 0xcd0a1100u },
+    { 0xcd1f1c12u, 0xcd110200u },
+    { 0xcd200220u, 0xcd0f0602u },
+    { 0xcd212012u, 0xcd040304u },
+    { 0xcd171a17u, 0xcd1f101fu },
+    { 0xcd091a17u, 0xcd14101fu },
+    { 0xcd170f12u, 0xcd140014u },
+    { 0xcd1b1712u, 0xcd010403u },
+    { 0xcd22120cu, 0xcd040304u },
+    { 0xcd222221u, 0xcd1c0318u },
+    { 0xcd0c1220u, 0xcd081316u },
+    { 0xcd200c20u, 0xcd1a1613u },
+    { 0xcd041a17u, 0xcd10141fu },
+    { 0xcd17171au, 0xcd1f1f14u }
+};
+static void ltbl_couch(uint32_t obj) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_COUCH"); env = e ? atoi(e) != 0 : -1; }
+    if (mem_r16(obj + 0x96) != 1080) return;
+    const uint32_t m = mem_r32(obj + 0x88);
+    if ((m >> 24) != 0x80u || (mem_r32(m + 0x10) & 0xffffu) != 65) return;
+    const int on = env >= 0 ? env : opt.light_fixes;
+    uint32_t g = mem_r32(m + 0x1c);
+    for (int n = 0; n < 8 && (g >> 24) == 0x80u; n++) {
+        const uint32_t h = mem_r32(g), t = h & 0xff, c = h >> 16;
+        const uint32_t sz = (t == 0x24 || t == 0x34) ? 6 : (t == 0x2c || t == 0x3c) ? 7 : 3;
+        if (t == 0xff) break;
+        if (t == 0x30 && c == 87)
+            for (uint32_t f = 0; f < c; f++) {
+                const uint32_t a = g + 4 + 4 * (f * sz + 2), w = mem_r32(a);
+                if (on && w == couch_g[f][0]) mem_w32(a, couch_g[f][1]);
+                else if (!on && w == couch_g[f][1]) mem_w32(a, couch_g[f][0]);
+            }
+        if (t == 0x20 && c == 8)
+            for (uint32_t f = 0; f < c; f++) {
+                const uint32_t a = g + 4 + 4 * (f * sz + 2), w = mem_r32(a);
+                if (on && w == 0x20330000u) mem_w32(a, 0x20250000u);
+                else if (!on && w == 0x20250000u) mem_w32(a, 0x20330000u);
+            }
+        g += 4 + 4 * sz * c;
+    }
+}
 void hooks_night_obj(uint32_t obj) {
     obj_draw_log(obj);
     if ((obj >> 24) != 0x80u || (int)mem_r32(0x800C5678u) != 12) return;
+    ltbl_couch(obj);
     {   /* debug: RUGRATS_NIGHTFIND=<hex GP0 colour word, e.g. 20164ab8> logs each model (once) whose flat faces or colour
            table hold it (bytes R G B code; the code byte is ignored) */
         static int init; static uint32_t want; static uint32_t seen[64]; static int ns;

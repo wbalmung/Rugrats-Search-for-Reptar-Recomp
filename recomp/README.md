@@ -1114,6 +1114,12 @@ it back. Its collision follows it. This uncovers a Reptar pickup in the corner t
 drew it over the fence without hi-res depth (as a PS1 paints it) still let the fence show from some angles.
 Debug: `RUGRATS_DOGHOUSE=0/1` overrides this part; `RUGRATS_OBJLOG=1` logs each drawn object once per level.
 
+Couch (2026-12-03): Let There Be Light's family-room couch (model id 1080, 35 dark blue shades) has the same mesh as the
+daytime couch (id 112), but its gouraud faces' colour indices are scrambled, so a corner gets a different shade from
+each face around it and the side looks split into pieces. With the option on, each face gets the daytime couch's
+indices for the same corners, mapped to the nearest LTBL shade (daytime blue x 0.54), and the 8 flat seat faces the
+matching shade; off writes the vanilla words back. Debug: `RUGRATS_COUCH=0/1` overrides this part.
+
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
 has these rooms only in Chuckie's Glasses (db 10), built in the same house coordinates; when the house loads, the
