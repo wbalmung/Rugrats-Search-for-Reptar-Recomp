@@ -970,8 +970,8 @@ anims resume at that speed, so the walk plays at 2x until the player stops (same
 first walking frame where neither layer (`obj+0xa8`, `obj+0xb4`) plays 0x27/0x32.
 
 Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_MINORFIXES`; an ini
-from before has `npc_turn` / `chair_cushion`, read once as the default) is two small fixes in one row: Character
-Turning and Armchair Cushion (both below).
+from before has `npc_turn` / `chair_cushion`, read once as the default) is five small fixes in one row: Character
+Turning, Armchair Cushion, Banister, Bathroom Ceiling and Drawer Top (all below).
 
 Minigolf Fixes (Enhancements page, ini `[game] golf_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_GOLFFIXES`) holds the
 mini golf fixes; for now one. Golf mouths (`runtime/hooks.c` `rt_hook_80074ec0`,
@@ -1078,13 +1078,13 @@ almost no memory left, so it gets a 12 KB bigger object pool and a 512 KB heap e
 (kept in save states). Applies the next time the house loads; Off gives the original files. Debug:
 `RUGRATS_HUBLOG=1`, `RUGRATS_HUBDUMP=<dir>` (writes the merged files: game data, never share them). Also new:
 the game's debug pause box (`8001d480`, e.g. "MemAlloc() failed") now writes its text to `rugrats.log`.
-Bathroom ceiling (same option; hubrooms.c `bath_ceiling_fix`): the bathroom's green ceiling had a two-tile beige
+Bathroom ceiling (Minor Fixes since 2026-12-03; hubrooms.c `bath_ceiling_fix`): the bathroom's green ceiling had a two-tile beige
 patch just inside the door. The game's level data gives those two ceiling quads the hall ceiling's texture entries
 (palette 0x771c instead of the bathroom's 0x765c). The merged house gives them the bathroom's own entry (corners
 reordered like the neighbouring quads). Chuckie's Glasses (db 10), Let There Be Light (db 12) and Egg Hunt (db 18)
 have the same mistake: cdrom.c `bath_ceiling` rewrites those two 8-byte face entries as the level file's sectors are
-read (only if they still hold the disc's bytes); db 10 / 18 follow this option, db 12 follows "Let There Be Light"
-Fixes. `RUGRATS_BATHCEIL=0/1` overrides both. A save state keeps the level it was saved with until that level loads
+read (only if they still hold the disc's bytes), and the house's own file when Hub World is off. All follow Minor
+Fixes. `RUGRATS_BATHCEIL=0/1` overrides. A save state keeps the level it was saved with until that level loads
 again.
 Alphabet block (same option; hooks.c `hooks_hubblock_frame`): the house loads five alphabet blocks (391..395) on the
 living room floor, but the set-up after the "Reptar Puzzle" cutscene, which also runs on every later visit, hides
@@ -1163,6 +1163,35 @@ model 413), whose model already has its own cushion. The two cushion fronts lie 
 each face on its own, so they flicker through each other as the camera turns (on a real console too). The house, Chuckie's
 Glasses and Multiplayer Golf only have the chair. With the option on the extra cushion is not drawn (it has no handler).
 Takes effect at once. Debug `RUGRATS_CUSHION=0/1` alone.
+
+Banister Gap (part of Minor Fixes; `runtime/hooks.c` `hooks_banister_obj`, from the object draw hooks; debug
+`RUGRATS_BANISTER=0/1` alone): the stair banister model (a slanted rail on three balusters; Let There Be Light model
+1271 with flat faces, the house model 129 with gouraud faces, and the same mesh in many levels' files) has no face on
+the outer side of the top post where the rail ends, so the wall shows through a small rectangle there (on a real console
+too: the disc's face list is the same; it repeats one face instead). On: the two faces that close that side below the
+rail are replaced by two that cover the whole side, rail end included. The model is recognised by its vertex positions
+and face indices; Original puts the disc's faces back. Takes effect at once.
+Same part, floating posts (2026-12-03, `banister_posts`): in every house level with the stairs (db 1, 10, 12, 13, 18,
+22: the same stairs, the same pieces at the same x / y) eight posts of pieces 865 / 573 / 574 stop 1..55 units above
+the step under them (865 at the landing worst; 129, the bottom piece, reaches its steps). Their bottom vertices go down
+to 8 units into the step (step top = -4608 + 512 * floor((x - 14336) / 1024), -5120 left of 14336). Recognised by the
+piece's position and each post's exact original / fixed bottom, so Original puts them back. Mirrorland (db 15, the
+house upside down, the same pieces placed elsewhere) needs nothing: its posts end 60..125 inside the steps. db 22
+(multiplayer golf) could not be entered for a check; it has the same pieces at the same places.
+
+Drawer Top (part of Minor Fixes, 2026-12-03; `runtime/hooks.c` `drawer_top`, from the object draw hooks; debug
+`RUGRATS_DRAWERTOP=0/1` alone): the pulled-out kitchen drawer (a box: corners +-544, +-131, +-579, front at z +579;
+bank 359 in db 10 12 13 15 18 20 21 22, Let There Be Light's dark copy bank 1484) has a front, two sides, a bottom and
+a back but no top, so from above the floor shows through it (the bottom faces away and is culled). The back sits
+inside the cabinet, so its faces are turned into the top (y -131, facing up, same colour word): bank 359 quad 3
+(4,6,1,0) -> (6,7,0,3), bank 1484 tris 6 / 7 (1,4,6) (1,6,0) -> (0,6,7) (0,7,3). Recognised by the corners and the
+face indices; Original puts the back back. Takes effect at once.
+
+Bathroom Ceiling (part of Minor Fixes since 2026-12-03, Hub World / "Let There Be Light" Fixes before; `RUGRATS_BATHCEIL=0/1`
+alone): see Hub World Enhancements, "Bathroom ceiling". The table in cdrom.c now also has the house without Hub World
+(LEVEL01.BIN, LBA 116258 +0x744 / +0x74c, entries 652 / 357 -> 257); the merged house serves the disc's bytes back while
+the part is off (hubrooms.c keeps the changed bytes). Cookie Race's bathroom copied from the house (Cookie Race Fixes)
+keeps the fixed ceiling either way.
 
 Disable Stage Timers (Enhancements page, ini `[game] no_timers`: 0 Off = default = original, 1 On;
 `RUGRATS_NOTIMERS`). The game has one stage clock (gp+0x5b0, 1/300 s ticks, counted down by `8007f5a8`); when it

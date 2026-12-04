@@ -199,6 +199,14 @@ typedef struct {
                             extra seat-cushion object (LP id 0x83, bank 412) that db 12 13 15 18 20 place inside the
                             living-room armchair (whose model has its own cushion) is not drawn; hooks.c
                             rt_hook_80031834. 0 = original (cushion fronts flicker through each other). */
+    int banister_cap;    /* Banister Gap (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the stair rail model's
+                            missing face at the top post is filled in and the posts that float over the steps reach them in
+                            every house level (hooks.c hooks_banister_obj, banister_posts). 0 = original. */
+    int drawer_top;      /* Drawer Top (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the pulled-out kitchen
+                            drawer (banks 359 / 1484) gets a top instead of its hidden back (hooks.c drawer_top). */
+    int bath_ceiling;    /* Bathroom Ceiling (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the two hall-textured
+                            quads in the bathroom ceiling of the house (db 1, merged hub, db 10 12 18) get the bathroom's
+                            green tile (cdrom.c bath_ceiling, hubrooms.c). 0 = original. */
     int no_timers;       /* Disable Stage Timers (F1 Enhancements, ini [game] no_timers, default 0). 1 = the stage clock
                             stands still in levels where running out fails you (db 2 4 15 17 18); hooks.c rt_hook_8007f5a8 */
     int egg_fixes;       /* Egg Hunt Fixes (F1 Enhancements, ini [game] egg_fixes, default 1). 1 = Fixed: Egg Hunt's

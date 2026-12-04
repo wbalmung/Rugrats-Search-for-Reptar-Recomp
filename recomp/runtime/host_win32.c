@@ -1328,7 +1328,7 @@ static void ap_window(void) { resize_window(); }
 static void ap_fs(void) { if (want_fs != fullscreen) toggle_fullscreen(); opt.fullscreen = want_fs; }
 static void ap_title(void) { update_title(); }
 static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes; }   /* Renderer Fixes */
-static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.minor_fixes; }              /* Minor Fixes */
+static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.minor_fixes; }              /* Minor Fixes */
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
 static void show_res(int v, char *out, int n) {
     const char *tag = v == 9 ? "4K" : v == 6 ? "1440p" : v == 4 ? "~1080p" : NULL;   /* short: must fit the value box */
@@ -1455,20 +1455,19 @@ static MenuItem menu_items[] = {
       "jumps in every other level go much further until the game is restarted.", T_ENH },
     { "\"Let There Be Light\" Fixes", MI_CHOICE, &opt.light_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "light_fixes", NULL,
       "Fixed: the power is out, so the kitchen ceiling fan stands still and various objects that kept their daytime "
-      "colours get night colours; hedges shed leaves instead of stray markers; the bathroom ceiling has no "
-      "hall-coloured patch. Original: as on the disc.", T_ENH },
+      "colours get night colours; hedges shed leaves instead of stray markers. Original: as on the disc.", T_ENH },
     { "Cookie Race Fixes", MI_CHOICE, &opt.cookie_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "cookie_fixes", NULL,
       "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is "
       "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table. "
       "Applies when Cookie Race loads. Original: as on the disc.", T_ENH },
     { "Minor Fixes", MI_CHOICE, &opt.minor_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "minor_fixes", ap_minorfix,
-      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are "
-      "going without walking in place; the living-room armchair's front no longer flickers (Cookie Race, No More "
-      "Cookies, Mirrorland, Egg Hunt, Let There Be Light). Original: as on the disc.", T_ENH },
+      "Fixed: characters the game moves turn to face where they go instead of walking in place; the "
+      "living-room armchair no longer flickers; the stair banister has no gap and sits on the steps; no beige "
+      "patch on the bathroom ceiling; the open kitchen drawer has a top. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
       "On: explore the family room and garage (from Chuckie's Glasses on your disc); Grandpa naps, DiDi "
-      "washes up, Stu types; replay finished bonus stages; alphabet block back; bathroom ceiling fixed (also "
-      "in Chuckie's Glasses and Egg Hunt). Applies when the house loads. Off: original.", T_ENH },
+      "washes up, Stu types; replay finished bonus stages; alphabet block back. Applies when the house "
+      "loads. Off: original.", T_ENH },
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
       "Fixed: the bulbs over the bathroom mirror get their texture (no green squares) and the living-room toys "
       "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
@@ -2909,7 +2908,7 @@ static void load_config(void) {
     /* Minor Fixes (2026-12-02): Character Turning + Armchair Cushion; an ini from before has the two old keys */
     opt.minor_fixes = GetPrivateProfileIntA("game", "minor_fixes",
         GetPrivateProfileIntA("game", "npc_turn", 1, ini) && GetPrivateProfileIntA("game", "chair_cushion", 1, ini), ini) != 0;
-    opt.npc_turn = opt.chair_cushion = opt.minor_fixes;
+    opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.minor_fixes;
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
     bind_load(ini);
@@ -3026,12 +3025,14 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_GOLFFIXES"))) opt.golf_fixes = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.minor_fixes = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.minor_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
         if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
         if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
         if ((e = getenv("RUGRATS_LIGHTFIXES"))) opt.light_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_CUSHION"))) opt.chair_cushion = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_BANISTER"))) opt.banister_cap = atoi(e) != 0;   /* debug: one part alone */
+        if ((e = getenv("RUGRATS_DRAWERTOP"))) opt.drawer_top = atoi(e) != 0;   /* debug: one part alone */
         if ((e = getenv("RUGRATS_FANSTILL"))) opt.fan_still = atoi(e) != 0;     /* debug: one part alone */
         if ((e = getenv("RUGRATS_NIGHTFURN"))) opt.night_furn = atoi(e) != 0;
         if ((e = getenv("RUGRATS_HEDGELEAVES"))) opt.hedge_leaves = atoi(e) != 0;

@@ -39,12 +39,15 @@ uint32_t cd_disc_sectors(void) { return disc_sectors; }
    just inside the door that use the hall ceiling's texture entry (beige palette 0x771c / 0x771e) instead of the
    bathroom's green one (0x765c / 0x765e): a mistake in the game's data. The hub's copy is fixed in hubrooms.c
    (bath_ceiling_fix, on the merged level). Here the same two 8-byte face entries {4 vertex indices, u32 texture
-   index} of LEVEL10.BIN (Chuckie's Glasses), LEVEL18.BIN (Egg Hunt) and LEVEL12.BIN (Let There Be Light) are
+   index} of LEVEL01.BIN (the house without Hub World Enhancements), LEVEL10.BIN (Chuckie's Glasses), LEVEL18.BIN
+   (Egg Hunt) and LEVEL12.BIN (Let There Be Light) are
    rewritten as their sectors are read: the green entry of a neighbouring ceiling quad, corners in that quad's order
    (theirs are turned 90 degrees, same facing). Only when the sector still holds the disc's bytes (USA disc, SHA1
-   checked by the installer; a mod's own file is left alone). Gates: db 10 / 18 Hub World Enhancements, db 12 "Let
-   There Be Light" Fixes. Table made offline from the disc files (HANDOFF 2026-12-01). RUGRATS_BATHCEIL=0/1. */
+   checked by the installer; a mod's own file is left alone). Gate: Minor Fixes (opt.bath_ceiling; Hub World /
+   Let There Be Light Fixes until 2026-12-03). Table made offline from the disc files (HANDOFF 2026-12-01). RUGRATS_BATHCEIL=0/1. */
 static const struct { uint32_t lba; uint16_t off; uint8_t db, old[8], neu[8]; } bath_fix[] = {
+    { 116258u, 0x744,  1, { 0x26, 0x23, 0x31, 0x2e, 0x8c, 0x02, 0x00, 0x00 }, { 0x23, 0x2e, 0x26, 0x31, 0x01, 0x01, 0x00, 0x00 } }, /* entry 652 -> 257 */
+    { 116258u, 0x74c,  1, { 0x1b, 0x18, 0x26, 0x23, 0x65, 0x01, 0x00, 0x00 }, { 0x18, 0x23, 0x1b, 0x26, 0x01, 0x01, 0x00, 0x00 } }, /* entry 357 -> 257 */
     { 120267u, 0x39c, 10, { 0x26, 0x23, 0x31, 0x2e, 0x98, 0x02, 0x00, 0x00 }, { 0x23, 0x2e, 0x26, 0x31, 0x07, 0x01, 0x00, 0x00 } }, /* entry 664 -> 263 */
     { 120267u, 0x3a4, 10, { 0x1b, 0x18, 0x26, 0x23, 0x74, 0x01, 0x00, 0x00 }, { 0x18, 0x23, 0x1b, 0x26, 0x07, 0x01, 0x00, 0x00 } }, /* entry 372 -> 263 */
     { 121172u, 0x7ec, 12, { 0x1b, 0x18, 0x26, 0x23, 0x69, 0x01, 0x00, 0x00 }, { 0x18, 0x23, 0x1b, 0x26, 0xfe, 0x00, 0x00, 0x00 } }, /* entry 361 -> 254 */
@@ -52,15 +55,17 @@ static const struct { uint32_t lba; uint16_t off; uint8_t db, old[8], neu[8]; } 
     { 123372u, 0x610, 18, { 0x1b, 0x18, 0x26, 0x23, 0x47, 0x01, 0x00, 0x00 }, { 0x18, 0x23, 0x1b, 0x26, 0xe5, 0x00, 0x00, 0x00 } }, /* entry 327 -> 229 */
     { 123372u, 0x618, 18, { 0x26, 0x23, 0x31, 0x2e, 0x32, 0x02, 0x00, 0x00 }, { 0x23, 0x2e, 0x26, 0x31, 0xe5, 0x00, 0x00, 0x00 } }, /* entry 562 -> 229 */
 };
-static void bath_ceiling(uint32_t lba, uint8_t *out) {
-    if (lba < 120267u || lba > 123372u) return;
+int bath_ceiling_on(void) {   /* also asked by hubrooms.c for the merged hub */
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_BATHCEIL"); env = e ? atoi(e) != 0 : -1; }
+    return env >= 0 ? env : opt.bath_ceiling;
+}
+static void bath_ceiling(uint32_t lba, uint8_t *out) {
+    if (lba < 116258u || lba > 123372u || !bath_ceiling_on()) return;
     for (unsigned i = 0; i < sizeof bath_fix / sizeof bath_fix[0]; i++) {
         if (bath_fix[i].lba != lba) continue;
-        const int on = env >= 0 ? env : bath_fix[i].db == 12 ? opt.light_fixes : opt.hub_world;
         uint8_t *p = out + 24 + bath_fix[i].off;
-        if (on && !memcmp(p, bath_fix[i].old, 8)) memcpy(p, bath_fix[i].neu, 8);
+        if (!memcmp(p, bath_fix[i].old, 8)) memcpy(p, bath_fix[i].neu, 8);
     }
 }
 

@@ -113,6 +113,7 @@ static void wr16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 typedef struct { uint32_t lba, n, nsect; uint8_t *d; uint8_t sub[4]; } VFile;
 static VFile vf[F_N];
 static int state;                  /* 0 not built, 1 ready, -1 failed */
+static uint32_t bc_off[16]; static uint8_t bc_old[16]; static int bc_n;   /* the bathroom ceiling bytes the fix changed */
 static int lg = -1;
 
 /* the disc's own table entry (the program image, untouched by mods and by us) */
@@ -297,6 +298,7 @@ static int conv_blob(const Lvl *D, uint32_t r, Buf *out) {
    facing stays the same). Mesh section: 28-byte header (+20 vertex count, +24 face list offset), 12-byte vertices
    {s16 x, y, z, ...}, face groups {u16 type (97 quad, 96 tri), u16 count} + count x {4 vertex index bytes, u32
    texture index}. Returns the number of faces changed. Also used by crbath.c on the hub's bathroom it copies. */
+int bath_ceiling_on(void);   /* cdrom.c */
 int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt) {
     if (len < 4) return 0;
     const uint32_t ns = rd32(o);
@@ -461,6 +463,9 @@ static int build(void) {
             if (i == 21) {
                 const int nb = bath_ceiling_fix(blobs.d + at, H.blen[r], H.tex, H.nt);
                 if (lg || nb != 2) rt_logf("hubworld: bathroom ceiling %d faces retextured (expected 2)\n", nb);
+                bc_n = 0;   /* kept so hub_sector can serve the disc's bytes while Minor Fixes is off */
+                for (uint32_t k = 0; k < H.blen[r] && bc_n < 16; k++)
+                    if (blobs.d[at + k] != H.blob[r][k]) { bc_off[bc_n] = (uint32_t)(at + k); bc_old[bc_n++] = H.blob[r][k]; }
             }
         }
         else if (!conv_blob(&D, r, &blobs)) { free(ports.d); free(blobs.d); rt_logf("hubworld: room %u textures\n", r); goto out; }
@@ -478,6 +483,7 @@ static int build(void) {
     }
     { uint8_t z[52] = { 0 }; put(&lv, z, 48); put(&lv, z, 4 - (lv.n % 4)); }
     for (int i = 0; i < 48; i++) put32(&lv, blen[i]);
+    for (int k = 0; k < bc_n; k++) bc_off[k] += (uint32_t)lv.n;
     put(&lv, blobs.d, blobs.n);
     put32(&lv, ntex); put(&lv, tex.d, tex.n);
     free(ports.d); free(blobs.d);
@@ -796,6 +802,8 @@ int hub_sector(uint32_t lba, uint8_t *out) {
         memcpy(out + 20, out + 16, 4);
         uint32_t off = k * 2048, m = f->n - off < 2048 ? f->n - off : 2048;
         memcpy(out + 24, f->d + off, m);
+        if (i == F_LEVEL && !bath_ceiling_on())   /* the bathroom ceiling fix is part of Minor Fixes */
+            for (int k = 0; k < bc_n; k++) if (bc_off[k] >= off && bc_off[k] < off + m) out[24 + bc_off[k] - off] = bc_old[k];
         return 1;
     }
     return 0;

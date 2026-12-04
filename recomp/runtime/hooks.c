@@ -3438,6 +3438,7 @@ int rt_hook_80031b84(void) {
     static int in;
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
+    if (!in) { void hooks_banister_obj(uint32_t obj); hooks_banister_obj(cpu.r[4]); }   /* Minor Fixes: banister gap */
     if (!in && dark_panel(cpu.r[4])) {   /* Visitors from Outer Space lights-off panel: no widescreen squeeze */
         const int prev = gte_dcls;
         opt.widescreen = 0; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
@@ -3792,6 +3793,7 @@ int rt_hook_8003205c(void) {
     static int in;
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
+    if (!in) { void hooks_banister_obj(uint32_t obj); hooks_banister_obj(cpu.r[4]); }   /* Minor Fixes: banister gap */
     if (in) return 0;
     void hooks_stu_stretch(uint32_t obj, int on);
     const uint32_t o = cpu.r[4];
@@ -6040,6 +6042,125 @@ void hooks_spin_far(uint32_t obj) {
     if (spin_lg)
         rt_logf("spinfar f%u obj %08x model %u +%d vbl angle %u,%u,%u\n", present_count, obj, mem_r16(obj + 0x96), d,
                 mem_r16(obj + 0x24), mem_r16(obj + 0x26), mem_r16(obj + 0x28));
+}
+
+
+/* ---- Banister gap (2026-12-03, user: Let There Be Light, top of the stairs, one face of the banister missing; same on a
+   PS1). The stair rail model (db 12: model id 1271, flat faces 0x20; house db 1: id 129, gouraud faces 0x30; the same mesh
+   is in many levels' MOD files on the disc) is a slanted rail + three balusters. Its outer side at the top post (plane
+   x = -1297) is closed by faces 42 (5,38,12) and 46 (38,5,39), i.e. only from y -742 down; the rail end above it
+   (vertices 4,5,12,13, y -837..-742) has no face, so the wall shows through a small rectangle at the top of the post.
+   The face list has a spare: face 15 repeats face 4 (6,8,7). Fix (Minor Fixes, part opt.banister_cap, debug
+   RUGRATS_BANISTER=0/1): faces 42 / 46 become (4,38,13) and (4,39,38) = the whole side x = -1297 from y -837 to 33
+   (same plane and winding; vertices 5 / 12 then sit on its edges). Gouraud colours follow their vertices (4 takes 5's,
+   13 takes 12's). Checked by the vertex positions and both faces' old (or new) indices; Original puts the old ones back.
+   Called from the object draw hooks (80031b84 / 8003205c); the state lives in the model data itself (save states need
+   nothing). */
+/* Banister posts (Minor Fixes, 2026-12-03): in every house level with the stairs (db 1 10 12 13 18 22, same stairs and
+   same four rail pieces at the same x / y) eight of the posts stop 1..55 units above the step under them (piece 865
+   at the landing worst). Their bottom vertices (both sides) go down to 8 units into the step: step top under world x
+   = -4608 + 512 * floor((x - 14336) / 1024) (-5120 left of 14336). Recognised by the piece's position and the
+   post's exact original / fixed bottom, so it can be turned back off. Mirrorland (db 15, upside down) does not
+   need it: its posts end inside the steps. Per post: world x of its two vertex columns, original and fixed bottom. */
+static void banister_posts(uint32_t obj, uint32_t m) {
+    static const struct { int32_t px, py; int16_t post[3][4]; } piece[3] = {
+        { 15189, -5954, { { 13564, 13787, -5175, -5112 }, { 14584, 14807, -4656, -4600 }, { 15698, 15921, -4136, -4088 } } },
+        { 21119, -2875, { { 19789, 20012, -2068, -2040 }, { 21853, 22077, -1027, -1016 }, { 0, 0, 0, 0 } } },
+        { 18308, -4423, { { 16675, 16898, -3601, -3576 }, { 17695, 17918, -3082, -3064 }, { 18809, 19032, -2561, -2552 } } } };
+    const int32_t px = (int32_t)mem_r32(obj + 0x18), py = (int32_t)mem_r32(obj + 0x1c);
+    int k = 0;
+    while (k < 3 && (piece[k].px != px || piece[k].py != py)) k++;
+    if (k == 3) return;
+    const uint32_t nv = mem_r32(m + 0x10) & 0xffffu, vp = mem_r32(m + 0x14);
+    if (nv > 256 || (vp >> 24) != 0x80u) return;
+    for (int p = 0; p < 3 && piece[k].post[p][0]; p++) {
+        const int xa = piece[k].post[p][0] - px, xb = piece[k].post[p][1] - px;
+        const int from = (opt.banister_cap ? piece[k].post[p][2] : piece[k].post[p][3]) - py;
+        const int to = (opt.banister_cap ? piece[k].post[p][3] : piece[k].post[p][2]) - py;
+        for (uint32_t i = 0; i < nv; i++) {
+            const uint32_t v = vp + 8u * i;
+            const int x = (int16_t)mem_r16(v);
+            if ((x == xa || x == xb) && (int16_t)mem_r16(v + 2) == from) mem_w16(v + 2, (uint16_t)(int16_t)to);
+        }
+    }
+}
+/* Drawer top (Minor Fixes, 2026-12-03, user: "we can see the floor through the top of the kitchen drawer that sticks
+   out"): the pulled-out kitchen drawer is a box (8 corners at +-544, +-131, +-579; front at z +579) with a textured
+   front, two sides, a bottom and a back, but no top: from above the bottom faces away (culled) and the floor shows
+   through. The back (z -579) sits inside the cabinet and is never seen, so its faces become the top (y -131, facing
+   up; same colour). Bank 359 (db 10 12 13 15 18 20 21 22: one textured quad + four flat quads, the back = quad 3) and
+   Let There Be Light's bank 1484 (two textured tris + eight flat tris, the back = tris 6 / 7). Recognised by the
+   corners and the face indices; Original puts the back back. */
+static void drawer_top(uint32_t m) {
+    static const int16_t box[8][3] = { { 544, -131, -579 }, { 544, 131, -579 }, { 544, 131, 579 }, { 544, -131, 579 },
+                                       { -544, 131, -579 }, { -544, 131, 579 }, { -544, -131, -579 }, { -544, -131, 579 } };
+    if ((mem_r32(m + 0x10) & 0xffffu) != 8) return;
+    const uint32_t vp = mem_r32(m + 0x14);
+    if ((vp >> 24) != 0x80u) return;
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 3; j++) if ((int16_t)mem_r16(vp + 8u * (uint32_t)i + 2u * (uint32_t)j) != box[i][j]) return;
+    uint32_t a = mem_r32(m + 0x1c);
+    if ((a >> 24) != 0x80u) return;
+    const uint32_t g0 = mem_r32(a);
+    if (g0 == (0x2cu | 1u << 16)) {                     /* bank 359 */
+        const uint32_t g1 = a + 4 + 24;
+        if (mem_r32(g1) != (0x28u | 4u << 16)) return;
+        const uint32_t f = g1 + 4 + 3 * 12 + 4;           /* quad 3: back (4,6,1,0) <-> top (6,7,0,3) */
+        const uint32_t back = 0x00010604u, top = 0x03000706u, cur = mem_r32(f);
+        if (cur == (opt.drawer_top ? back : top)) mem_w32(f, opt.drawer_top ? top : back);
+    } else if (g0 == (0x24u | 2u << 16)) {              /* bank 1484 */
+        const uint32_t g1 = a + 4 + 2 * 24;
+        if (mem_r32(g1) != (0x20u | 8u << 16)) return;
+        const uint32_t f6 = g1 + 4 + 6 * 12 + 4, f7 = g1 + 4 + 7 * 12 + 4;   /* (1,4,6) (1,6,0) <-> (0,6,7) (0,7,3) */
+        const uint32_t b6 = 0x00060401u, b7 = 0x00000601u, t6 = 0x00070600u, t7 = 0x00030700u;
+        const uint32_t c6 = mem_r32(f6), c7 = mem_r32(f7);
+        if (opt.drawer_top && c6 == b6 && c7 == b7) { mem_w32(f6, t6); mem_w32(f7, t7); }
+        else if (!opt.drawer_top && c6 == t6 && c7 == t7) { mem_w32(f6, b6); mem_w32(f7, b7); }
+    }
+}
+void hooks_banister_obj(uint32_t obj) {
+    if ((obj >> 24) != 0x80u) return;
+    const uint32_t m = mem_r32(obj + 0x88);
+    if ((m >> 24) != 0x80u) return;
+    drawer_top(m);
+    banister_posts(obj, m);
+    const uint32_t nv = mem_r32(m + 0x10) & 0xffffu;
+    if (nv != 40 && nv != 48) return;
+    static const int16_t want[6][4] = {   /* vertex, x, y, z */
+        { 4, -1297, -837, -127 }, { 5, -1297, -742, -127 }, { 12, -1297, -742, 123 },
+        { 13, -1297, -837, 123 }, { 38, -1297, 33, 123 }, { 39, -1297, 33, -127 } };
+    const uint32_t vp = mem_r32(m + 0x14);
+    if ((vp >> 24) != 0x80u) return;
+    for (int i = 0; i < 6; i++) {
+        const uint32_t v = vp + 8u * (uint32_t)want[i][0];
+        if ((int16_t)mem_r16(v) != want[i][1] || (int16_t)mem_r16(v + 2) != want[i][2] || (int16_t)mem_r16(v + 4) != want[i][3])
+            return;
+    }
+    uint32_t a = mem_r32(m + 0x1c);
+    for (int g = 0; g < 8 && (a >> 24) == 0x80u; g++) {
+        const uint32_t t = mem_r32(a), typ = t & 0xff, cnt = t >> 16;
+        unsigned size;
+        switch (typ) {
+        case 0x20: case 0x28: case 0x30: case 0x38: size = 12; break;
+        case 0x24: case 0x2c: case 0x34: case 0x3c: size = 24; break;
+        default: return;
+        }
+        if ((typ == 0x20 || typ == 0x30) && cnt == 69) {
+            const uint32_t f42 = a + 4 + 42 * 12, f46 = a + 4 + 46 * 12;
+            const uint32_t i42 = mem_r32(f42 + 4), i46 = mem_r32(f46 + 4);
+            const int old = i42 == 0x000c2605u && i46 == 0x00270526u, fixed = i42 == 0x000d2604u && i46 == 0x00262704u;
+            if (opt.banister_cap ? !old : !fixed) return;
+            mem_w32(f42 + 4, opt.banister_cap ? 0x000d2604u : 0x000c2605u);
+            mem_w32(f46 + 4, opt.banister_cap ? 0x00262704u : 0x00270526u);
+            if (typ == 0x30) {   /* per-vertex colour indices: (38,5,39) b0 b1 b2 <-> (4,39,38) b1 b2 b0 */
+                const uint32_t c = mem_r32(f46 + 8);
+                const uint32_t b0 = c & 0xff, b1 = (c >> 8) & 0xff, b2 = (c >> 16) & 0xff, hi = c & 0xff000000u;
+                mem_w32(f46 + 8, opt.banister_cap ? (hi | b1 | b2 << 8 | b0 << 16) : (hi | b2 | b0 << 8 | b1 << 16));
+            }
+            return;
+        }
+        a += 4 + cnt * size;
+    }
 }
 
 
