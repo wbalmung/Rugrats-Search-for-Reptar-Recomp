@@ -6201,7 +6201,18 @@ static const uint16_t night_default[][2] = {
     { 0x6edd, 0 },   /* light teal door panel (room texture, lit by vertex colours) */
     { 0x6d1d, 0 },   /* Tommy's nightstand (model 944, textured only) */
     { 0x551d, 0 }, { 0x6d5d, 0 }, { 0x6d9d, 0 }, { 0x6ddd, 0 },   /* Reptar doll textures (model 1130) */
+    /* fridge inside (2026-12-03): door inner panels / shelves 5cdd 521d 515d 511d 719c, bottles 54dd, milk 71dc */
+    { 0x5cdd, 0 }, { 0x521d, 0 }, { 0x515d, 0 }, { 0x511d, 0 }, { 0x719c, 0 }, { 0x54dd, 0 }, { 0x71dc, 0 },
 };
+/* the fridge's light: these go back to vanilla as soon as the doors start to open in the ending cutscene (the light
+   inside comes on), before the power comes back (night_fridge_open). 531d / 729c = the left compartment's inside. */
+static int night_fridge_clut(uint16_t c) {
+    switch (c) {
+    case 0x5cdd: case 0x521d: case 0x515d: case 0x511d: case 0x719c: case 0x54dd: case 0x71dc: case 0x531d: case 0x729c:
+        return 1;
+    }
+    return 0;
+}
 static uint16_t night_list[NIGHT_MAX], night_src[NIGHT_MAX];
 static int night_n = -1, night_dbg, night_log, night_lastdb = -1;
 static uint8_t night_dark[NIGHT_MAX];               /* 1 = this CLUT in VRAM holds our darkened colours */
@@ -6282,15 +6293,19 @@ static const struct { uint16_t id; uint8_t flags, part; } night_model_tab[] = {
     { 953, NMF_FLAT },              /* fireplace: inside of the opening */
     { 954, NMF_FLAT },              /* ball on the living room floor */
     { 134, NMF_TABLE },             /* side table: frame (drawer fronts are a dark texture) */
+    { 61, NMF_TABLE },              /* upstairs bathroom shower curtain: orange rod + yellow rings (curtain textured) */
     { 129, NMF_FLAT },              /* stair banister pieces from the house (crbath.c stairs; flat night colours like 1271) */
     { 573, NMF_FLAT },
     { 574, NMF_FLAT },
     { 865, NMF_FLAT },
+    { 213, NMF_FLAT },              /* kitchen cabinet doors: inside faces orange, edges brown (the fronts are CLUT 575c) */
+    { 214, NMF_FLAT },
 };
 #define NM_N (sizeof night_model_tab / sizeof night_model_tab[0])
-/* NM_MAX / NM_COLS are part of the save-state layout ("hooks.nm3_*", rows matched by model id): never change them,
-   add new fields instead. Rows past NM_N stay empty. */
-#define NM_MAX 32
+/* NM_ST / NM_COLS are part of the save-state layout ("hooks.nm3_*" = rows 0..31, "hooks.nm4_*" = rows 32..63 since
+   2026-12-03; rows matched by model id): never change them, add new fields instead. Rows past NM_N stay empty. */
+#define NM_ST 32
+#define NM_MAX (2 * NM_ST)
 #define NM_COLS 128
 static uint32_t nm_ptr[NM_MAX], nm_addr[NM_MAX][NM_COLS], nm_orig[NM_MAX][NM_COLS], nm_wrote[NM_MAX][NM_COLS];
 static uint8_t nm_n[NM_MAX], nm_dark[NM_MAX];
@@ -6343,6 +6358,32 @@ static int night_want(void) {
     if (!(opt.light_fixes && opt.night_furn)) return 0;
     return !(power && mem_r8(0x800E00C0u) == 44);
 }
+/* fridge doors moving: the doors are tagged object 0x259 (tag list *(gp+0x2bc) s16, count gp+0x2c4, objects
+   *(gp+0x2c0); same lookup as 800461f4; 0x25a is not in db 12's list), angle u16 at obj+0x24 = 0xfc00 while closed
+   (checked: from the level start to cutscene frame 51); the ending cutscene's 80073c34 adds 50 per packet from there
+   (0xfc00 -> 0x0400). Debug: RUGRATS_NIGHTFRIDGE=0 = keep the inside dark until the power comes back. */
+static uint32_t tagged_obj(int tag) {
+    const uint32_t gp = 0x800C3E80u;
+    const int n = (int16_t)mem_r16(gp + 0x2c4u);
+    const uint32_t tags = mem_r32(gp + 0x2bcu), objs = mem_r32(gp + 0x2c0u);
+    if (n <= 0 || n > 4096 || (tags >> 24) != 0x80u || (objs >> 24) != 0x80u) return 0;
+    for (int i = 0; i < n; i++)
+        if ((int16_t)mem_r16(tags + 2u * i) == tag) { const uint32_t o = mem_r32(objs + 4u * i); return (o >> 24) == 0x80u ? o : 0; }
+    return 0;
+}
+static int night_fridge_open(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_NIGHTFRIDGE"); on = !(e && *e == '0'); }
+    if (!on || (int)mem_r32(0x800C5678u) != 12) return 0;
+    const uint32_t o = tagged_obj(0x259);
+    if (!o) return 0;
+    const uint16_t a = mem_r16(o + 0x24u);
+    if (night_log) {
+        static uint16_t la = 0xfc00;
+        if (a != la) { la = a; rt_logf("night: f%u fridge door angle %04x\n", present_count, a); }
+    }
+    return a != 0xfc00u;
+}
 static void night_model(unsigned k) {
     if (!nm_n[k]) return;
     if (!nm_addr[k][0]) {                 /* from an old state without addresses: collect them again */
@@ -6393,10 +6434,33 @@ static void night_file(uint32_t id) {
 static void night_frame(void);
 void hooks_night_obj(uint32_t obj) {
     if ((obj >> 24) != 0x80u || (int)mem_r32(0x800C5678u) != 12) return;
+    {   /* debug: RUGRATS_NIGHTFIND=<hex GP0 colour word, e.g. 20164ab8> logs each model (once) whose flat faces or colour
+           table hold it (bytes R G B code; the code byte is ignored) */
+        static int init; static uint32_t want; static uint32_t seen[64]; static int ns;
+        if (!init) { init = 1; const char *e = getenv("RUGRATS_NIGHTFIND"); want = e ? (uint32_t)strtoul(e, NULL, 16) & 0xffffffu : 0; }
+        const uint32_t m = mem_r32(obj + 0x88);
+        if (want && (m >> 24) == 0x80u) {
+            int dup = 0;
+            for (int i = 0; i < ns; i++) dup |= seen[i] == m;
+            if (!dup && ns < 64) {
+                seen[ns++] = m;
+                uint32_t a[NM_ALL]; const unsigned n = night_collect_all(m, NMF_TABLE | NMF_FLAT, a);
+                unsigned hits = 0;
+                for (unsigned i = 0; i < n; i++) hits += (mem_r32(a[i]) & 0xffffffu) == want;
+                if (hits)
+                    rt_logf("night: find %06x: obj %08x id %u model %08x pos %d %d %d, %u of %u colour words\n", want, obj,
+                            mem_r16(obj + 0x96), m, (int)mem_r32(obj + 0x18), (int)mem_r32(obj + 0x1c), (int)mem_r32(obj + 0x20), hits, n);
+                if (hits) for (unsigned i = 0; i < n; i++) rt_logf("night: find   %08x = %08x\n", a[i], mem_r32(a[i]));
+            }
+        }
+    }
     {   /* the timer pass (night_frame's usual caller) does not run in cutscenes: apply a power-on / off change here */
         static int last = -1;
-        const int w = night_want();
-        if (w != last) { last = w; night_frame(); }
+        const int w = night_want() | night_fridge_open() << 1;
+        if (w != last) {
+            if (night_log) rt_logf("night: f%u want %d fridge open %d\n", present_count, w & 1, w >> 1);
+            last = w; night_frame();
+        }
     }
     const uint32_t id = mem_r16(obj + 0x96);
     for (unsigned k = 0; k < NM_N; k++) {
@@ -6421,8 +6485,9 @@ static void night_frame(void) {
     }
     if (db != 12) return;
     night_models();
-    const int want = night_want();
+    const int want_all = night_want(), fridge = want_all && night_fridge_open();
     for (int k = 0; k < night_n; k++) {
+        const int want = want_all && !(fridge && night_fridge_clut(night_list[k]));
         if (want == night_dark[k]) continue;
         int cx, cy; night_clut_xy(k, &cx, &cy);
         uint16_t px[16];
@@ -6486,23 +6551,35 @@ void hooks_night_state(StateIO *s) {
     if (!st_loading(s)) {
         memset(mid, 0, sizeof mid);
         for (unsigned k = 0; k < NM_N; k++) mid[k] = NM_KEY(k);
-        st_field(s, "nm3_ids", mid, sizeof mid);
-        st_field(s, "nm3_ptr", nm_ptr, sizeof nm_ptr); st_field(s, "nm3_addr", nm_addr, sizeof nm_addr);
-        st_field(s, "nm3_orig", nm_orig, sizeof nm_orig); st_field(s, "nm3_wrote", nm_wrote, sizeof nm_wrote);
-        st_field(s, "nm3_n", nm_n, sizeof nm_n); st_field(s, "nm3_dark", nm_dark, sizeof nm_dark);
+        for (int b = 0; b < 2; b++) {                    /* nm3 = rows 0..31, nm4 = rows 32..63 */
+            const unsigned r = b * NM_ST;
+            #define NMF(x) (b ? "nm4_" x : "nm3_" x)
+            st_field(s, NMF("ids"), mid + r, NM_ST * sizeof mid[0]);
+            st_field(s, NMF("ptr"), nm_ptr + r, NM_ST * sizeof nm_ptr[0]);
+            st_field(s, NMF("addr"), nm_addr[r], NM_ST * sizeof nm_addr[0]);
+            st_field(s, NMF("orig"), nm_orig[r], NM_ST * sizeof nm_orig[0]);
+            st_field(s, NMF("wrote"), nm_wrote[r], NM_ST * sizeof nm_wrote[0]);
+            st_field(s, NMF("n"), nm_n + r, NM_ST); st_field(s, NMF("dark"), nm_dark + r, NM_ST);
+            #undef NMF
+        }
         return;
     }
     memset(nm_ptr, 0, sizeof nm_ptr); memset(nm_n, 0, sizeof nm_n); memset(nm_dark, 0, sizeof nm_dark);
     memset(nm_addr, 0, sizeof nm_addr); memset(nm_wrote, 0, sizeof nm_wrote);
-    static uint32_t p[NM_MAX], a[NM_MAX][NM_COLS], o[NM_MAX][NM_COLS], w[NM_MAX][NM_COLS];
-    static uint8_t n[NM_MAX], d[NM_MAX];
+    static uint32_t p[NM_ST], a[NM_ST][NM_COLS], o[NM_ST][NM_COLS], w[NM_ST][NM_COLS];
+    static uint8_t n[NM_ST], d[NM_ST];
     memset(p, 0, sizeof p); memset(n, 0, sizeof n); memset(d, 0, sizeof d);
     if (st_has(s, "nm3_ids")) {
-        memset(mid, 0, sizeof mid);
-        st_field(s, "nm3_ids", mid, sizeof mid); st_field(s, "nm3_ptr", p, sizeof p);
-        st_field(s, "nm3_addr", a, sizeof a); st_field(s, "nm3_orig", o, sizeof o); st_field(s, "nm3_wrote", w, sizeof w);
-        st_field(s, "nm3_n", n, sizeof n); st_field(s, "nm3_dark", d, sizeof d);
-        for (unsigned j = 0; j < NM_MAX; j++) nm_take(mid[j], p[j], a[j], o[j], w[j], n[j], d[j]);
+        for (int b = 0; b < 2; b++) {
+            #define NMF(x) (b ? "nm4_" x : "nm3_" x)
+            if (b && !st_has(s, "nm4_ids")) break;
+            memset(mid, 0, sizeof mid); memset(p, 0, sizeof p); memset(n, 0, sizeof n); memset(d, 0, sizeof d);
+            st_field(s, NMF("ids"), mid, NM_ST * sizeof mid[0]); st_field(s, NMF("ptr"), p, sizeof p);
+            st_field(s, NMF("addr"), a, sizeof a); st_field(s, NMF("orig"), o, sizeof o); st_field(s, NMF("wrote"), w, sizeof w);
+            st_field(s, NMF("n"), n, sizeof n); st_field(s, NMF("dark"), d, sizeof d);
+            #undef NMF
+            for (unsigned j = 0; j < NM_ST; j++) nm_take(mid[j], p[j], a[j], o[j], w[j], n[j], d[j]);
+        }
     } else if (st_has(s, "nm_addr")) {                   /* test builds 2026-11-19 (2): models 81 950 951 527, 64 */
         static const uint16_t id2[4] = { 81, 950, 951, 527 };
         uint32_t p2[4], (*a2)[64] = (uint32_t (*)[64])a, (*o2)[64] = (uint32_t (*)[64])o, (*w2)[64] = (uint32_t (*)[64])w;

@@ -673,7 +673,9 @@ logs every list packet with its layer and each frame's room point count.
   kitchen arch part (`RUGRATS_ARCHLOG=1` logs the arch load and first draws). `RUGRATS_FANLOG=1` logs every spinning-prop update
   (level, object, model, speeds, angles); `RUGRATS_NIGHTCLUT`, `RUGRATS_NIGHTDBG`, `RUGRATS_NIGHTLOG` are the furniture
   part's debug switches, `RUGRATS_NIGHTPOWER=0` keeps it dark after the power comes back in the ending
-  cutscene (see "Let There Be Light" Fixes).
+  cutscene, `RUGRATS_NIGHTFRIDGE=0` keeps the fridge's inside dark until then (see "Let There Be Light" Fixes).
+  `RUGRATS_NIGHTFIND=<hex colour, e.g. 164ab8 from a GP0 log's 20164ab8>` logs every db 12 model drawn whose colour table
+  or flat faces hold that colour (object, model id, position, all its colour words): finds the model for a bright face.
 - `RUGRATS_AISMOOTH=0` turns off companion smoothing (default on: characters the game updates in a 1/30 s timer, like
   Chuckie following Tommy, get their running animation, position and heading drawn in between those updates at high
   fps; only the picture changes, the game's own state stays exactly as it was). `RUGRATS_AISMOOTHLOG=1` logs each
@@ -1068,9 +1070,14 @@ itself is CLUT 6d1d), the small green lamp on the dresser (model 388) and the un
 (model 94: orange light cover and grey), the golf clubs and bag (model 964) with the trash can in front (model 263),
 in the laundry the washer and dryer (models 958 / 959), the sink (963) and the bench (960), the kitchen hood (239), the
 living room floor lamp stand (138), the inside of the fireplace (953), the ball (954) and the frame of a side table
-(134; its drawer fronts are a dark texture already). A model with more than
+(134; its drawer fronts are a dark texture already), and the upstairs bathroom's shower curtain rod and rings
+(model 61; the curtain itself is textured), and the inside of the fridge (2026-12-03: door inner panels and shelves
+5cdd / 521d / 515d / 511d / 719c, bottles 54dd, milk 71dc, scaled; from outside it showed as a white strip at the
+left door's edge), and the inside of the kitchen cabinet doors (models 213 / 214, flat faces: orange inside, brown
+edges; the fronts are the 575c texture above). A model with more than
 128 colour words takes several rows (the golf clubs: two). Original puts
-the saved colours back. Save states keep the model rows by model id (`hooks.nm3_*`, fixed 32 x 128 layout); states
+the saved colours back. Save states keep the model rows by model id (`hooks.nm3_*` = rows 0..31 and, since the cabinet
+doors, `hooks.nm4_*` = rows 32..63; fixed 32 x 128 layout each, older states load with rows past 31 collected afresh); states
 from the two earlier test layouts are converted. Uploads over a listed CLUT re-arm it, other levels are never touched,
 save states keep the state (older states are handled). Stale rows (2026-12-03, user: a long dark sliver across the
 stairs): a row holds the colour word addresses of the model as it was loaded; when the models land elsewhere (the
@@ -1088,6 +1095,10 @@ so the lit room looks exactly like Original (checked pixel for pixel to the end 
 the object draw hooks, because the timer pass that normally drives this part does not run in cutscenes. Debug:
 `RUGRATS_NIGHTPOWER=0` keeps the furniture dark there. The ceiling fan part also stands down in room 44 (fan counts as
 powered), but the fan is never drawn or ticked after the cut, so nothing changes on screen.
+Fridge light: in that cutscene the fridge's inside (the palettes above plus the left compartment's 531d / 729c) goes
+back to vanilla on the first frame the doors move, before the power comes back, as if the fridge light came on. The
+doors are tagged object 0x259 (tag list `*(gp+0x2bc)`, count `gp+0x2c4`, objects `*(gp+0x2c0)`), angle `obj+0x24` =
+0xfc00 while closed. Debug: `RUGRATS_NIGHTFRIDGE=0` keeps the inside dark until the power comes back.
 
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
