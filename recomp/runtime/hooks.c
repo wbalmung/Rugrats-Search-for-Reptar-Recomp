@@ -3036,7 +3036,8 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void hooks_objmove_frame(void); hooks_objmove_frame(); }
     if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame();
                        void hooks_sky_rooms_log(void); hooks_sky_rooms_log();
-                       void hooks_garage_sky(void); hooks_garage_sky(); }   /* "Let There Be Light" Fixes (furniture) */
+                       void hooks_garage_sky(void); hooks_garage_sky();
+                       void hooks_ltbl_doghouse(void); hooks_ltbl_doghouse(); }   /* "Let There Be Light" Fixes (furniture) */
     if (lbl_inside || !opt.fixed_timestep) return 0;
     lbl_inside = 1;
     lbl_nfired = 0;
@@ -6434,7 +6435,24 @@ static void night_file(uint32_t id) {
     memset(nm_addr, 0, sizeof nm_addr); memset(nm_wrote, 0, sizeof nm_wrote);
 }
 static void night_frame(void);
+/* debug: RUGRATS_OBJLOG=1 logs each drawn object once per level (obj, model id obj+0x96, prop id obj+150, position,
+   rotation, model pointer) */
+static void obj_draw_log(uint32_t obj) {
+    static int lg = -1, lastdb = -1; static uint32_t so[512]; static int nso;
+    if (lg < 0) lg = getenv("RUGRATS_OBJLOG") != NULL;
+    if (!lg || (obj >> 24) != 0x80u) return;
+    const int db = (int)mem_r32(0x800C5678u);
+    if (db != lastdb) { lastdb = db; nso = 0; }
+    for (int i = 0; i < nso; i++) if (so[i] == obj) return;
+    if (nso >= 512) return;
+    so[nso++] = obj;
+    const uint32_t m = mem_r32(obj + 0x88);
+    rt_logf("objlog: db %d obj %08x id %u prop %u pos %d %d %d rot %04x %04x %04x model %08x\n", db, obj,
+            mem_r16(obj + 0x96), mem_r16(obj + 150), (int)mem_r32(obj + 0x18), (int)mem_r32(obj + 0x1c),
+            (int)mem_r32(obj + 0x20), mem_r16(obj + 0x24), mem_r16(obj + 0x26), mem_r16(obj + 0x28), m);
+}
 void hooks_night_obj(uint32_t obj) {
+    obj_draw_log(obj);
     if ((obj >> 24) != 0x80u || (int)mem_r32(0x800C5678u) != 12) return;
     {   /* debug: RUGRATS_NIGHTFIND=<hex GP0 colour word, e.g. 20164ab8> logs each model (once) whose flat faces or colour
            table hold it (bytes R G B code; the code byte is ignored) */
@@ -7064,3 +7082,35 @@ void hooks_garage_sky(void) {
     if (nf != f) mem_w32(r + 0xc, nf);
 }
 
+/* ---- Dog house in Let There Be Light (part of opt.light_fixes, 2026-12-03, user: the fence clips through it) ------
+   The backyard dog house is a prop (LP record type 1; LTBL object id 1070 = 0x42e, obj+150) with the same rotation and
+   height in every house level, but LTBL (db 12) places it at 52043,-54,25662 where the house (db 1) has 50781,-54,26674
+   (db 13: 51021,-54,26313): 1262 further along x and 1012 further along -z, into the corner, so the back fence really
+   runs through its body (seen through the doorway; its back half sticks out behind the fence). A PS1 paints the whole
+   dog house over the fence, but drawing it that way (no hi-res depth) still let the fence show from some angles
+   (user). Fix: while the option is on, the prop is moved to the house's spot; off moves it back (matched by id + either
+   position, so stateless). This uncovers a Reptar pickup (prop 0x343 at 52653,965,24417) it hid in the corner.
+   Debug: RUGRATS_DOGHOUSE=0/1 overrides the option. */
+void hooks_ltbl_doghouse(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_DOGHOUSE"); env = e ? atoi(e) != 0 : -1; }
+    if ((int)mem_r32(0x800C5678u) != 12) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu);
+    const int nrooms = (int)mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || nrooms <= 0 || nrooms > 128) return;
+    const int want = env >= 0 ? env : opt.light_fixes;
+    static const int32_t from[3] = { 52043, -54, 25662 }, to[3] = { 50781, -54, 26674 };
+    const int32_t *dst = want ? to : from, *src = want ? from : to;
+    for (int r = 0; r < nrooms; r++) {
+        int g = 0;
+        for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+            const uint32_t o = mem_r32(nd + 8);
+            if (!o || mem_r16(o + 150) != 0x42e) continue;
+            const int32_t x = (int32_t)mem_r32(o + 0x18), y = (int32_t)mem_r32(o + 0x1c), z = (int32_t)mem_r32(o + 0x20);
+            if (x == dst[0] && y == dst[1] && z == dst[2]) return;
+            if (x != src[0] || y != src[1] || z != src[2]) continue;
+            for (int k = 0; k < 3; k++) mem_w32(o + 0x18 + 4u * k, (uint32_t)dst[k]);
+            return;
+        }
+    }
+}

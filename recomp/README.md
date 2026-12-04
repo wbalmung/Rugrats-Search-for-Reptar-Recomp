@@ -1107,6 +1107,13 @@ Light does not, so its panes showed the black clear colour. With the option on, 
 words) gets the flag, and the panes show the level's own night sky. Debug: `RUGRATS_GARAGESKY=0/1` overrides this part;
 `RUGRATS_SKYLOG=1` logs every room's flags once per level and each new caller of the camera-space drawer 800243c4.
 
+Dog house (2026-12-03): Let There Be Light places the backyard dog house (prop 1070 = 0x42e at obj+150) at
+52043,-54,25662, 1262 / 1012 units further into the corner than the house level (50781,-54,26674), so the back fence
+runs through its body. With the option on it is moved to the house level's spot (same model and rotation); off moves
+it back. Its collision follows it. This uncovers a Reptar pickup in the corner that it used to hide. A first try that
+drew it over the fence without hi-res depth (as a PS1 paints it) still let the fence show from some angles.
+Debug: `RUGRATS_DOGHOUSE=0/1` overrides this part; `RUGRATS_OBJLOG=1` logs each drawn object once per level.
+
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
 has these rooms only in Chuckie's Glasses (db 10), built in the same house coordinates; when the house loads, the
