@@ -3034,7 +3034,9 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
     if (!lbl_inside) { void hooks_objmove_frame(void); hooks_objmove_frame(); }
-    if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame(); }   /* "Let There Be Light" Fixes (furniture) */
+    if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame();
+                       void hooks_sky_rooms_log(void); hooks_sky_rooms_log();
+                       void hooks_garage_sky(void); hooks_garage_sky(); }   /* "Let There Be Light" Fixes (furniture) */
     if (lbl_inside || !opt.fixed_timestep) return 0;
     lbl_inside = 1;
     lbl_nfired = 0;
@@ -7007,5 +7009,58 @@ int rt_hook_80033818(void) {
     in = 0;
     if (lg && draws < 3) { draws++; rt_logf("arch: drawn with room %u (frame stamp %08x)\n", ARCH_ROOM, mem_r32(ARCH_OBJ + 0x60)); }
     return 1;
+}
+
+
+/* ---- camera-space model drawer 800243c4 (a0 = model / list, a1 = params): debug RUGRATS_SKYLOG=1 logs each new caller */
+void hooks_sky_rooms_log(void) {     /* RUGRATS_SKYLOG=1: once per level, every room's flags word (+0xc) and box */
+    static int lg = -1, lastdb = -2;
+    if (lg < 0) lg = getenv("RUGRATS_SKYLOG") != NULL;
+    const int db = (int)mem_r32(0x800C5678u);
+    if (!lg || db == lastdb) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu); const int n = (int)mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || n <= 0 || n > 128) return;
+    lastdb = db;
+    for (int i = 0; i < n; i++) {
+        const uint32_t r = tbl + (uint32_t)i * 0x70u;
+        rt_logf("sky: db %d room %2d flags %08x +0 %08x %08x %08x +10 %08x %08x %08x %08x\n", db, i, mem_r32(r + 0xc), mem_r32(r),
+                mem_r32(r + 4), mem_r32(r + 8), mem_r32(r + 0x10), mem_r32(r + 0x14), mem_r32(r + 0x18), mem_r32(r + 0x1c));
+    }
+}
+int rt_hook_800243c4(void) {
+    static int lg = -1; static uint32_t seen[32]; static int ns;
+    if (lg < 0) lg = getenv("RUGRATS_SKYLOG") != NULL;
+    if (lg) {
+        int dup = 0;
+        for (int i = 0; i < ns; i++) dup |= seen[i] == cpu.r[31];
+        if (!dup && ns < 32) {
+            seen[ns++] = cpu.r[31];
+            rt_logf("sky: 800243c4 from %08x a0 %08x a1 %08x a2 %08x db %d room %d\n", cpu.r[31], cpu.r[4], cpu.r[5], cpu.r[6],
+                    (int)mem_r32(0x800C5678u), mem_r8(0x800E00C0u));
+        }
+    }
+    return 0;
+}
+
+/* ---- Garage sky in Let There Be Light (part of opt.light_fixes, 2026-12-03, user) ---------------------------------
+   The garage door's window panes are transparent texels (CLUT index 5+ = 0) in every house level. The game draws the
+   sky (8001886c / 80018c38 / 80019038 -> 80088c80 + 80088e0c -> 800243c4) only when the camera's room has flag 0x10
+   in its room record (table *(0x800C4A8C), 0x70 bytes per room, flags word +0xc). Chuckie's Glasses (db 10) sets it
+   on the garage (room 18), so the sky shows through the panes; Let There Be Light (db 12) has the same room (same box)
+   with flags 0, so the panes show the black clear colour. Fix: in db 12, room 18's flags get 0x10 while the option is
+   on (and lose it while off: db 12's own value is 0, so this is stateless). The room is recognised by its box words
+   (+0 = b600, fffffa00, 3400). Debug: RUGRATS_GARAGESKY=0/1 overrides this part; RUGRATS_SKYLOG=1 logs every room's
+   flags once per level and each new caller of 800243c4. */
+void hooks_garage_sky(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_GARAGESKY"); env = e ? atoi(e) != 0 : -1; }
+    if ((int)mem_r32(0x800C5678u) != 12) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu); const int n = (int)mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || n <= 18 || n > 128) return;
+    const uint32_t r = tbl + 18u * 0x70u;
+    if (mem_r32(r) != 0xb600u || mem_r32(r + 4) != 0xfffffa00u || mem_r32(r + 8) != 0x3400u) return;
+    const int want = env >= 0 ? env : opt.light_fixes;
+    const uint32_t f = mem_r32(r + 0xc), nf = want ? (f | 0x10u) : (f & ~0x10u);
+    if (nf != f) mem_w32(r + 0xc, nf);
 }
 

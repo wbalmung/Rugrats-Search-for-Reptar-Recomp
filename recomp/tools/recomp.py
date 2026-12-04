@@ -50,6 +50,7 @@ HOOKS = {
     0x8001acc0: "pad decoder (libpad buffers 0x800CDBB0 -> input slots): Analog Movement shows the left stick as a DualShock",
     0x8005be24: "player movement (a0 = player): golf aim speed / Aisle 7 pie gallery aim rescale its per-frame aim nudge",
     0x8003f934: "menu/HUD model draw (button icons etc.): widescreen keeps the model's 4:3 screen position",
+    0x800243c4: "draw a model in camera space (sky, held items): LTBL garage sky, debug log of callers",
     0x8002407c: "project N points through the GTE (from 8008f718 = HUD quad, e.g. golf swing meter frame): no widescreen squeeze for the HUD",
     0x8009b0c0: "libetc v_wait(target vblank count, timeout): native wait (the guest loop timed out early)",
     0x80072bf0: "timer list (1/30 s callbacks): native pass, callbacks see the time since they last fired; hub label redraw",

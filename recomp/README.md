@@ -1100,6 +1100,13 @@ back to vanilla on the first frame the doors move, before the power comes back, 
 doors are tagged object 0x259 (tag list `*(gp+0x2bc)`, count `gp+0x2c4`, objects `*(gp+0x2c0)`), angle `obj+0x24` =
 0xfc00 while closed. Debug: `RUGRATS_NIGHTFRIDGE=0` keeps the inside dark until the power comes back.
 
+Garage sky (2026-12-03): the garage door's window panes are transparent texels in every house level, but the game only
+draws the sky (80088c80 / 80088e0c from the level loop) when the camera's room has flag 0x10 (room records at
+`*(0x800C4A8C)`, 0x70 bytes each, flags word +0xc). Chuckie's Glasses sets it on the garage (room 18), Let There Be
+Light does not, so its panes showed the black clear colour. With the option on, db 12's room 18 (recognised by its box
+words) gets the flag, and the panes show the level's own night sky. Debug: `RUGRATS_GARAGESKY=0/1` overrides this part;
+`RUGRATS_SKYLOG=1` logs every room's flags once per level and each new caller of the camera-space drawer 800243c4.
+
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
 has these rooms only in Chuckie's Glasses (db 10), built in the same house coordinates; when the house loads, the
