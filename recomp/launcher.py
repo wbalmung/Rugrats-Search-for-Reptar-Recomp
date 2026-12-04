@@ -224,7 +224,8 @@ SETTINGS = [
      "Fixed: the extra-long jump from Circus Angelicus stays in that level. Original: after playing Circus Angelicus, jumps in every other level go much further until the game is restarted."),
     ("Enhancements", "\"Let There Be Light\" Fixes", "game", "light_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the power is out in Let There Be Light, so the kitchen ceiling fan stands still and various objects that kept "
-     "their daytime colours get night colours. Original: as on the disc."),
+     "their daytime colours get night colours; hedges shed leaves instead of stray markers; the stair banister is whole "
+     "as in the house. Original: as on the disc."),
     ("Enhancements", "Cookie Race Fixes", "game", "cookie_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and "
      "the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it. "

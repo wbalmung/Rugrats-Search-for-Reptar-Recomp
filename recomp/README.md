@@ -1019,6 +1019,20 @@ room 27 (hook on the room draw `80033818`). Its three one-colour palettes get db
 own room polygons use in place of the hub's (55dd -> 4cdd, 559d -> 4c9d, 561d -> 4d1d). Not drawn once the power is back
 on in the ending cutscene.
 
+Stair banister part (2026-12-03, debug `RUGRATS_LTBLSTAIRS=0` = this part off; `runtime/crbath.c` build_stairs,
+`RUGRATS_CRLOG=1` logs, `RUGRATS_CRDUMP=<dir>` writes the served files): every other house level (the house, Chuckie's
+Glasses, Cookie Race, Egg Hunt, db 22) builds the banister down the stairs from four models made for it (objects 129,
+573, 574, 865; banks 425, 897, 898, 1220). Let There Be Light's object list has only the bottom one (as object 1271,
+a night-coloured copy of 129) and empty records at the other three places, and the game's spawner (`80047198`) fills
+the gap with four more copies of 1271 at fixed places. One straight piece repeated cannot follow the steps (1024 long,
+512 high): its posts float 30..75 above the steps, the upper ones stand a step too low, and three cross a step edge and
+poke out of the step (same on a PS1). With the part on, when the level loads it gets its object list with the house's
+four objects (no copies are spawned then) and its model file with banks 425 / 897 / 898 added from DB01MOD and its own
+1220 changed: night colours made the way the level made 1271 from 129 (flat faces; a face turned along the run of the
+stairs 201f2c, any other 2c2b3e; checked face for face). The posts of the upper three pieces float 1..55 above the
+steps in every house level: Minor Fixes (Banister, below) lengthens them, here too. The rail is unchanged (the pieces meet
+within 1 unit). A save state made in the level keeps whatever banister was loaded until the level is entered again.
+
 Hedge leaves part (debug `RUGRATS_HEDGELEAVES=0` = this part off): walking into a backyard hedge spawns leaves (the
 walk's puff `80050b5c` looks up model 0x3f0 with `80044b74`). db 12's model bank has no 0x3f0, and the lookup's
 not-found path returns the bank's first model, small red / green / blue axis markers (game data: PCSX-Redux shows
@@ -1058,7 +1072,14 @@ living room floor lamp stand (138), the inside of the fireplace (953), the ball 
 128 colour words takes several rows (the golf clubs: two). Original puts
 the saved colours back. Save states keep the model rows by model id (`hooks.nm3_*`, fixed 32 x 128 layout); states
 from the two earlier test layouts are converted. Uploads over a listed CLUT re-arm it, other levels are never touched,
-save states keep the state (older states are handled). (The range hood "not covered" note of the first version is out of
+save states keep the state (older states are handled). Stale rows (2026-12-03, user: a long dark sliver across the
+stairs): a row holds the colour word addresses of the model as it was loaded; when the models land elsewhere (the
+banister pieces add 3 bank entries = 12 bytes to DB12MOD, so an older save or the option toggled moves every model
+by 12 bytes) a row could keep darkening its old addresses, which are then the last 12 bytes before the colour table
+= the last vertex words (seen: models 81, 94, 134, 239, 61, 263; 263's far vertex drew a long dark triangle over the
+stairs). Now a row is dropped when DB12MOD.BIN is read and whenever its addresses no longer match what its model
+yields (re-collected on the next draw; logged with `RUGRATS_NIGHTLOG=1`). Damage already in a save state stays until
+the level's models are loaded again. (The range hood "not covered" note of the first version is out of
 date: it is model 239 above.)
 Power back on: the level's last cutscene (Triangle on Spike: the fridge opens, then the power comes back) cuts to a lit
 copy of the kitchen, camera room 44 (first byte of the room queue `0x800E00C0`; the dark kitchen is room 19, gameplay

@@ -52,9 +52,10 @@ static const char *const fext[F_N] = { "LEVEL%02d.BIN", "LEVEL%02d.COL", "DB%02d
    pictures copied as above); its bathroom room, collision and objects are left as on the disc.
    Option: Egg Hunt Fixes (opt.egg_fixes); RUGRATS_EGGFIX=0/1 overrides it. */
 typedef struct { uint32_t lba, n, nsect; uint8_t *d; uint8_t sub[4]; } VFile;
-static int want_cr(void), want_egg(void);
+static int want_cr(void), want_egg(void), want_stairs(void);
 typedef struct {
-    int db, full;                 /* full: room 21 + collision + objects too (Cookie Race); else model + sheet only */
+    int db, full;                 /* full: room 21 + collision + objects too (Cookie Race); else model + sheet only;
+                                     2: Let There Be Light stair banister (objects + models only, build_stairs) */
     const uint32_t *banks; int nbanks;
     uint32_t lba;                 /* first virtual sector, CR_NSECT each */
     int (*want)(void);
@@ -69,9 +70,13 @@ static const uint32_t egg_banks[] = { 895 };                        /* mirror */
 static Set sets[] = {
     { 13, 1, cr_banks, 2, CR_LBA, want_cr, "Cookie Race bathroom as in the house", { { 0 } }, 0, { { 0 } }, { 0 }, -1 },
     { 18, 0, egg_banks, 1, CR_LBA + CR_NSECT, want_egg, "Egg Hunt bathroom mirror bulbs", { { 0 } }, 0, { { 0 } }, { 0 }, -1 },
+    { 12, 2, NULL, 0, CR_LBA + 2 * CR_NSECT, want_stairs, "Let There Be Light stair banister as in the house", { { 0 } }, 0, { { 0 } }, { 0 }, -1 },
 };
 #define NSETS ((int)(sizeof sets / sizeof sets[0]))
-static int set_id(const Set *s, int i) { return s->full || i == F_MOD || i == F_RAW ? hub_id[i] + s->db - 1 : -1; }
+static int set_id(const Set *s, int i) {
+    if (s->full == 2) return i == F_LP || i == F_MOD ? hub_id[i] + s->db - 1 : -1;
+    return s->full || i == F_MOD || i == F_RAW ? hub_id[i] + s->db - 1 : -1;
+}
 
 typedef struct { uint8_t *d; size_t n, cap; } Buf;
 static void put(Buf *b, const void *p, size_t n) {
@@ -322,7 +327,158 @@ static int in_bath(const uint8_t *r) {
     return rd32(r) == 1 && x >= 33792 && x <= 39936 && y >= -4096 && y <= 1024 && z >= 5120 && z <= 13312;
 }
 
+/* ---- Let There Be Light stair banister (2026-12-03, user: the banister floats above the stairs and a post pokes
+   into a step; on a real PS1 too) ----
+   Every house level (db 1, 10, 13, 18, 22) builds the banister down the stairs from four models made for it: objects
+   129 (bottom, bank 425), 573 (bank 897), 574 (898) and 865 (1220, the newel post at the top), placed at
+   24130,-1312 / 21119,-2875 / 18308,-4423 / 15189,-5954 (z 161; 336 in db 13 / 18). The stairs (rooms 8 / 27, the same
+   in every level) are 1024-long steps, 512 high. DB12LP has object 1271 (bank 1692: bank 425 with flat night colours)
+   at the bottom spot and object 0 at the other three spots, and the game's spawner (80047198) clones 1271 four more
+   times at fixed spots (21900,-2380 / 19650,-3440 / 17400,-4500 / 15200,-5550): one model repeated cannot follow the
+   steps (posts 30..75 above the steps, the upper ones a step too low, three across a step edge).
+   With the option on, Let There Be Light gets:
+   - DB12LP.BIN: the bottom record's object 1271 -> 129 (no clones: the spawner only clones 1271), the three object 0
+     records -> 573 / 574 / 865 (the same records as the house's but for the object id; checked).
+   - DB12MOD.BIN: banks 425, 897, 898 from DB01MOD added, bank 1220 (DB12MOD's own, same as the house's but its
+     textured faces already on this level's sheet) recoloured in place. Night colours as the level made bank 1692 from
+     425 (checked face for face): gouraud faces (0x30) become flat (0x20), a face whose normal is mostly along x (the
+     run of the stairs) gets 201f2c, any other 2c2b3e. The textured faces (invisible boxes around each piece: a 4x4
+     texel block of palette index 1, transparent) of 898 get this level's palette 0x539d for the house's 0x5c9d, as
+     the level's own 1220 and 1692 have.
+   The house's pieces themselves float a little over the steps in every house level: that is Minor Fixes (hooks.c
+   banister_posts, at run time, here too).
+   Option: "Let There Be Light" Fixes, part opt.ltbl_stairs (debug RUGRATS_LTBLSTAIRS=0/1); applies when the level
+   loads. */
+static int want_stairs(void) { return opt.light_fixes && opt.ltbl_stairs; }
+static const uint32_t DARK = 0x202c1f20u, LIGHT = 0x203e2b2cu;   /* bytes R G B code: 20 1f 2c / 2c 2b 3e, flat 0x20 */
+/* gouraud -> flat night faces; textured: palette 0x5c9d -> 0x539d (only that one expected). 0 = unexpected data */
+static int stairs_recolour(uint8_t *m, uint32_t len) {
+    if (len < 0x20) return 0;
+    const uint32_t nv = rd32(m + 0x10) & 0xffff, vo = rd32(m + 0x14);
+    if (vo + 8 * nv > len) return 0;
+    uint32_t a = rd32(m + 0x1c), faces = 0;
+    for (int g = 0; g < 64 && a + 4 <= len; g++) {
+        const uint32_t hd = rd32(m + a), t = hd & 0xffff, c = hd >> 16;
+        if (t == 0xff || !c) break;
+        const uint32_t st = (t == 0x34 || t == 0x24 || t == 0x3c || t == 0x2c) ? 0x18 :
+                            (t == 0x30 || t == 0x20 || t == 0x28 || t == 0x38) ? 0xc : 0;
+        if (!st || a + 4 + c * st > len) return 0;
+        if (t == 0x30) wr32(m + a, 0x20 | c << 16);
+        for (uint32_t k = 0; k < c; k++) {
+            uint8_t *f = m + a + 4 + k * st;
+            if (t == 0x30) {
+                int p[3][3];
+                for (int i = 0; i < 3; i++) {
+                    if (f[4 + i] >= nv) return 0;
+                    for (int j = 0; j < 3; j++) p[i][j] = (int16_t)rd16(m + vo + 8 * f[4 + i] + 2 * j);
+                }
+                const int64_t u0 = p[1][0] - p[0][0], u1 = p[1][1] - p[0][1], u2 = p[1][2] - p[0][2];
+                const int64_t v0 = p[2][0] - p[0][0], v1 = p[2][1] - p[0][1], v2 = p[2][2] - p[0][2];
+                int64_t nx = u1 * v2 - u2 * v1, ny = u2 * v0 - u0 * v2, nz = u0 * v1 - u1 * v0;
+                nx = nx < 0 ? -nx : nx; ny = ny < 0 ? -ny : ny; nz = nz < 0 ? -nz : nz;
+                wr32(f + 8, nx >= ny && nx >= nz ? DARK : LIGHT);
+                faces++;
+            } else if (st == 0x18) {
+                const uint16_t clut = rd16(f + 0xc + 2);
+                if (clut == 0x5c9d) wr16(f + 0xc + 2, 0x539d);
+                else if (clut != 0x539d) return 0;
+            }
+        }
+        a += 4 + c * st;
+    }
+    return faces > 0;
+}
+static int build_stairs(Set *S) {
+    VFile *vf = S->vf;
+    uint32_t cn[F_N] = { 0 }, hn = 0;
+    uint8_t *lp = disc_file(hub_id[F_LP] + 11, &cn[F_LP], vf[F_LP].sub);
+    uint8_t *cm = disc_file(hub_id[F_MOD] + 11, &cn[F_MOD], vf[F_MOD].sub);
+    uint8_t *hm = disc_file(hub_id[F_MOD], &hn, NULL);
+    uint8_t *recs = NULL, *out = NULL;
+    uint32_t *ents = NULL;
+    int ok = 0;
+#define NEED(x) do { if (!(x)) { rt_logf("crbath: stairs: unexpected data (%s:%d)\n", __FILE__, __LINE__); goto out; } } while (0)
+    NEED(lp && cm && hm);
+    {   /* objects */
+        static const struct { int32_t x, y; uint32_t from, to; } spot[4] = {
+            { 24130, -1312, 1271, 129 }, { 21119, -2875, 0, 573 }, { 18308, -4423, 0, 574 }, { 15189, -5954, 0, 865 } };
+        const uint32_t n = rd32(lp);
+        NEED(4 + 96 * n == cn[F_LP]);
+        int done = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t *r = lp + 4 + 96 * i;
+            if (rd32(r) != 1 || (int32_t)rd32(r + 16) != 161) continue;
+            for (int k = 0; k < 4; k++)
+                if ((int32_t)rd32(r + 8) == spot[k].x && (int32_t)rd32(r + 12) == spot[k].y && rd32(r + 4) == spot[k].from) {
+                    wr32(r + 4, spot[k].to); done |= 1 << k;
+                }
+        }
+        NEED(done == 15);
+    }
+    {   /* models */
+        static const uint32_t add[3] = { 425, 897, 898 };
+        NEED(rd32(cm) == 0xc0de0001u);
+        const uint32_t n = rd32(cm + 4), base = 8 + 4 * n;
+        NEED(base <= cn[F_MOD]);
+        uint32_t rl = cn[F_MOD] - base, ne = 0;
+        recs = malloc(rl + 3 * 65536); ents = malloc(4 * (n + 3));
+        NEED(recs && ents);
+        memcpy(recs, cm + base, rl);
+        uint32_t o, l;
+        NEED(bank_rec(cm, cn[F_MOD], 1220, &o, &l));
+        NEED(stairs_recolour(recs + (o - base), l));   /* its floating posts: hooks.c banister_posts (Minor Fixes) */
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t e = rd32(cm + 8 + 4 * i);
+            for (int k = 0; k < 3; k++) NEED((e >> 21) != add[k]);
+            ents[ne++] = e;
+        }
+        while (rl & 3) recs[rl++] = 0;
+        for (int k = 0; k < 3; k++) {
+            NEED(bank_rec(hm, hn, add[k], &o, &l) && l <= 65536);
+            memcpy(recs + rl, hm + o, l);
+            NEED(stairs_recolour(recs + rl, l));
+            ents[ne++] = add[k] << 21 | rl;
+            rl += l;
+            while (rl & 3) recs[rl++] = 0;
+        }
+        for (uint32_t a = 1; a < ne; a++)          /* the game looks models up by binary search on the id */
+            for (uint32_t b = a; b > 0 && (ents[b - 1] >> 21) > (ents[b] >> 21); b--) { const uint32_t t = ents[b]; ents[b] = ents[b - 1]; ents[b - 1] = t; }
+        out = malloc(8 + 4 * ne + rl);
+        NEED(out);
+        wr32(out, 0xc0de0001u); wr32(out + 4, ne);
+        memcpy(out + 8, ents, 4 * ne);
+        memcpy(out + 8 + 4 * ne, recs, rl);
+        cn[F_MOD] = 8 + 4 * ne + rl;
+    }
+#undef NEED
+    vf[F_LP].d = lp; vf[F_LP].n = cn[F_LP]; lp = NULL;
+    vf[F_MOD].d = out; vf[F_MOD].n = cn[F_MOD]; out = NULL;
+    {
+        uint32_t at = S->lba;
+        for (int i = 0; i < F_N; i++) { vf[i].lba = at; vf[i].nsect = (vf[i].n + 2047) / 2048; at += (vf[i].nsect + 15) & ~15u; }
+        if (at > S->lba + CR_NSECT) { rt_logf("crbath: files too big\n"); goto out; }
+    }
+    {   /* debug: RUGRATS_CRDUMP=<dir> writes the merged files (game data: never share them) */
+        const char *e = getenv("RUGRATS_CRDUMP");
+        for (int i = 0; e && *e && i < F_N; i++) {
+            char path[600], fname[16];
+            if (!vf[i].d) continue;
+            snprintf(fname, sizeof fname, fext[i], S->db);
+            snprintf(path, sizeof path, "%s/%s", e, fname);
+            FILE *f = fopen(path, "wb");
+            if (f) { fwrite(vf[i].d, 1, vf[i].n, f); fclose(f); }
+        }
+    }
+    rt_logf("crbath: %s: objects %u bytes, models %u bytes\n", S->what, vf[F_LP].n, vf[F_MOD].n);
+    ok = 1;
+out:
+    free(lp); free(cm); free(hm); free(recs); free(ents); free(out);
+    if (!ok) for (int i = 0; i < F_N; i++) { free(vf[i].d); vf[i].d = NULL; }
+    return ok;
+}
+
 static int build(Set *S) {
+    if (S->full == 2) return build_stairs(S);
     VFile *vf = S->vf;
     char fname[16];
     uint8_t *c[F_N] = { 0 }, *h[F_N] = { 0 };

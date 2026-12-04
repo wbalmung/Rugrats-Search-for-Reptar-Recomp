@@ -1200,10 +1200,11 @@ int rt_hook_8001d480(void) {
 }
 /* Hub World Enhancements (hubrooms.c): the game's file readers take the file id in a0; the object pool setup the db */
 void hubrooms_file(uint32_t id), hubrooms_pool(uint32_t db), crbath_file(uint32_t id);   /* crbath.c: Cookie Race bathroom */
-int rt_hook_80019794(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
-int rt_hook_80019a04(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
-int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
-int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); return 0; }
+static void night_file(uint32_t id);   /* Let There Be Light night colours: its model file is read again */
+int rt_hook_80019794(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
+int rt_hook_80019a04(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
+int rt_hook_80019da4(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
+int rt_hook_8001a058(void) { hubrooms_file(cpu.r[4]); crbath_file(cpu.r[4]); night_file(cpu.r[4]); return 0; }
 static int hubblk_done;   /* hub alphabet block shown this level load (hooks_hubblock_frame) */
 int rt_hook_80046340(void) { hubblk_done = 0; hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);
@@ -6281,6 +6282,10 @@ static const struct { uint16_t id; uint8_t flags, part; } night_model_tab[] = {
     { 953, NMF_FLAT },              /* fireplace: inside of the opening */
     { 954, NMF_FLAT },              /* ball on the living room floor */
     { 134, NMF_TABLE },             /* side table: frame (drawer fronts are a dark texture) */
+    { 129, NMF_FLAT },              /* stair banister pieces from the house (crbath.c stairs; flat night colours like 1271) */
+    { 573, NMF_FLAT },
+    { 574, NMF_FLAT },
+    { 865, NMF_FLAT },
 };
 #define NM_N (sizeof night_model_tab / sizeof night_model_tab[0])
 /* NM_MAX / NM_COLS are part of the save-state layout ("hooks.nm3_*", rows matched by model id): never change them,
@@ -6347,6 +6352,15 @@ static void night_model(unsigned k) {
         memcpy(nm_addr[k], a, sizeof a);
         if (!nm_addr[k][0]) { nm_n[k] = 0; return; }
     }
+    {   /* 2026-12-03: the words must still be this model's (a stale row wrote 12 bytes early into vertex tables) */
+        uint32_t a[NM_COLS];
+        const unsigned n = night_collect(nm_ptr[k], night_model_tab[k].flags, night_model_tab[k].part, a);
+        if (n != nm_n[k] || memcmp(a, nm_addr[k], 4 * n)) {
+            if (night_log) rt_logf("night: f%u model %u row dropped (model moved)\n", present_count, night_model_tab[k].id);
+            nm_ptr[k] = 0; nm_n[k] = 0; nm_dark[k] = 0;
+            return;
+        }
+    }
     const int want = night_want();
     int ours = 1;
     for (unsigned i = 0; i < nm_n[k]; i++) if (mem_r32(nm_addr[k][i]) != nm_wrote[k][i]) ours = 0;
@@ -6366,6 +6380,16 @@ static void night_model(unsigned k) {
     }
 }
 static void night_models(void) { for (unsigned k = 0; k < NM_N; k++) if (nm_ptr[k]) night_model(k); }
+/* 2026-12-03 (user: a long dark sliver across the stairs): the rows hold the colour word addresses of the models as
+   they were loaded. When DB12MOD.BIN (file 254) is read again (level restart, a state saved mid-load, an option that
+   changes the served file: the banister pieces add 3 bank entries = 12 bytes), the models land elsewhere and
+   night_frame would darken stale addresses, e.g. three vertex words of the golf-club trash can (263) 12 bytes before
+   its colour table -> two vertices far away. So the rows are dropped; the draw hook collects them afresh. */
+static void night_file(uint32_t id) {
+    if (id != 243u + 12u - 1u) return;
+    memset(nm_ptr, 0, sizeof nm_ptr); memset(nm_n, 0, sizeof nm_n); memset(nm_dark, 0, sizeof nm_dark);
+    memset(nm_addr, 0, sizeof nm_addr); memset(nm_wrote, 0, sizeof nm_wrote);
+}
 static void night_frame(void);
 void hooks_night_obj(uint32_t obj) {
     if ((obj >> 24) != 0x80u || (int)mem_r32(0x800C5678u) != 12) return;

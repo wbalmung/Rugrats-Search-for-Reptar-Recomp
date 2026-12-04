@@ -189,6 +189,7 @@ typedef struct {
     int hedge_leaves;    /* part (debug RUGRATS_HEDGELEAVES, default 1): hedges shed leaves, not boxes; hooks.c leaf_* */
     int night_furn;      /* part (debug RUGRATS_NIGHTFURN, default 1): furniture night colours; hooks.c night_frame */
     int kitchen_arch;    /* part (debug RUGRATS_KITCHENARCH, default 1): the hub's arch over the kitchen doorway; hooks.c arch_* */
+    int ltbl_stairs;     /* part (debug RUGRATS_LTBLSTAIRS, default 1): the house's stair banister pieces; crbath.c stairs */
     int hub_world;       /* Hub World Enhancements (F1 Enhancements, ini [game] hub_world, default 1). 1 = the house
                             (db 1) gets the family room and the garage behind its two closed doors, taken from
                             Chuckie's Glasses (db 10) at load time; hubrooms.c. 0 = original. */
