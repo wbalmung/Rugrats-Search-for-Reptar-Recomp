@@ -2792,8 +2792,8 @@ static void tv_frame(void) {
    chocolate milk bottle (object id 259, model bank 521, already in the hub's bank) on the family room floor with a
    spawn record that makes it an ordinary hub entrance to db 21 (record +66; the gate 8004689c lets db 21 through).
    Gold Rush (db 17): the silver coin pile from its ending cutscene (object 798) in the backyard, the same way.
-   No More Cookies (db 20): the box of cookies from Cookie Race's intro (object 442, as the hub's Cookie Race entrance)
-   in the garage; matched by position too.
+   No More Cookies (db 20): the bowl of cookies from the kitchen table in Cookie Race / No More Cookies (object 67,
+   model from DB13MOD) in the garage; matched by position too.
    Here, once per game frame: until bit 21 is set it is a plain bottle (obj+84 = 0 and obj+108 = 0: no Triangle, no
    label); once set, obj+84 = 8004f78c and obj+108 = 21. The label's difficulty line (db 21 = the green "Easy" case)
    reads "Bonus" for this object only (the "Easy" pointer 0x800BB85C is pointed at a borrowed 8-byte string slot,
@@ -2801,9 +2801,9 @@ static void tv_frame(void) {
    it came from) and Touchdown Tommy are untouched. RUGRATS_BONUSFORCE=1 opens them without the clear (tests). */
 int hubrooms_on(void);
 #define BONUS_SLOT 0x800C4758u     /* the "Hard" string's 8-byte slot, borrowed during the call */
-/* hubrooms.c bonus[]; x / z tell the No More Cookies box from the hub's own Cookie Race box (also object 442) */
+/* hubrooms.c bonus[]; matched by x / z too, so only the spawned entrances are ever locked or relabelled */
 static const struct { uint16_t id; uint8_t db; int32_t x, z; } bonus_ent[] = {
-    { 259, 21, 35600, -6469 }, { 798, 17, 7216, 39404 }, { 442, 20, 49738, 12310 } };
+    { 259, 21, 35600, -6469 }, { 798, 17, 7216, 39404 }, { 67, 20, 49738, 12310 } };
 static int bonus_is(uint32_t o) {
     for (size_t k = 0; k < sizeof bonus_ent / sizeof bonus_ent[0]; k++)
         if (mem_r16(o + 150) == bonus_ent[k].id && mem_r8(o + 108) == bonus_ent[k].db) return 1;

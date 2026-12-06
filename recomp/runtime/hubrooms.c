@@ -72,12 +72,14 @@ extern const unsigned char game_exe[];
      the hub sheet that no texture entry or model face of the hub uses and that is all zero (checked offline), then
      found there. Backyard (room 38), in front of the user's save spot 7249,1163,40704 (Tommy facing -z); model y
      -39..39.
-   - No More Cookies (db 20): object 442 -> bank 760, the green box of cookies Angelica holds up in Cookie Race's
-     opening cutscene. The hub already has it (its Cookie Race entrance upstairs, record at 22190,-5387,-7410, +66 13;
-     DB13MOD's 760 differs only in texture coordinates), so no model is added (donor_mod 0). Garage (room 46, floor
-     1024; model y -339..220 -> y 804), about 1000 ahead of the user's save spot 48754,779,12497. Turned about y to face
-     that spot (record +24..+39 = rotation quaternion x, y, z, w in 4.12, read by 8001f684; +36 0x1000 = none).
-     hooks.c tells it from the Cookie Race box by its position. */
+   - No More Cookies (db 20, 2026-12-06; was the green cookie box, object 442): object 67 -> bank 386, the blue and
+     white bowl of cookies on the kitchen table in Cookie Race / No More Cookies (the hub's object table also maps
+     67 -> 386; the hub never spawns 67). Taken from DB13MOD (file id 255) + DB13A.RAW (512). Its two 64 x 64 pictures
+     (stripes, palette 68da; cookie tops, 699a) sit one above the other at DB13A halfwords x 296..311, rows 128..255
+     and are not in the hub sheet; no 16 x 128 all-zero block exists below x 512, so they go to x 512, row 60 (page 8,
+     the palette column: rows 52..213 there are all zero and the free palette slots stop at row 51). 2 new palettes.
+     Round, so not turned. Garage (room 46, floor 1024; model y -259..315 -> y 709), about 1000 ahead of the user's
+     save spot 48754,779,12497 (spawn record +24..+39 = rotation quaternion x, y, z, w in 4.12, read by 8001f684). */
 static const struct {
     uint16_t obj, bank, donor_bank, donor_mod, donor_raw;   /* donor_mod 0 = already in the hub's bank; donor_raw 0 = untextured */
     uint8_t db; int32_t x, y, z;
@@ -86,7 +88,7 @@ static const struct {
 } bonus[] = {
     { 259,  521, 1245, 263, 0,   21, 35600, 448, -6469,  0, 0, 0, 0, 0, 0,          0, 4096 },
     { 798, 1109, 1109, 259, 516, 17, 7216, 1369, 39404,  0, 192, 8, 32, 136, 160,  0, 4096 },
-    { 442,  760,    0,   0, 0,   20, 49738, 804, 12310,  0, 0, 0, 0, 0, 0,       3156, 2611 },
+    {  67,  386,  386, 255, 512, 20, 49738, 709, 12310,  296, 128, 16, 128, 512, 60,   0, 4096 },
 };
 #define NBONUS (sizeof bonus / sizeof bonus[0])
 

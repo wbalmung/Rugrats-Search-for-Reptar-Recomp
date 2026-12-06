@@ -1214,10 +1214,10 @@ sparkles and label ("Bonus" / "Touchdown Tommy") and Triangle starts the stage; 
 (no label, Triangle and Circle do nothing). Gold Rush the same way: the silver coin pile from its ending cutscene
 (object 798, bank 1109 from `DB17MOD.BIN`; textured, so its 32 x 32 coin picture is copied into an unused, all-zero
 block of the house's texture sheet and its palette into a free palette slot) lies on the backyard grass, open once
-Gold Rush has been finished (bit 17). No More Cookies: the green box of cookies Angelica holds up in Cookie Race's
-opening cutscene (object 442, the same box the house already uses as its Cookie Race entrance upstairs, so no model is
-imported) stands on the garage floor, turned to face the doorway side, open once No More Cookies has been finished
-(bit 20); the Cookie Race box upstairs is left as it was (told apart by position). Spawn records carry a rotation
+Gold Rush has been finished (bit 17). No More Cookies: the blue and white bowl of cookies from the kitchen table in Cookie Race and No More Cookies
+(object 67, bank 386 from `DB13MOD.BIN`; its two 64 x 64 pictures, the stripes and the cookie tops, are copied into the
+empty part of the house sheet's palette column and its two palettes into free palette slots) stands on the garage
+floor, open once No More Cookies has been finished (bit 20). Spawn records carry a rotation
 quaternion at +24..+39 (x, y, z, w in 4.12). Only the house's merged files have them: Chuckie's Glasses and the bonus
 stages themselves are unchanged. Debug: `RUGRATS_BONUSFORCE=1` opens them without the clear.
 
