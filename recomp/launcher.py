@@ -214,6 +214,9 @@ SETTINGS = [
      "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; far parts can then be missing. Off: original."),
     ("Enhancements", "Smooth Cutscenes", "video", "cut_smooth", 1, BOOL, OFF_ON,
      "On: in-engine cutscenes run at your frame rate (motion blended between the disc's 18.75 steps per second). Off: original 18.75 fps."),
+    ("Enhancements", "First Person Camera", "input", "first_person", 0, BOOL, OFF_ON,
+     "On: the camera sits at the player's eye level; the right stick (J L I K) looks around, R1 faces the way you "
+     "walk, and looking down shows the body. Cutscenes and the game's fixed cameras keep the normal view."),
     ("Enhancements", "Override Camera", "input", "rcam_override", 0, BOOL, OFF_ON,
      "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy)."),
     ("Enhancements", "Wall Bonk", "game", "wall_bonk", 1, BOOL, OFF_ON,

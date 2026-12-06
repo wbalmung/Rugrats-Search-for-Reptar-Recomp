@@ -952,6 +952,20 @@ reaches the screen, so Left/Right were reversed while held (also right after loa
 state). The movement hook (`rt_hook_8005be24`) drops that flag while the right-stick camera owns the view.
 `RUGRATS_RCAMLATCH=0` = old behaviour.
 
+First Person Camera (Enhancements page, ini `[input] first_person`: 0 Off = default, 1 On; `RUGRATS_FIRSTPERSON=0/1`,
+`RUGRATS_FPLOG=1` logs the eye and every reason it switches off; 2026-12-05): the camera sits at the player's head (eye
+level, a little up and forward of the head joint) and looks where you point it: right stick / J L I K turn and tilt (down
+to about -83 degrees, so looking down shows the shirt, diaper and legs), R1 turns the view to the way the player faces.
+Movement stays camera relative, so forward walks where you look and the body turns toward its motion. Works for every
+playable character (Tommy and Chuckie, Angelica, Reptar, on the trike ...): the head is the highest skeleton joint near the
+body's centre line (`fp_head`, joint records at player+0x248, 0x20 bytes each). Same mechanism as the Debug Freecam (the
+gameplay LookAt `800211e8` gets our eye and direction, the game's own eye is put back each frame, the game's follow
+camera never sees ours). The normal camera runs, and the first-person view starts again from it, during: streamed and
+in-level cutscenes (their camera calls are not the gameplay one: the Spike / fridge ending, the Angelica cut-in, level
+intros), the fixed staged cameras (cam mode 4: pie gallery, diving board), shots where the game's camera target is more than
+2500 units from the player, and in the golf holes while lining up / swinging (states 14 / 15) or while the camera follows the
+rolling ball. Off = the usual camera and right-stick camera. The Freecam overrides it.
+
 Override Camera (Enhancements page, ini `[input] rcam_override`: 0 Off = default, 1 On; `RUGRATS_RCAMOVR`): the
 right-stick camera is off in the levels listed in `rcam_excluded[]` (hooks.c; level = database number at
 `0x800C5678`; now only 21 = Touchdown Tommy), and the game's own camera runs there. On = the right-stick camera works in

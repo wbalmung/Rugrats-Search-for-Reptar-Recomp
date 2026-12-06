@@ -1551,6 +1551,8 @@ static int rcam_on(void) {
 static int rcam_fixed(uint32_t cam) { return (int16_t)mem_r16(cam + 0x4a) == 4; }
 
 static void fc_update(uint32_t cam);
+static void fp_update(uint32_t cam);
+static int fp_run;                      /* First Person Camera: this frame's gameplay camera is ours */
 static int fc_on;                       /* Debug Freecam: eye / angles valid (see "Debug Freecam" below) */
 int rt_hook_8002953c(void) {
     uint32_t cam = cpu.r[4];
@@ -1563,6 +1565,8 @@ int rt_hook_8002953c(void) {
     rcam_sx = rcam_sy = 0;
     rcam_dt = 0;
     fc_update(cam);
+    fp_update(cam);
+    if (fp_run && !fc_on) { rcam_active = 0; rcam_pitch = 0; rcam_pull = 0; return 0; }   /* first person in charge */
     if (fc_on) { rcam_active = 0; rcam_pitch = 0; rcam_pull = 0; return 0; }   /* freecam in charge */
     if (!rcam_on()) { rcam_active = 0; rcam_pitch = 0; return 0; }
     if (rcam_fixed(cam)) { rcam_active = 0; rcam_pitch = 0; rcam_pull = 0; return 0; }
@@ -1882,8 +1886,145 @@ int rt_hook_8002b660(void) {
     return 1;
 }
 
+
+/* ---- First Person Camera (opt.first_person, user 2026-12-05) -----------------------------------------------------
+   Same mechanism as the Debug Freecam: the gameplay LookAt call (800211e8 from 8001e928) gets our eye and direction,
+   the eye is also written to cam+0x14 and the game's own eye is put back at the next 8002953c (rcam_game / rcam_ours),
+   so the game's follow camera never sees it. Eye = the head joint of the player's skeleton (world joint records at
+   player+0x248, 0x20 bytes each, translation at +0x14: joint 0 root, 1 torso, 2 head) lifted a little; direction =
+   fp_yaw / fp_pitch, turned by the right stick (host_rstick, as the other cameras); R1 turns the view to the way the
+   player faces. Movement stays camera relative, so forward walks where you look. The model is drawn as usual: from
+   inside the head its faces point away (back faces are culled), the torso shows when looking down.
+   Only while the game's gameplay camera follows the player: not in fixed staged cameras (cam mode 4), streamed
+   cutscenes, or when the game's own camera target is far from the player (in-level cutscene shots); then the normal
+   camera runs and the view starts again from it. RUGRATS_FIRSTPERSON=0/1, RUGRATS_FPLOG=1 logs the eye. */
+static int fp_on;                       /* eye / angles valid */
+static double fp_yaw, fp_pitch, fp_eye[3], fp_turn[2];
+static uint32_t fp_seen = 0x80000000u;
+static double fp_dy = 500;              /* head joint height over the root (scales the eye offset) */
+static int fp_headj = -1;               /* joint used as the head (kept while no other joint is clearly higher) */
+static int fp_head(double out[3]) {
+    /* Joints differ per character (Tommy / Chuckie 15 joints with the head at 2, Angelica 17 with it at 14, Reptar's own
+       rig): take the highest joint close to the body's centre line (arms and pigtails hang out to the side), and keep it
+       until another is more than 150 units higher. */
+    const uint32_t b = RCAM_PLAYER + 0x248;
+    double j[24][3];
+    int n = 0;
+    for (; n < 24; n++) {
+        const uint32_t a = b + 0x20u * (uint32_t)n + 0x14u;
+        j[n][0] = (int32_t)mem_r32(a); j[n][1] = (int32_t)mem_r32(a + 4); j[n][2] = (int32_t)mem_r32(a + 8);
+        if (n > 0 && j[n][0] == 0 && j[n][1] == 0 && j[n][2] == 0) break;
+    }
+    if (n < 3) return 0;
+    const double rad = mem_r16(RCAM_PLAYER + 0x15c) == 9 ? 800 : 300;   /* 9 = Reptar (big, leans) */
+    int best = -1;
+    for (int k = 1; k < n; k++) {
+        const double dx = j[k][0] - j[0][0], dz = j[k][2] - j[0][2];
+        if (dx * dx + dz * dz > rad * rad || j[0][1] - j[k][1] < 100) continue;
+        if (best < 0 || j[k][1] < j[best][1]) best = k;
+    }
+    if (best < 0) return 0;
+    if (fp_headj < 0 || fp_headj >= n || j[0][1] - j[fp_headj][1] < 100 || j[best][1] < j[fp_headj][1] - 150) fp_headj = best;
+    const double dy = j[0][1] - j[fp_headj][1];
+    if (dy > 4000) return 0;
+    fp_dy = dy;
+    for (int a = 0; a < 3; a++) out[a] = j[fp_headj][a];
+    return 1;
+}
+static void fp_update(uint32_t cam) {
+    static int lg = -1;
+    if (lg < 0) lg = getenv("RUGRATS_FPLOG") != NULL;
+    fp_run = 0;
+    uint32_t ticks = mem_r32(0x800C3E80u + 156);
+    if (ticks > 40) ticks = 40;
+    if (hooks_frame() - fp_seen > 60u) fp_on = 0;   /* gameplay camera gone > 1 s: start again from the game's view */
+    fp_seen = hooks_frame();
+    if (!opt.first_person) { fp_on = 0; return; }
+    /* cutscene / staged camera tests */
+    if (rcam_fixed(cam) || hooks_cutscene_running() || mem_r32(RCAM_PLAYER + 0x224) != cam) {
+        if (lg) rt_logf("fp f%u off: fixed %d cut %d camptr %08x cam %08x\n", hooks_frame(), rcam_fixed(cam), hooks_cutscene_running(), mem_r32(RCAM_PLAYER + 0x224), cam);
+        fp_on = 0; return;
+    }
+    {   /* the game's camera target (cam+0x4c pivot, pos at +0x14 / +0x1c) must be near the player: else an in-level cutscene shot */
+        const uint32_t t = mem_r32(cam + 0x4c);
+        if (t) {
+            double dx = (int32_t)mem_r32(t + 0x14) - (int32_t)mem_r32(RCAM_PLAYER + 0x18);   /* pivot: x +0x14, z +0x1c */
+            double dz = (int32_t)mem_r32(t + 0x1c) - (int32_t)mem_r32(RCAM_PLAYER + 0x20);
+            if (dx * dx + dz * dz > 2500.0 * 2500.0) { if (lg) rt_logf("fp f%u off: target far %.0f\n", hooks_frame(), sqrt(dx * dx + dz * dz)); fp_on = 0; return; }
+        }
+    }
+    {   /* golf: lining up (14), swinging (15) and following the rolling ball use the game's own view */
+        const int db = (int32_t)mem_r32(0x800C5678u), st = mem_r8(RCAM_PLAYER + 0x18d);
+        if (db >= 23 && db <= 31 && (st == 14 || st == 15 || mem_r32(0x800C4A64u) != RCAM_PLAYER)) { fp_on = 0; return; }   /* 0x800C4A64 = what the camera follows: the rolling ball */
+    }
+    double head[3];
+    static double fp_lasthead[3]; static uint32_t fp_lastok;
+    if (fp_head(head)) { for (int a = 0; a < 3; a++) fp_lasthead[a] = head[a]; fp_lastok = hooks_frame(); }
+    else if (fp_on && hooks_frame() - fp_lastok < 30u) { for (int a = 0; a < 3; a++) head[a] = fp_lasthead[a]; }   /* joints invalid for a few frames (turn-in-place): keep the last head */
+    else { if (lg) rt_logf("fp f%u off: no head\n", hooks_frame()); fp_on = 0; return; }
+    if (!fp_on) {   /* start from the game's view direction */
+        double fx = (int16_t)mem_r16(cam + 12), fy = (int16_t)mem_r16(cam + 14), fz = (int16_t)mem_r16(cam + 16);
+        fp_yaw = atan2(fz, fx);
+        fp_pitch = 0;
+        (void)fy;
+        fp_turn[0] = fp_turn[1] = 0;
+        fp_headj = -1;
+        fp_on = 1;
+    }
+    const double dt = ticks / 300.0;
+    float sx = 0, sy = 0;
+    host_rstick(&sx, &sy);
+    if (opt.rcam_invert) sy = -sy;
+    const double kt = 1 - exp(-dt / 0.05);
+    fp_turn[0] += (sx * 2.6 - fp_turn[0]) * kt;
+    fp_turn[1] += (sy * 1.8 - fp_turn[1]) * kt;
+    fp_yaw = wrap_pi(fp_yaw - fp_turn[0] * dt);
+    fp_pitch += fp_turn[1] * dt;
+    if (fp_pitch > 1.3) fp_pitch = 1.3;
+    if (fp_pitch < -1.45) fp_pitch = -1.45;
+    {   /* R1: face the way the player does */
+        static int r1p;
+        const int r1 = !(host_pad_buttons(0) & 0x0800);
+        if (r1 && !r1p) {
+            const double a = (int16_t)mem_r16(RCAM_PLAYER + 0x24) * (6.283185307179586 / 4096.0);
+            fp_yaw = wrap_pi(1.5707963267948966 - a);
+            fp_pitch = 0;
+        }
+        r1p = r1;
+    }
+    /* eye: the head joint, a little up and forward so the face does not fill the view */
+    const double cp = cos(fp_pitch);
+    fp_eye[0] = head[0] + cp * cos(fp_yaw) * fp_dy * 0.11;
+    fp_eye[1] = head[1] - fp_dy * 0.25;
+    fp_eye[2] = head[2] + cp * sin(fp_yaw) * fp_dy * 0.11;
+    fp_run = 1;
+    if (lg) rt_logf("fp f%u eye %.0f %.0f %.0f yaw %.1f pitch %.1f head %.0f %.0f %.0f face %.1f\n", hooks_frame(), fp_eye[0], fp_eye[1],
+                    fp_eye[2], fp_yaw * 57.2958, fp_pitch * 57.2958, head[0], head[1], head[2],
+                    90.0 - (int16_t)mem_r16(RCAM_PLAYER + 0x24) * (360.0 / 4096.0));
+}
+static int fp_lookat(uint32_t cam) {
+    const uint32_t pe = cpu.r[4], pt = cpu.r[5], m = cpu.r[6];
+    const double cp = cos(fp_pitch);
+    double tg[3] = { fp_eye[0] + cp * cos(fp_yaw) * 4096, fp_eye[1] - sin(fp_pitch) * 4096, fp_eye[2] + cp * sin(fp_yaw) * 4096 };
+    for (int i = 0; i < 3; i++) {
+        const int32_t e = (int32_t)lround(fp_eye[i]);
+        rcam_game[i] = (int32_t)mem_r32(cam + 0x14 + i * 4);
+        mem_w32(pe + i * 4, (uint32_t)e);
+        mem_w32(pt + i * 4, (uint32_t)(int32_t)lround(tg[i]));
+        mem_w32(cam + 0x14 + i * 4, (uint32_t)e);
+        rcam_ours[i] = e;
+    }
+    rcam_cam = cam;
+    rcam_in_lookat = 1;
+    f_800211e8();
+    rcam_in_lookat = 0;
+    fc_matrix(m, fp_eye, tg);
+    return 1;
+}
+
 int rt_hook_800211e8(void) {
     if (rcam_in_lookat) return 0;
+    if (fp_run && cpu.r[31] == 0x8001e928u && mem_r32(cpu.r[29] + 0xd0) == 0x80029df0u) return fp_lookat(cpu.r[18]);
     if (hooks_freecam && fc_on && cpu.r[31] == 0x8001e928u && mem_r32(cpu.r[29] + 0xd0) == 0x80029df0u)
         return fc_lookat(cpu.r[18]);
     if (!rcam_on()) return 0;

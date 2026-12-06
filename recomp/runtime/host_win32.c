@@ -1443,6 +1443,9 @@ static MenuItem menu_items[] = {
       "far parts can then be missing. Off: original.", T_ENH },
     { "Smooth Cutscenes", MI_CHOICE, &opt.cut_smooth, v_bool, 2, off_on, NULL, NULL, "video", "cut_smooth", NULL,
       "On: in-engine cutscenes run at your frame rate (motion blended between the disc's 18.75 steps per second; the picture is ~1/20 s behind the sound). Off: original 18.75 fps.", T_ENH },
+    { "First Person Camera", MI_CHOICE, &opt.first_person, v_bool, 2, off_on, NULL, NULL, "input", "first_person", NULL,
+      "On: the camera sits at the player's eye level; the right stick (J L I K) looks around, R1 faces the way you "
+      "walk, and looking down shows the body. Cutscenes and the game's fixed cameras keep the normal view.", T_ENH },
     { "Override Camera", MI_CHOICE, &opt.rcam_override, v_bool, 2, off_on, NULL, NULL, "input", "rcam_override", NULL,
       "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy).", T_ENH },
     { "Wall Bonk", MI_CHOICE, &opt.wall_bonk, v_bool, 2, off_on, NULL, NULL, "game", "wall_bonk", NULL,
@@ -2913,6 +2916,7 @@ static void load_config(void) {
     opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.minor_fixes;
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
+    opt.first_person = GetPrivateProfileIntA("input", "first_person", 0, ini) != 0;
     bind_load(ini);
     if (opt.golf_aim < 0) opt.golf_aim = 0;
     if (opt.golf_aim > 400) opt.golf_aim = 400;
@@ -3024,6 +3028,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_VIEWEXT"))) opt.view_ext = atoi(e) & 3;
         if ((e = getenv("RUGRATS_BARROAR"))) { opt.bar_roar = atoi(e); if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1; }
         if ((e = getenv("RUGRATS_RCAMOVR"))) opt.rcam_override = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_FIRSTPERSON"))) opt.first_person = atoi(e) != 0;
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_GOLFFIXES"))) opt.golf_fixes = atoi(e) != 0;
