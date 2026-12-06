@@ -203,6 +203,7 @@ typedef struct {
     int banister_cap;    /* Banister Gap (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the stair rail model's
                             missing face at the top post is filled in and the posts that float over the steps reach them in
                             every house level (hooks.c hooks_banister_obj, banister_posts). 0 = original. */
+    int flower_fix;      /* Flower Height (part of Minor Fixes): backyard flowers (prop 29) that the level data places 404 too high sit on the ground (hooks.c hooks_flowers). */
     int drawer_top;      /* Drawer Top (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the pulled-out kitchen
                             drawer (banks 359 / 1484) gets a top instead of its hidden back (hooks.c drawer_top). */
     int bath_ceiling;    /* Bathroom Ceiling (part of Minor Fixes, set from opt.minor_fixes). 1 = Fixed: the two hall-textured

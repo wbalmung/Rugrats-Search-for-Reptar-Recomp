@@ -3037,7 +3037,7 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame();
                        void hooks_sky_rooms_log(void); hooks_sky_rooms_log();
                        void hooks_garage_sky(void); hooks_garage_sky();
-                       void hooks_ltbl_doghouse(void); hooks_ltbl_doghouse(); }   /* "Let There Be Light" Fixes (furniture) */
+                       void hooks_ltbl_doghouse(void); hooks_ltbl_doghouse(); void hooks_flowers(void); hooks_flowers(); }   /* "Let There Be Light" Fixes (furniture) */
     if (lbl_inside || !opt.fixed_timestep) return 0;
     lbl_inside = 1;
     lbl_nfired = 0;
@@ -7206,6 +7206,39 @@ void hooks_garage_sky(void) {
     const int want = env >= 0 ? env : opt.light_fixes;
     const uint32_t f = mem_r32(r + 0xc), nf = want ? (f | 0x10u) : (f & ~0x10u);
     if (nf != f) mem_w32(r + 0xc, nf);
+}
+
+/* ---- Flower Height (part of Minor Fixes, 2026-12-05, user: the LTBL backyard flowers float above the ground) -------
+   The backyard flowers are prop id 29 (obj+150). The hub (db 1) places them at y 1074 (one at 1074 too), Cookie Race (db 13)
+   at 1080 / 1138, but Let There Be Light (db 12) and the unused db 19 place the very same flowers at y 670 / 728: 404 too
+   high (negative y is up), so the stems end in mid-air (also on a console). Fix: while the option is on, any id-29
+   flower below y 1000 is lowered by 404 (670 -> 1074, 728 -> 1132); the changed objects are remembered so that turning
+   the option off puts them back. Debug: RUGRATS_FLOWERS=0/1 overrides the option. */
+void hooks_flowers(void) {
+    static uint32_t done[64]; static int ndone = 0, lastdb = -1;
+    const int db = (int)mem_r32(0x800C5678u);
+    if (db != lastdb) { lastdb = db; ndone = 0; }
+    const uint32_t tbl = mem_r32(0x800C4A8Cu);
+    const int nrooms = (int)mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || nrooms <= 0 || nrooms > 128) return;
+    if (opt.flower_fix) {
+        for (int r = 0; r < nrooms; r++) {
+            int g = 0;
+            for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+                const uint32_t o = mem_r32(nd + 8);
+                if (!o || mem_r16(o + 150) != 29) continue;
+                const int32_t y = (int32_t)mem_r32(o + 0x1c);
+                if (y >= 1000 || y < 400 || ndone >= 64) continue;
+                mem_w32(o + 0x1c, (uint32_t)(y + 404)); done[ndone++] = o;
+            }
+        }
+    } else {
+        for (int i = 0; i < ndone; i++) {
+            const uint32_t o = done[i];
+            if (mem_r16(o + 150) == 29) mem_w32(o + 0x1c, (uint32_t)((int32_t)mem_r32(o + 0x1c) - 404));
+        }
+        ndone = 0;
+    }
 }
 
 /* ---- Dog house in Let There Be Light (part of opt.light_fixes, 2026-12-03, user: the fence clips through it) ------

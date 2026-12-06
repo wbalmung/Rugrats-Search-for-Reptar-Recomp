@@ -972,8 +972,8 @@ anims resume at that speed, so the walk plays at 2x until the player stops (same
 first walking frame where neither layer (`obj+0xa8`, `obj+0xb4`) plays 0x27/0x32.
 
 Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_MINORFIXES`; an ini
-from before has `npc_turn` / `chair_cushion`, read once as the default) is five small fixes in one row: Character
-Turning, Armchair Cushion, Banister, Bathroom Ceiling and Drawer Top (all below).
+from before has `npc_turn` / `chair_cushion`, read once as the default) is six small fixes in one row: Character
+Turning, Armchair Cushion, Banister, Bathroom Ceiling, Drawer Top and Flower Height (all below).
 
 Minigolf Fixes (Enhancements page, ini `[game] golf_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_GOLFFIXES`) holds the
 mini golf fixes; for now one. Golf mouths (`runtime/hooks.c` `rt_hook_80074ec0`,
@@ -1230,6 +1230,12 @@ to 8 units into the step (step top = -4608 + 512 * floor((x - 14336) / 1024), -5
 piece's position and each post's exact original / fixed bottom, so Original puts them back. Mirrorland (db 15, the
 house upside down, the same pieces placed elsewhere) needs nothing: its posts end 60..125 inside the steps. db 22
 (multiplayer golf) could not be entered for a check; it has the same pieces at the same places.
+
+Flower Height (part of Minor Fixes, 2026-12-05; `runtime/hooks.c` `hooks_flowers`; debug `RUGRATS_FLOWERS=0/1` alone): the
+backyard flowers are prop id 29. The hub places them at y 1074, Egg Hunt at 1074, Cookie Race at 1080 / 1138, but Let There
+Be Light (and the unused db 19) at y 670 / 728, 404 too high (negative y is up), so the stems end in mid-air (also on a
+console). Fixed flowers below y 1000 are lowered by 404 (stateless-safe: the changed objects are remembered and put back
+when the option is turned off). Takes effect at once.
 
 Drawer Top (part of Minor Fixes, 2026-12-03; `runtime/hooks.c` `drawer_top`, from the object draw hooks; debug
 `RUGRATS_DRAWERTOP=0/1` alone): the pulled-out kitchen drawer (a box: corners +-544, +-131, +-579, front at z +579;
