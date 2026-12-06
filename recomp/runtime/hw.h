@@ -180,7 +180,7 @@ typedef struct {
     int circus_jump;     /* 1 = Fixed: Circus Angelicus' ride state (gp+0xd50) is cleared outside db 11; 0 = original (long jumps carry over) */
     int minor_fixes;   /* Minor Fixes (F1 Enhancements, ini [game] minor_fixes, default 1): sets npc_turn and chair_cushion */
     int golf_fixes;    /* Minigolf Fixes (F1 Enhancements, ini [game] golf_fixes, default 1): golf cutscene mouths
-                          (hooks.c rt_hook_80074ec0 / rt_hook_80073f08) */
+                          (hooks.c rt_hook_80074ec0 / rt_hook_80073f08) + Cross jumps in the golf holes (hooks.c golf_jump_gate) */
     int npc_turn;      /* 1 = Fixed: AI characters turn toward their goal in their idle pose; 0 = original (walk cycle in place) */
     int light_fixes;     /* "Let There Be Light" Fixes (F1 Enhancements, ini [game] light_fixes). 1 = Fixed: in db 12
                             (power out) the kitchen ceiling fan stands still and the daytime-coloured furniture textures

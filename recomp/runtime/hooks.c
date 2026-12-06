@@ -2293,6 +2293,33 @@ uint32_t rt_load_8005c0ec(uint32_t v) { return analog_dpad(v, cpu.r[17]); }
 uint32_t rt_load_80061480(uint32_t v) { return analog_dpad(v, cpu.r[19]); }   /* s3 = player */
 uint32_t rt_load_800614ec(uint32_t v) { return analog_dpad(v, cpu.r[19]); }
 
+/* ---- Golf Jumping (part of Minigolf Fixes, opt.golf_fixes, user 2026-12-05) ---------------------------------------------------------------
+   In the golf holes (db 23..31) the player's idle handler 8005d11c and walk body 8005e1f4 skip the Cross -> jump
+   request (state 5): both compare the database number (loaded at 8005d4fc / 8005e770) against 23..31 and branch past
+   it. Hole 22 (multiplayer golf) and every other level take the request. Fix: those two loads return 22 when the
+   jump may happen, so the unchanged jump code (and the generic air / landing states) does the rest. Allowed only
+   when the player is just standing or walking: no state change already requested this frame (obj+0x18c == +0x18d, so a
+   Triangle that starts lining up the shot, which sets the next state before the jump code, wins) and Triangle / the other action button
+   not down (pad tables 0x800C49D4 / 0x800C4988). Lining up / power meter / swing are other states, whose handlers never look for
+   Cross. While the ball rolls the camera follows it (camera target word 0x800C4A64 != the player) and the pad is dead
+   (no walking), so then there is no jump either. RUGRATS_GOLFJUMP=0/1 overrides the option; RUGRATS_GOLFJUMPLOG=1 logs each granted jump. */
+static uint32_t golf_jump_gate(uint32_t v, uint32_t o) {
+    static int env = -2, lg = -1;
+    if (env == -2) { const char *e = getenv("RUGRATS_GOLFJUMP"); env = e ? atoi(e) != 0 : -1; lg = getenv("RUGRATS_GOLFJUMPLOG") != NULL; }
+    if (v < 23 || v > 31 || !(env >= 0 ? env : opt.golf_fixes)) return v;
+    if (mem_r8(o + 0x18c) != mem_r8(o + 0x18d)) return v;
+    if (mem_r32(0x800C4A64u) != o) return v;   /* the camera follows something else (the rolling ball): the pad is dead then, so no jump either */
+    {   /* the two action buttons the idle / walk code reads besides Cross (tables 0x800C49D4 / 0x800C4988, one pad
+           word pointer per player index obj+0x1a7; bits 0-1 = pressed / held): any of them down -> no jump */
+        const uint32_t idx = mem_r8(o + 0x1a7);
+        if ((mem_r32(mem_r32(0x800C49D4u + 4u * idx)) | mem_r32(mem_r32(0x800C4988u + 4u * idx))) & 3u) return v;
+    }
+    if (lg) rt_logf("golfjump: gate open obj %08x state %u\n", o, mem_r8(o + 0x18d));
+    return 22;
+}
+uint32_t rt_load_8005d4fc(uint32_t v) { return golf_jump_gate(v, cpu.r[16]); }   /* s0 = player */
+uint32_t rt_load_8005e770(uint32_t v) { return golf_jump_gate(v, cpu.r[17]); }   /* s1 = player */
+
 int rt_hook_8005be24(void) {
     static int inside;
     if (inside) return 0;

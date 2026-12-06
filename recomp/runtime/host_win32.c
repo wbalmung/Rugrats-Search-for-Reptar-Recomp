@@ -1474,7 +1474,8 @@ static MenuItem menu_items[] = {
       "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
     { "Minigolf Fixes", MI_CHOICE, &opt.golf_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "golf_fixes", NULL,
       "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group "
-      "cheers). Original: as on the disc.", T_ENH },
+      "cheers); Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is "
+      "rolling). Original: as on the disc.", T_ENH },
     { "Disable Stage Timers", MI_CHOICE, &opt.no_timers, v_bool, 2, off_on, NULL, NULL, "game", "no_timers", NULL,
       "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still, "
       "so it never runs out; collecting everything still ends the round. Off: original.", T_ENH },

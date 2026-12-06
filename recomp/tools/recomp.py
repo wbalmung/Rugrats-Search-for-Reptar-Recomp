@@ -145,6 +145,8 @@ LOAD_HOOKS = {
     0x8005c798: "player movement 8005be24: speed limit gp+1096 for turn-in-place (Analog Movement: 0 = keep walking while the stick goes round)",
     0x8005c0b4: "player movement 8005be24: d-pad x axis (Analog Movement: 0 while the left stick is live, stick wins)",
     0x8005c0ec: "player movement 8005be24: d-pad y axis (Analog Movement, same)",
+    0x8005d4fc: "player idle 8005d11c: database number at the jump gate (Golf Jumping: golf holes may jump)",
+    0x8005e770: "player walk body 8005e1f4: database number at the jump gate (Golf Jumping, same)",
     0x80061480: "movement 80061448 (second mover): d-pad x axis (Analog Movement, same)",
     0x800614ec: "movement 80061448: d-pad y axis (Analog Movement, same)",
 }

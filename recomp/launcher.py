@@ -244,7 +244,8 @@ SETTINGS = [
      "the toys that can be picked up in the house (and the alphabet block) can be picked up too. "
      "Applies when Egg Hunt starts. Original: as on the disc."),
     ("Enhancements", "Minigolf Fixes", "game", "golf_fixes", 1, BOOL, ["Original", "Fixed"],
-     "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group cheers). "
+     "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group cheers); "
+     "Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is rolling). "
      "Original: as on the disc."),
     ("Enhancements", "Disable Stage Timers", "game", "no_timers", 0, BOOL, OFF_ON,
      "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still."),

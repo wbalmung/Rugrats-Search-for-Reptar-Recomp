@@ -975,6 +975,18 @@ Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 O
 from before has `npc_turn` / `chair_cushion`, read once as the default) is six small fixes in one row: Character
 Turning, Armchair Cushion, Banister, Bathroom Ceiling, Drawer Top and Flower Height (all below).
 
+Golf Jumping (part of Minigolf Fixes, `[game] golf_fixes`; `RUGRATS_GOLFJUMP=0/1` alone,
+`RUGRATS_GOLFJUMPLOG=1` logs each granted jump; 2026-12-05): Cross jumps in the golf holes (db 23..31) like in every other
+level. The disc blocks it there: the player's idle handler (`8005d11c`) and walk body (`8005e1f4`) skip the Cross -> jump
+request when the database number is 23..31. Two load hooks (`rt_load_8005d4fc` / `rt_load_8005e770`, hooks.c
+`golf_jump_gate`) hand that compare 22 (multiplayer golf, which always allowed it) when the jump may happen: the player is
+only standing or walking (those two handlers), no state change was already requested this frame (so a Triangle that
+starts lining up the shot wins over a simultaneous Cross), neither action button (Triangle / the other one) is down, and the
+camera is on the player (while the ball rolls it follows the ball, word `0x800C4A64`, and walking is dead too).
+Lining up, the power meter and the swing are other states whose handlers never read Cross, so you cannot jump while
+hitting the ball; the jump, air and landing states are the game's own. Verified: Tommy / Chuckie / Angelica jump from
+standing and walking (state 5 -> 10 -> 0); Cross during aim, power meter and swing does nothing; Off = no jump.
+
 Minigolf Fixes (Enhancements page, ini `[game] golf_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_GOLFFIXES`) holds the
 mini golf fixes; for now one. Golf mouths (`runtime/hooks.c` `rt_hook_80074ec0`,
 `rt_hook_80073f08`; `RUGRATS_MOUTHFIX=0/1`, `RUGRATS_MOUTHLOG=1`, `RUGRATS_MOUTHDISC=1` = disc even where loaded): `80074ec0(frame, character id)` copies a mouth frame
