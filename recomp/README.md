@@ -1156,6 +1156,19 @@ almost no memory left, so it gets a 12 KB bigger object pool and a 512 KB heap e
 (kept in save states). Applies the next time the house loads; Off gives the original files. Debug:
 `RUGRATS_HUBLOG=1`, `RUGRATS_HUBDUMP=<dir>` (writes the merged files: game data, never share them). Also new:
 the game's debug pause box (`8001d480`, e.g. "MemAlloc() failed") now writes its text to `rugrats.log`.
+Front door closet (same option, 2026-12-06): the teal door in the front room, next to the family portrait, is
+closed with nothing behind it in every level but Touchdown Tommy (db 21), where a small closet is behind it. The
+merged house adds db 21's closet and its doorway as rooms 48 / 49 (geometry, portals, collision cells, textures
+found in the hub sheet), takes the hub's closed door faces and knob out and puts db 21's door object there, swung
+60 degrees out into the front room. db 21's door is hinged on the other jamb, so it is hinged on the far jamb here
+and its model (bank 498) is mirrored front to back: the knob is on the same side as the hub's own. The closet can
+be walked into. The house parks seven Reptar bar spawn records (object 835) inside that closet spot, where no room
+used to be, so the game filed the bar under room 0 and never drew it in the world; inside the new closet room it
+was drawn wherever the game had moved it, through the walls. Hub spawn points in no hub room that the closet rooms
+would take are moved 1500 units east into the wall behind the closet (checked against every room box: in no room
+again). If db 21's
+data is not as expected the closet is left out (log line) and the rest is built as before. Debug:
+`RUGRATS_CLOSETDOOR=0` leaves the door object out.
 Bathroom ceiling (Minor Fixes since 2026-12-03; hubrooms.c `bath_ceiling_fix`): the bathroom's green ceiling had a two-tile beige
 patch just inside the door. The game's level data gives those two ceiling quads the hall ceiling's texture entries
 (palette 0x771c instead of the bathroom's 0x765c). The merged house gives them the bathroom's own entry (corners

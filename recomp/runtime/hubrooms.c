@@ -30,6 +30,18 @@
      Bank 521 (object 259's bottle, white in the hub's bank) is replaced by DB21MOD's 1245, the chocolate bottle
      Touchdown Tommy switches its football to (untextured: its colours are in the model's own colour table).
    - DB01A.RAW: the hub sheet plus the new palettes.
+   Front door closet (2026-12-06, user): the teal door in the front room's east wall (room 16, next to the family
+   portrait) is closed in every level and has nothing behind it, except in Touchdown Tommy (db 21): there a small
+   closet is behind it, built the same way (its room 28 = 1024-deep doorway, room 30 =
+   closet; same coordinates, same room 16 box). With the option on the hub takes those two as rooms 48 / 49 (their
+   records with the hub's room 16 value at +88, portals renumbered, plus db 21's room 16 -> 28 portal in room 16's
+   list), their textures moved from DB21A.RAW like db 10's; the hub's door faces in room 16 are emptied
+   (door_faces_hide); their collision cells are added (floors 36 x 128 units apart); the hub's knob there is dropped
+   and db 21's door object (122) is added 60 degrees open, swung out into the front room, hinged on the far jamb so
+   its knob is on the same side as the hub's (db 21's door is hinged the other way: its model, the hub's bank 498,
+   is mirrored front to back, model_mirror_z). LEVEL21.BIN does not parse
+   with lvl_parse (lvl_parse_scan). If any of it is not as expected the closet is left out and the rest is built
+   as before. RUGRATS_CLOSETDOOR=0 leaves the door object out (debug).
    Memory: the hub is the fullest level (17 KB of its 1.09 MB heap free, 1160 bytes of its 64388-byte object
    pool). The pool size is a per-db table in RAM (0x800B7F20 + db * 4, read by 80046340): raised by 12 KB for the
    hub. The heap (blocks with a word header: size in words, negative = used, 0 = end; start gp+0xba8, end gp+0xba4)
@@ -95,6 +107,9 @@ static const struct {
 enum { F_LEVEL, F_COL, F_LP, F_MOD, F_RAW, F_N };
 static const uint16_t hub_id[F_N] = { 435, 467, 403, 243, 500 };   /* LEVEL01.BIN .COL DB01LP DB01MOD DB01A.RAW */
 static const uint16_t don_id[F_N] = { 444, 476, 412, 252, 509 };   /* the same for db 10 */
+#define TT_LEVEL 455u                      /* Touchdown Tommy (db 21): LEVEL21.BIN, .COL, DB21A.RAW (the closet) */
+#define TT_COL   487u
+#define TT_RAW   520u
 static const char *const fname[F_N] = { "LEVEL01.BIN", "LEVEL01.COL", "DB01LP.BIN", "DB01MOD.BIN", "DB01A.RAW" };
 
 typedef struct { uint8_t *d; size_t n, cap; } Buf;
@@ -173,6 +188,42 @@ static int lvl_parse(Lvl *L, const uint8_t *d, uint32_t n) {
     L->nt = rd32(d + b); L->tex = d + b + 4;
     NEED(b + 4 + 12 * L->nt == n);
     return 1;
+#undef NEED
+}
+/* Touchdown Tommy's LEVEL21.BIN: rooms 21..26 have non-zero bytes in the per-room byte list and the room blob
+   length table does not start where lvl_parse expects it. Same layout otherwise: the texture table ends the file
+   ({u32 count, 12-byte entries}), so the length table is the 4-aligned spot shortly after the byte list whose
+   lengths add up to exactly the start of the texture table. */
+static int lvl_parse_scan(Lvl *L, const uint8_t *d, uint32_t n) {
+    if (lvl_parse(L, d, n)) return 1;
+    memset(L, 0, sizeof *L);
+    L->d = d; L->n = n;
+    uint32_t o = 0;
+#define NEED(c) do { if (!(c)) return 0; } while (0)
+    NEED(o + 4 <= n); o += 4 + 56 * rd32(d + o);
+    NEED(o + 4 <= n); L->np = rd32(d + o); o += 4; L->portals = d + o; o += 48 * L->np;
+    NEED(o + 4 <= n); o += 4 + 24 * rd32(d + o);
+    NEED(o + 4 <= n); L->nr = rd32(d + o); o += 4; NEED(L->nr >= 1 && L->nr <= MAXR);
+    L->rooms = d + o; o += 112 * L->nr;
+    NEED(o + L->nr <= n);
+    const uint32_t e0 = o + L->nr;
+    for (uint32_t nt = 1; nt < 4096 && 4 + 12 * nt <= n; nt++) {
+        const uint32_t ts = n - 4 - 12 * nt;
+        if (rd32(d + ts) != nt) continue;
+        for (uint32_t x = (e0 + 3) & ~3u; x < e0 + 256 && x + 4 * L->nr <= ts; x += 4) {
+            uint32_t b = x + 4 * L->nr, pc = 0, i;
+            for (i = 0; i < L->nr; i++) {
+                L->blen[i] = rd32(d + x + 4 * i);
+                if (L->blen[i] > ts - b) break;
+                L->blob[i] = d + b; b += L->blen[i];
+                L->pfirst[i] = pc; pc += rd32(L->rooms + 112 * i + 48);
+            }
+            if (i < L->nr || b != ts || pc != L->np) continue;
+            L->nt = nt; L->tex = d + ts + 4;
+            return 1;
+        }
+    }
+    return 0;
 #undef NEED
 }
 
@@ -359,6 +410,47 @@ int bath_ceiling_fix(uint8_t *o, uint32_t len, const uint8_t *tx, uint32_t nt) {
     return fixed;
 }
 
+/* Front door closet: the hub's front room (room 16) draws the closed teal door into its east wall (room-local
+   x 7680, z -1536..512, y -1536..2560: two triangles and a quad). Touchdown Tommy's room 16 has a doorway there
+   instead. Those faces are made empty (all corners the first one: nothing to draw), the rest of the room is left as
+   it is. Returns the number of faces emptied. */
+static int door_faces_hide(uint8_t *o, uint32_t len) {
+    if (len < 4) return 0;
+    const uint32_t ns = rd32(o);
+    uint32_t p = 4 + 4 * ns;
+    int hid = 0;
+    for (uint32_t k = 0; k < ns && 4 + 4 * k + 4 <= len; k++) {
+        const uint32_t ss = rd32(o + 4 + 4 * k);
+        if (p + 28 > len) return hid;
+        const uint32_t nv = rd32(o + p + 20);
+        uint32_t q = p + rd32(o + p + 24);
+        if (p + 28 + 12 * nv > len) return hid;
+        for (;;) {
+            if (q + 4 > len) return hid;
+            const uint16_t t = rd16(o + q), c = rd16(o + q + 2);
+            if (t == 0xFF) break;
+            if ((t != 96 && t != 97) || q + 4 + 8u * c > len) return hid;
+            for (uint32_t j = 0; j < c; j++) {
+                uint8_t *f = o + q + 4 + 8 * j;
+                const int nc = t == 97 ? 4 : 3;
+                int in = 1;
+                for (int v = 0; v < nc && in; v++) {
+                    if (f[v] >= nv) { in = 0; break; }
+                    const uint8_t *vp = o + p + 28 + 12 * f[v];
+                    const int x = (int16_t)rd16(vp), y = (int16_t)rd16(vp + 2), z = (int16_t)rd16(vp + 4);
+                    in = x == 7680 && y >= -1536 && y <= 2560 && z >= -1536 && z <= 512;
+                }
+                if (!in) continue;
+                for (int v = 1; v < nc; v++) f[v] = f[0];
+                hid++;
+            }
+            q += 4 + 8u * c;
+        }
+        p += ss;
+    }
+    return hid;
+}
+
 /* ---- models: face groups {u16 type, u16 count}; textured faces (0x24 / 0x2c / 0x34 / 0x3c, 24 bytes) hold their
    texture info at +0xc in the same 12-byte layout as the level's entries; flat ones (12 bytes) have none ---- */
 static int conv_model(uint8_t *m, uint32_t len) {
@@ -379,6 +471,44 @@ static int conv_model(uint8_t *m, uint32_t len) {
     }
     return 1;
 }
+/* Mirror a model front to back (local z -> -z): vertices (count = low half of +0x10, 8 bytes each at +0x14) and every
+   face's corner order (corners 1 / 2 swapped, with their uvs and, on gouraud faces, colour indices; quads 0,1,2,3 are
+   a strip, the same swap), so faces keep facing outward. Face entry: +4 corner indices, +8 colour (gouraud 0x30 /
+   0x38: one colour table index per corner; flat and textured: one RGB), +0xc texture info (uv0, clut, uv1, tpage,
+   uv2, uv3) on textured faces. Used for the closet door (a right-hand door where the hub has a left-hand
+   one). Returns 0 if the model is not as expected (left as it is then). */
+static int model_mirror_z(uint8_t *m, uint32_t len) {
+    if (len < 0x20) return 0;
+    const uint32_t nv = rd32(m + 0x10) & 0xffff, vo = rd32(m + 0x14);
+    uint32_t a = rd32(m + 0x1c), end = a;
+    if (vo + 8 * nv > len) return 0;
+    for (int g = 0; g < 64; g++) {                     /* check first, then change */
+        if (end + 4 > len) return 0;
+        const uint32_t hd = rd32(m + end), t = hd & 0xffff, c = hd >> 16;
+        end += 4;
+        if (t == 0xff || !c) break;
+        const uint32_t st = (t == 0x24 || t == 0x2c) ? 0x18 : (t == 0x30 || t == 0x20 || t == 0x28 || t == 0x38) ? 0xc : 0;
+        if (!st || end + c * st > len) return 0;   /* 0x34 / 0x3c (textured gouraud): colour layout unknown, refuse */
+        end += c * st;
+    }
+    for (uint32_t i = 0; i < nv; i++) wr16(m + vo + 8 * i + 4, (uint16_t)-(int16_t)rd16(m + vo + 8 * i + 4));
+    while (a < end) {
+        const uint32_t hd = rd32(m + a), t = hd & 0xffff, c = hd >> 16;
+        a += 4;
+        if (t == 0xff || !c) break;
+        const uint32_t st = (t == 0x24 || t == 0x2c) ? 0x18 : 0xc;
+        for (uint32_t k = 0; k < c; k++, a += st) {
+            uint8_t *f = m + a, x;
+            x = f[5]; f[5] = f[6]; f[6] = x;           /* corners */
+            if (t == 0x30 || t == 0x38) { x = f[9]; f[9] = f[10]; f[10] = x; }   /* per-corner colour indices (the
+                                                          others hold one RGB colour there) */
+            if (st == 0x18) {                          /* uv1 <-> uv2 */
+                uint8_t u[2]; memcpy(u, f + 0xc + 4, 2); memcpy(f + 0xc + 4, f + 0xc + 8, 2); memcpy(f + 0xc + 8, u, 2);
+            }
+        }
+    }
+    return 1;
+}
 /* bank: +0 c0de0001, +4 n, n x (id << 21 | offset), records from 8 + 4n; a record ends at the next offset */
 static int bank_rec(const uint8_t *b, uint32_t n, uint32_t id, uint32_t *off, uint32_t *len) {
     if (n < 8 || rd32(b) != 0xc0de0001u) return 0;
@@ -392,13 +522,27 @@ static int bank_rec(const uint8_t *b, uint32_t n, uint32_t id, uint32_t *off, ui
     return *off + *len <= n;
 }
 
+/* first room whose box (record +16 min xyz, +32 max xyz) holds p; -1 = none (the game then files the object under
+   room 0) */
+static int room_at(const uint8_t *const *rec, int n, const int32_t p[3]) {
+    for (int i = 0; i < n; i++) {
+        int in = 1;
+        for (int k = 0; k < 3 && in; k++) in = (int32_t)rd32(rec[i] + 16 + 4 * k) <= p[k] && p[k] <= (int32_t)rd32(rec[i] + 32 + 4 * k);
+        if (in) return i;
+    }
+    return -1;
+}
+
 static int build(void) {
     uint8_t *h[F_N] = { 0 }, *d[F_N] = { 0 };
     uint32_t hn[F_N], dn[F_N];
     Buf lv = { 0 }, cl = { 0 }, lp = { 0 }, md = { 0 };
     uint8_t *raw = NULL;
     int ok = 0;
-    Lvl H, D;
+    Lvl H, D, T;
+    uint8_t *tl = NULL, *tc = NULL, *tr = NULL, *NT = NULL;   /* Touchdown Tommy's level / collision / sheet */
+    uint32_t tln = 0, tcn = 0, trn = 0;
+    int closet = 0, tdy = 0, tmap[MAXR];
     memset(tcache, 0, sizeof tcache); ntcache = 0; nnew = 0; newpal = 0; nfree = 0; tex_moved = tex_same = 0;
     tex.n = 0; ntex = 0;
     for (int i = 0; i < F_N; i++) {
@@ -428,6 +572,35 @@ static int build(void) {
             if (z && nfree < 64) { freeslot[nfree][0] = (uint16_t)x; freeslot[nfree][1] = (uint16_t)y; nfree++; }
         }
 
+    /* ---- the front door closet from Touchdown Tommy (db 21): its rooms 28 (doorway) and 30 (closet) become hub
+       rooms 48 and 49, reached from room 16 like there. Anything unexpected: no closet, the rest as before. ---- */
+    for (int i = 0; i < MAXR; i++) tmap[i] = -1;
+    tmap[16] = 16; tmap[28] = 48; tmap[30] = 49;
+    tl = disc_file(TT_LEVEL, &tln, NULL); tc = disc_file(TT_COL, &tcn, NULL); tr = disc_file(TT_RAW, &trn, NULL);
+    closet = tl && tc && tr && trn == W * 256 * 2 && lvl_parse_scan(&T, tl, tln) && T.nr > 30 &&
+             !memcmp(T.rooms + 112 * 16 + 16, H.rooms + 112 * 16 + 16, 32) && tcn > 44 + 4096 && hn[F_COL] > 44 &&
+             rd32(tc) == rd32(h[F_COL]) && rd32(tc + 8) == rd32(h[F_COL] + 8) &&
+             ((int32_t)rd32(h[F_COL] + 20) - (int32_t)rd32(tc + 20)) % 128 == 0;
+    if (closet) {
+        tdy = ((int32_t)rd32(h[F_COL] + 20) - (int32_t)rd32(tc + 20)) / 128;
+        closet = tdy >= 0 && tdy < 128;
+        int to28 = 0;
+        for (uint32_t j = 0; closet && j < rd32(T.rooms + 112 * 16 + 48); j++) to28 += rd16(T.portals + 48 * (T.pfirst[16] + j) + 14) == 28;
+        closet = closet && to28 == 1;
+        static const int tr2[2] = { 28, 30 };
+        for (int k = 0; closet && k < 2; k++)
+            for (uint32_t j = 0; closet && j < rd32(T.rooms + 112 * tr2[k] + 48); j++) {
+                const int16_t t = (int16_t)rd16(T.portals + 48 * (T.pfirst[tr2[k]] + j) + 14);
+                closet = t >= 0 && t < MAXR && tmap[t] >= 0;
+            }
+    }
+    if (closet) closet = (NT = malloc(256 * NW)) != NULL;
+    if (closet)
+        for (int y = 0; y < 256; y++)
+            for (int x = 0; x < NW; x++) NT[y * NW + x] = (uint8_t)((((const uint16_t *)tr)[y * W + x / 4] >> (4 * (x % 4))) & 15);
+    if (!closet) rt_logf("hubworld: front door closet not added (Touchdown Tommy's data not as expected)\n");
+    const int NR = closet ? 50 : 48;
+
     /* ---- level ---- */
     int map[MAXR];                                   /* db 10 room -> hub room */
     for (int i = 0; i < MAXR; i++) map[i] = -1;
@@ -439,13 +612,14 @@ static int build(void) {
     /* the two shared rooms we take from db 10 must be the hub's kitchen / hall */
     NEED(!memcmp(D.rooms + 112 * 22 + 16, H.rooms + 112 * 22 + 16, 32) && !memcmp(D.rooms + 112 * 32 + 16, H.rooms + 112 * 28 + 16, 32));
     put(&tex, H.tex, 12 * H.nt); ntex = H.nt;
-    uint32_t src[48]; const Lvl *from[48];           /* each hub room's record / portals / blob comes from */
+    uint32_t src[50]; const Lvl *from[50];           /* each hub room's record / portals / blob comes from */
     for (uint32_t i = 0; i < 44; i++) { src[i] = i; from[i] = &H; }
     src[22] = 22; from[22] = &D; src[28] = 32; from[28] = &D;
     for (int k = 0; k < 4; k++) { src[44 + k] = (uint32_t)newr[k]; from[44 + k] = &D; }
+    src[48] = 28; from[48] = &T; src[49] = 30; from[49] = &T;
     Buf ports = { 0 }, blobs = { 0 };
-    uint32_t pcount[48], blen[48], np = 0;
-    for (int i = 0; i < 48; i++) {
+    uint32_t pcount[50], blen[50], np = 0;
+    for (int i = 0; i < NR; i++) {
         const Lvl *L = from[i];
         const uint32_t r = src[i], n = rd32(L->rooms + 112 * r + 48);
         for (uint32_t j = 0; j < n; j++) {
@@ -456,12 +630,35 @@ static int build(void) {
                 if (t < 0 || t >= MAXR || map[t] < 0) { free(ports.d); free(blobs.d); NEED(0); }
                 wr16(p + 14, (uint16_t)map[t]);
             }
+            if (L == &T) wr16(p + 14, (uint16_t)tmap[rd16(p + 14)]);   /* checked above */
             put(&ports, p, 48);
         }
         pcount[i] = n; np += n;
+        if (i == 16 && closet)                      /* Touchdown Tommy's room 16 -> 28 (closet doorway) */
+            for (uint32_t j = 0; j < rd32(T.rooms + 112 * 16 + 48); j++) {
+                uint8_t p[48];
+                memcpy(p, T.portals + 48 * (T.pfirst[16] + j), 48);
+                if (rd16(p + 14) != 28) continue;
+                wr16(p + 14, 48);
+                put(&ports, p, 48);
+                pcount[i]++; np++;
+            }
         const size_t at = blobs.n;
-        if (L == &H) {
+        if (L == &T) {                              /* that level's sheet is the donor for these two rooms */
+            const uint16_t *hb = HB; uint8_t *nb = NB;
+            HB = (const uint16_t *)tr; NB = NT;
+            ntcache = 0;                             /* the cache is keyed by donor entries: not shared */
+            const int cv = conv_blob(&T, r, &blobs);
+            ntcache = 0;
+            HB = hb; NB = nb;
+            if (!cv) { free(ports.d); free(blobs.d); rt_logf("hubworld: closet room %u textures\n", r); goto out; }
+        }
+        else if (L == &H) {
             put(&blobs, H.blob[r], H.blen[r]);
+            if (i == 16 && closet) {
+                const int nh = door_faces_hide(blobs.d + at, H.blen[r]);
+                if (lg || nh != 3) rt_logf("hubworld: front door %d faces taken out (expected 3)\n", nh);
+            }
             if (i == 21) {
                 const int nb = bath_ceiling_fix(blobs.d + at, H.blen[r], H.tex, H.nt);
                 if (lg || nb != 2) rt_logf("hubworld: bathroom ceiling %d faces retextured (expected 2)\n", nb);
@@ -476,15 +673,16 @@ static int build(void) {
     put32(&lv, 0);
     put32(&lv, np); put(&lv, ports.d, ports.n);
     put32(&lv, 0);
-    put32(&lv, 48);
-    for (int i = 0; i < 48; i++) {
+    put32(&lv, (uint32_t)NR);
+    for (int i = 0; i < NR; i++) {
         uint8_t r[112];
-        memcpy(r, i < 44 ? H.rooms + 112 * i : D.rooms + 112 * src[i], 112);   /* 22 / 28 keep the hub's record */
+        memcpy(r, i < 44 ? H.rooms + 112 * i : from[i]->rooms + 112 * src[i], 112);   /* 22 / 28 keep the hub's record */
         wr32(r + 48, pcount[i]);
+        if (i >= 48) memcpy(r + 88, H.rooms + 112 * 16 + 88, 4);   /* the closet goes with the front room */
         put(&lv, r, 112);
     }
-    { uint8_t z[52] = { 0 }; put(&lv, z, 48); put(&lv, z, 4 - (lv.n % 4)); }
-    for (int i = 0; i < 48; i++) put32(&lv, blen[i]);
+    { uint8_t z[56] = { 0 }; put(&lv, z, (size_t)NR); put(&lv, z, 4 - (lv.n % 4)); }
+    for (int i = 0; i < NR; i++) put32(&lv, blen[i]);
     for (int k = 0; k < bc_n; k++) bc_off[k] += (uint32_t)lv.n;
     put(&lv, blobs.d, blobs.n);
     put32(&lv, ntex); put(&lv, tex.d, tex.n);
@@ -498,7 +696,7 @@ static int build(void) {
         const int dy = ((int32_t)rd32(CH + 20) - (int32_t)rd32(CD + 20)) / 128;
         NEED(dz >= 0 && dz < 64 && dy >= 0 && dy < 128);
         Buf heads = { 0 }, data = { 0 };
-        uint32_t ph = 44 + 4096, pd = 44 + 4096, added = 0;
+        uint32_t ph = 44 + 4096, pd = 44 + 4096, pt = 44 + 4096, added = 0, tadd = 0;
         for (int x = 0; x < 512; x++) {
             const int16_t ha = (int16_t)rd16(CH + 44 + 8 * x + 4), hb = (int16_t)rd16(CH + 44 + 8 * x + 6);
             const int16_t da = (int16_t)rd16(CD + 44 + 8 * x + 4), db = (int16_t)rd16(CD + 44 + 8 * x + 6);
@@ -531,6 +729,26 @@ static int build(void) {
                     present[z] = touched[z] = 1; added++;
                 }
             }
+            if (closet) {   /* Touchdown Tommy's closet cells (same grid, floors tdy x 128 lower there) */
+                const int16_t ta = (int16_t)rd16(tc + 44 + 8 * x + 4), tb = (int16_t)rd16(tc + 44 + 8 * x + 6);
+                if (ta < 0 || tb < 0 || pt + 2 * ta + 8 * tb > tcn) { free(heads.d); free(data.d); NEED(0); }
+                const uint8_t *ti = tc + pt, *tcc = ti + 2 * ta;
+                for (int k = 0; k < ta; k++) {
+                    const int z = ti[2 * k], st = ti[2 * k + 1], en = k + 1 < ta ? ti[2 * k + 3] : tb;
+                    for (int j = st; j < en && j < tb; j++) {
+                        const uint8_t *c = tcc + 8 * j;
+                        if (c[7] != 28 && c[7] != 30) continue;
+                        if (ncell[z] >= 64 || c[0] + tdy > 254 || (c[2] != 255 && c[2] + tdy > 254)) { free(heads.d); free(data.d); NEED(0); }
+                        uint8_t *n = cells[z][ncell[z]++];
+                        memcpy(n, c, 8);
+                        n[0] = (uint8_t)(c[0] + tdy);
+                        if (n[2] != 255) n[2] = (uint8_t)(n[2] + tdy);
+                        n[7] = (uint8_t)tmap[c[7]];
+                        present[z] = touched[z] = 1; tadd++;
+                    }
+                }
+                pt += 2 * ta + 8 * tb;
+            }
             Buf idx = { 0 }, cb = { 0 };
             int nz = 0, kc = 0;
             for (int z = 0; z < 256; z++) {
@@ -562,14 +780,26 @@ static int build(void) {
         put(&cl, hd, 44); put(&cl, heads.d, heads.n); put(&cl, data.d, data.n);
         put(&cl, CH + so, hn[F_COL] - so);
         free(heads.d); free(data.d);
-        if (lg) rt_logf("hubworld: collision +%u cells\n", added);
+        if (lg) rt_logf("hubworld: collision +%u cells, closet +%u\n", added, tadd);
     }
 
     /* ---- objects ---- */
     {
         const uint32_t nh = rd32(h[F_LP]), nd = rd32(d[F_LP]);
         NEED(4 + 96 * nh == hn[F_LP] && 4 + 96 * nd == dn[F_LP]);
-        static const int32_t knob[2][3] = { { 33986, -874, -898 }, { 39802, -874, 16501 } };
+        /* the third one is the front door closet's (the door is an object there, see below) */
+        static const int32_t knob[3][3] = { { 33986, -874, -898 }, { 39802, -874, 16501 }, { 28545, -874, -5281 } };
+        const int nknob = closet ? 3 : 2;
+        /* Reptar bars parked in the closet: the house's spawn list has seven Reptar bar records (object 835) at
+           x 29746..29800, y 0, z -6196..-6675, inside the closet doorway, a spot no room of the hub contains. The
+           game files such objects under room 0 and moves the bar elsewhere (the one bar object seen in RAM sits at
+           40574,602,2439 in room 0, drawn nowhere). With the closet the spot is in room 48, so that bar was drawn
+           with room 48 wherever it was, through the walls (user, 2026-12-06). Each spawn record of the hub in no
+           hub room that the closet rooms (48 / 49) would take gets x + 1500: into the wall between the closet and
+           the family room, in no room again. */
+        const uint8_t *rrec[50];
+        for (int i = 0; i < NR; i++) rrec[i] = i < 44 ? H.rooms + 112 * i : from[i]->rooms + 112 * src[i];
+        uint32_t moved = 0, hubonly = 0;
         put32(&lp, 0);
         uint32_t cnt = 0, gone = 0, added = 0;
         for (uint32_t i = 0; i < nh; i++) {
@@ -577,10 +807,20 @@ static int build(void) {
             int32_t v[5];
             memcpy(v, r, 20);
             int drop = 0;
-            for (int k = 0; k < 2; k++) drop |= v[0] == 1 && v[1] == 527 && v[2] == knob[k][0] && v[3] == knob[k][1] && v[4] == knob[k][2];
+            for (int k = 0; k < nknob; k++) drop |= v[0] == 1 && v[1] == 527 && v[2] == knob[k][0] && v[3] == knob[k][1] && v[4] == knob[k][2];
             if (drop) { gone++; continue; }
+            if (closet && room_at(rrec, 44, v + 2) < 0 && room_at(rrec, NR, v + 2) >= 48) {
+                uint8_t c[96];
+                memcpy(c, r, 96);
+                const int32_t p[3] = { v[2] + 1500, v[3], v[4] };
+                if (room_at(rrec, NR, p) < 0) { wr32(c + 8, (uint32_t)p[0]); moved++; }
+                else hubonly++;
+                put(&lp, c, 96); cnt++;
+                continue;
+            }
             put(&lp, r, 96); cnt++;
         }
+        if (lg || hubonly) rt_logf("hubworld: %u spawn points out of the new rooms, %u could not be moved\n", moved, hubonly);
         for (uint32_t i = 0; i < nd; i++) {
             const uint8_t *r = d[F_LP] + 4 + 96 * i;
             int32_t v[5];
@@ -602,8 +842,25 @@ static int build(void) {
             wr16(r + 66, bonus[b].db);
             put(&lp, r, 96); cnt++; added++;
         }
+        const char *cde = getenv("RUGRATS_CLOSETDOOR");   /* debug: 0 = leave the door object out */
+        if (closet && !(cde && *cde == '0')) {   /* the closet door, Touchdown Tommy's object 122 (closed there: turned
+                                                    90 degrees), 60 degrees open */
+            uint8_t r[96];
+            memset(r, 0, sizeof r);
+            /* Model: hinge = origin, panel along local +x (2049 long), knob near the far end, front (teal, knob)
+               facing local -z. db 21 hinges it at the z -5120 jamb (turned 90: panel toward -z). The hub's knob
+               (28545,-874,-5281) is next to that jamb, so the hinge goes to the z -7168 jamb instead (closed would
+               be -90: panel toward +z, knob by -5120 as in the hub) with the model mirrored front to back (its
+               front would face the closet otherwise; see the models), and the door swings 60 degrees out into the
+               front room (user: 80 looked like 90): -150 degrees, q = (0, sin -75, 0, cos -75) negated. */
+            const int32_t v[5] = { 1, 122, 28662, -961, -7166 };
+            memcpy(r, v, 20);
+            wr32(r + 28, 3956);
+            wr32(r + 36, (uint32_t)-1060);
+            put(&lp, r, 96); cnt++; added++;
+        }
         wr32(lp.d, cnt);
-        NEED(gone == 2);
+        NEED(gone == (uint32_t)nknob);
         if (lg) rt_logf("hubworld: objects -%u knobs +%u\n", gone, added);
     }
 
@@ -633,6 +890,11 @@ static int build(void) {
                 addid[na] = take[t]; addoff[na++] = rl; rl += dlen;
             }
             free(m);
+        }
+        if (closet) {   /* the closet door's model (object 122; the hub spawns no other 122) mirrored, see the record */
+            uint32_t hoff, hlen;
+            if (!bank_rec(M, hn[F_MOD], 498, &hoff, &hlen) || !model_mirror_z(recs + hoff - base, hlen))
+                rt_logf("hubworld: closet door model 498 not mirrored\n");
         }
         for (size_t b = 0; b < NBONUS; b++) {   /* bonus entrance models (see bonus[]) */
             if (!bonus[b].donor_mod) continue;      /* the hub's own model */
@@ -715,12 +977,13 @@ static int build(void) {
             if (f) { fwrite(vf[i].d, 1, vf[i].n, f); fclose(f); }
         }
     }
-    rt_logf("hubworld: family room + garage from db 10: level %u bytes (48 rooms, %u textures, %d same place, %d moved, "
-            "%d new palettes), collision %u, objects %u, models %u\n", vf[F_LEVEL].n, ntex, tex_same, tex_moved, newpal,
-            vf[F_COL].n, vf[F_LP].n, vf[F_MOD].n);
+    rt_logf("hubworld: family room + garage from db 10%s: level %u bytes (%d rooms, %u textures, %d same place, %d moved, "
+            "%d new palettes), collision %u, objects %u, models %u\n", closet ? " + closet from db 21" : "", vf[F_LEVEL].n,
+            NR, ntex, tex_same, tex_moved, newpal, vf[F_COL].n, vf[F_LP].n, vf[F_MOD].n);
     ok = 1;
 out:
     for (int i = 0; i < F_N; i++) { free(h[i]); free(d[i]); }
+    free(tl); free(tc); free(tr); free(NT);
     free(lv.d); free(cl.d); free(lp.d); free(md.d); free(raw);
     free(HA0); free(NA); free(NB); HA0 = NULL; NA = NB = NULL; HA = NULL; HB = NULL;
     free(tex.d); tex.d = NULL; tex.n = tex.cap = 0;
