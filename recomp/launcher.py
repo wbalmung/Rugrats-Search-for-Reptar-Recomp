@@ -236,7 +236,7 @@ SETTINGS = [
     ("Enhancements", "Minor Fixes", "game", "minor_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going "
      "without walking in place; the living-room armchair's front no longer flickers; the stair banister has no gap at its "
-     "top post and sits on the steps in every level; the bathroom ceiling in the house has no hall-coloured patch; the pulled-out kitchen drawer has a top (the floor no longer shows through it); the backyard flowers sit on the ground in Let There Be Light. Original: as on the disc."),
+     "top post and sits on the steps in every level; the bathroom ceiling in the house has no hall-coloured patch; the pulled-out kitchen drawer has a top (the floor no longer shows through it); the backyard flowers sit on the ground in Let There Be Light; the front room has the family portrait from Touchdown Tommy in every house level. Original: as on the disc."),
     ("Enhancements", "Hub World Enhancements", "game", "hub_world", 1, BOOL, OFF_ON,
      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
      "your disc); Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "

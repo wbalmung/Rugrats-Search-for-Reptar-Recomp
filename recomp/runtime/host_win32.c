@@ -1328,7 +1328,7 @@ static void ap_window(void) { resize_window(); }
 static void ap_fs(void) { if (want_fs != fullscreen) toggle_fullscreen(); opt.fullscreen = want_fs; }
 static void ap_title(void) { update_title(); }
 static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes; }   /* Renderer Fixes */
-static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.minor_fixes; }              /* Minor Fixes */
+static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.minor_fixes; }              /* Minor Fixes */
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
 static void show_res(int v, char *out, int n) {
     const char *tag = v == 9 ? "4K" : v == 6 ? "1440p" : v == 4 ? "~1080p" : NULL;   /* short: must fit the value box */
@@ -1465,9 +1465,9 @@ static MenuItem menu_items[] = {
       "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table. "
       "Applies when Cookie Race loads. Original: as on the disc.", T_ENH },
     { "Minor Fixes", MI_CHOICE, &opt.minor_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "minor_fixes", ap_minorfix,
-      "Fixed: characters the game moves turn to face where they go instead of walking in place; the "
-      "living-room armchair no longer flickers; the stair banister has no gap and sits on the steps; no beige "
-      "patch on the bathroom ceiling; the open kitchen drawer has a top; the backyard flowers sit on the ground. Original: as on the disc.", T_ENH },
+      "Fixed: characters the game moves turn instead of walking in place; no armchair flicker; banister "
+      "without gap, on the steps; no beige bathroom ceiling patch; kitchen drawer has a top; flowers on the "
+      "ground; family portrait in the front room. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
       "On: explore the family room and garage (from Chuckie's Glasses on your disc); Grandpa naps, DiDi "
       "washes up, Stu types; replay finished bonus stages; alphabet block back. Applies when the house "
@@ -2913,7 +2913,7 @@ static void load_config(void) {
     /* Minor Fixes (2026-12-02): Character Turning + Armchair Cushion; an ini from before has the two old keys */
     opt.minor_fixes = GetPrivateProfileIntA("game", "minor_fixes",
         GetPrivateProfileIntA("game", "npc_turn", 1, ini) && GetPrivateProfileIntA("game", "chair_cushion", 1, ini), ini) != 0;
-    opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.minor_fixes;
+    opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.minor_fixes;
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
     opt.first_person = GetPrivateProfileIntA("input", "first_person", 0, ini) != 0;
@@ -3032,7 +3032,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_GOLFFIXES"))) opt.golf_fixes = atoi(e) != 0;
-        if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.minor_fixes = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_MINORFIXES"))) opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.minor_fixes = atoi(e) != 0;
         if ((e = getenv("RUGRATS_NPCTURN"))) opt.npc_turn = atoi(e) != 0;      /* debug: one part alone */
         if ((e = getenv("RUGRATS_CIRCUSJUMP"))) opt.circus_jump = atoi(e) != 0;
         if ((e = getenv("RUGRATS_CUTSMOOTHOPT"))) opt.cut_smooth = atoi(e) != 0;
@@ -3041,6 +3041,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_BANISTER"))) opt.banister_cap = atoi(e) != 0;   /* debug: one part alone */
         if ((e = getenv("RUGRATS_DRAWERTOP"))) opt.drawer_top = atoi(e) != 0;   /* debug: one part alone */
         if ((e = getenv("RUGRATS_FLOWERS"))) opt.flower_fix = atoi(e) != 0;   /* debug: one part alone */
+        if ((e = getenv("RUGRATS_PORTRAIT"))) opt.portrait = atoi(e) != 0;   /* debug: one part alone */
         if ((e = getenv("RUGRATS_FANSTILL"))) opt.fan_still = atoi(e) != 0;     /* debug: one part alone */
         if ((e = getenv("RUGRATS_NIGHTFURN"))) opt.night_furn = atoi(e) != 0;
         if ((e = getenv("RUGRATS_HEDGELEAVES"))) opt.hedge_leaves = atoi(e) != 0;

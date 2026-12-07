@@ -7223,19 +7223,22 @@ static int arch_file_read(uint32_t lba, uint32_t size, uint32_t off, uint8_t *ou
     return 1;
 }
 static uint32_t arch_rd32(const uint8_t *p) { return (uint32_t)p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static void arch_load(int lg) {
-    arch_state = -1;
-    const uint32_t lba = mem_r32(0x800B2C40u + ARCH_FILE * 8), size = mem_r32(0x800B2C40u + ARCH_FILE * 8 + 4);
+/* one model record (bank id `id`) of a model bank file (file table id `file`) read from the user's disc into rec;
+   *len = its bytes, *index = its place in offset order (the game loader's +4). 1 = ok. Also used by the Family
+   Portrait below. Vertex count = low half of +0x10 (the high half counts the colour table). */
+static int mod_rec_load(uint32_t file, uint32_t id, uint8_t *rec, uint32_t max, uint32_t *len_out, uint32_t *index,
+                        const char *tag, int lg) {
+    const uint32_t lba = mem_r32(0x800B2C40u + file * 8), size = mem_r32(0x800B2C40u + file * 8 + 4);
     uint8_t hd[8];
     if (!size || !arch_file_read(lba, size, 0, hd, 8) || arch_rd32(hd) != 0xc0de0001u) {
-        rt_logf("arch: model bank not readable (file id %u, lba %u, size %u)\n", ARCH_FILE, lba, size); return;
+        rt_logf("%s: model bank not readable (file id %u, lba %u, size %u)\n", tag, file, lba, size); return 0;
     }
     const uint32_t n = arch_rd32(hd + 4);
-    if (n < 1 || n > 4096) return;
+    if (n < 1 || n > 4096) return 0;
     uint8_t *tab = malloc(n * 4);
-    if (!tab || !arch_file_read(lba, size, 8, tab, n * 4)) { free(tab); return; }
+    if (!tab || !arch_file_read(lba, size, 8, tab, n * 4)) { free(tab); return 0; }
     uint32_t off = 0xffffffffu, next = 0xffffffffu, idx = 0;
-    for (uint32_t i = 0; i < n; i++) { const uint32_t e = arch_rd32(tab + 4 * i); if ((e >> 21) == ARCH_ID) off = e & 0x1fffff; }
+    for (uint32_t i = 0; i < n; i++) { const uint32_t e = arch_rd32(tab + 4 * i); if ((e >> 21) == id) off = e & 0x1fffff; }
     if (off != 0xffffffffu)
         for (uint32_t i = 0; i < n; i++) {
             const uint32_t o = arch_rd32(tab + 4 * i) & 0x1fffff;
@@ -7244,16 +7247,20 @@ static void arch_load(int lg) {
         }
     free(tab);
     const uint32_t base = 8 + 4 * n;
-    if (off == 0xffffffffu) { rt_logf("arch: model %03x not in the bank\n", ARCH_ID); return; }
+    if (off == 0xffffffffu) { rt_logf("%s: model %03x not in the bank\n", tag, id); return 0; }
     if (next == 0xffffffffu) next = size - base;
     const uint32_t len = next - off;
-    if (len < 0x40 || len > ARCH_MAX || !arch_file_read(lba, size, base + off, arch_rec, len)) {
-        rt_logf("arch: model %03x record unusable (%u bytes)\n", ARCH_ID, len); return;
+    if (len < 0x40 || len > max || !arch_file_read(lba, size, base + off, rec, len)) {
+        rt_logf("%s: model %03x record unusable (%u bytes)\n", tag, id, len); return 0;
     }
-    const uint32_t nv = arch_rd32(arch_rec + 0x10), vo = arch_rd32(arch_rec + 0x14), fo = arch_rd32(arch_rec + 0x1c);
-    if (nv < 3 || nv > 64 || vo + nv * 8 > len || fo + 4 > len) { rt_logf("arch: model %03x layout unexpected\n", ARCH_ID); return; }
-    arch_len = len; arch_index = idx; arch_state = 1;
-    if (lg) rt_logf("arch: model %03x from the disc, %u bytes, %u vertices, bank index %u\n", ARCH_ID, len, nv, idx);
+    const uint32_t nv = arch_rd32(rec + 0x10) & 0xffff, vo = arch_rd32(rec + 0x14), fo = arch_rd32(rec + 0x1c);
+    if (nv < 3 || nv > 64 || vo + nv * 8 > len || fo + 4 > len) { rt_logf("%s: model %03x layout unexpected\n", tag, id); return 0; }
+    *len_out = len; *index = idx;
+    if (lg) rt_logf("%s: model %03x from the disc, %u bytes, %u vertices, bank index %u\n", tag, id, len, nv, idx);
+    return 1;
+}
+static void arch_load(int lg) {
+    arch_state = mod_rec_load(ARCH_FILE, ARCH_ID, arch_rec, ARCH_MAX, &arch_len, &arch_index, "arch", lg) ? 1 : -1;
 }
 /* write the model (pointers, night CLUTs) and the object to the RAM extension; 0 = can't (skip the arch) */
 static int arch_write(int lg) {
@@ -7298,11 +7305,204 @@ static int arch_write(int lg) {
     if (lg) rt_logf("arch: object at %08x, model at %08x\n", ARCH_OBJ, ARCH_MESH);
     return 1;
 }
+/* ---- Family Portrait (part of Minor Fixes, 2026-12-06, user) -----------------------------------------------------
+   The long family portrait (the family's faces on dark blue, in a brown frame) on the front room's east wall, left
+   of the front door, is object 569 = DB21MOD.BIN (file id 263) model 0x37c: 16
+   vertices, a brown frame (16 gouraud triangles, 8-colour table) and the picture (6 textured triangles, three 32 x 32
+   panels on texture page 0x32: u 0x60 / 0x80 / 0xa0, v 0xa0..0xbf, CLUTs 4bde / 479e / 47de). Only Touchdown Tommy
+   (db 21) and No More Cookies (db 20) spawn it (28660,-1504,-3047, room 16, turned to face -x: matrix rows
+   (0,0,1) (0,1,0) (-1,0,0)); the hub and the other house levels have the same room box and the same bare wall.
+   Here, in db 1 / 10 / 12 / 13 / 18 / 22: the record is read once from the user's disc, the picture (DB21A.RAW,
+   file id 520: sheet halfwords x 152..175, rows 160..191) and its 3 palettes (x 480, rows 47 / 30 / 31) too. Per
+   level the three panels and palettes go to VRAM spots (port_lv[]) that are zero in that level's sheet file and
+   live VRAM and that no room texture entry or model face of the level's LEVEL / MOD files touches (checked offline,
+   2026-12-06; the hub's also clear of the No More Cookies bowl, hubrooms.c), the faces' texture page / CLUT / uv
+   are moved there, and the object is drawn after the front room the way the kitchen arch is (room found by its box,
+   x 13312..28672, z -10240..-1024: room 16, multiplayer golf's room 2). Let There Be Light (power out) gets the
+   palettes and frame colours in that level's own night tone (port_dark). The VRAM spots are checked every draw and
+   written again when they do not hold the picture (level load, state load). Debug: RUGRATS_PORTRAIT=0/1 (host_win32.c)
+   sets this part alone; RUGRATS_PORTRAITLOG=1 logs the load and the first draws. */
+#define PORT_OBJ   0x807FF900u
+#define PORT_MESH  0x807FFA00u
+#define PORT_MAX   0x400u
+#define PORT_MODF  263u          /* DATA/DB21/DB21MOD.BIN */
+#define PORT_RAWF  520u          /* DATA/DB21/DB21A.RAW (576 x 256 halfwords, VRAM 0,256) */
+#define PORT_ID    0x37cu
+static const int32_t port_pos[3] = { 28660, -1504, -3047 };
+static const uint16_t port_src_clut[3] = { 0x4bde, 0x479e, 0x47de };
+static const struct { uint8_t db; uint16_t blk[3][2], pal[3][2]; } port_lv[] = {   /* panel u 0x60/0x80/0xa0; palettes as port_src_clut */
+    {  1, { { 512, 444 }, { 520, 444 }, { 512, 476 } }, { { 528, 479 }, { 544, 479 }, { 528, 478 } } },
+    { 10, { { 512, 266 }, { 520, 266 }, { 520, 298 } }, { { 528, 256 }, { 528, 257 }, { 528, 258 } } },
+    { 12, { { 512, 448 }, { 416, 256 }, { 416, 288 } }, { { 512, 304 }, { 512, 305 }, { 512, 306 } } },
+    { 13, { { 536, 320 }, { 536, 352 }, { 544, 256 } }, { { 560, 256 }, { 560, 257 }, { 560, 258 } } },
+    { 18, { { 512, 293 }, { 520, 293 }, { 528, 256 } }, { { 528, 288 }, { 528, 289 }, { 528, 290 } } },
+    { 22, { { 512, 256 }, { 512, 288 }, { 512, 320 } }, { { 528, 256 }, { 544, 256 }, { 560, 256 } } },
+};
+static uint8_t port_rec[PORT_MAX];
+static uint32_t port_len, port_index;
+static uint16_t port_px[3][32 * 8], port_pal[3][16];   /* the panels (8 halfwords x 32 rows each) and palettes */
+static int port_state;           /* 0 = not loaded yet, 1 = loaded, -1 = failed (never retried) */
+static int port_lg = -1;
+static void port_load(void) {
+    port_state = -1;
+    if (!mod_rec_load(PORT_MODF, PORT_ID, port_rec, PORT_MAX, &port_len, &port_index, "portrait", port_lg)) return;
+    const uint32_t lba = mem_r32(0x800B2C40u + PORT_RAWF * 8), size = mem_r32(0x800B2C40u + PORT_RAWF * 8 + 4);
+    if (size != 576u * 256u * 2u) { rt_logf("portrait: sheet file %u has %u bytes\n", PORT_RAWF, size); return; }
+    uint8_t row[48];
+    for (int y = 0; y < 32; y++) {
+        if (!arch_file_read(lba, size, ((160u + (uint32_t)y) * 576u + 152u) * 2u, row, 48)) return;
+        for (int p = 0; p < 3; p++)
+            for (int x = 0; x < 8; x++) port_px[p][y * 8 + x] = (uint16_t)(row[(p * 8 + x) * 2] | row[(p * 8 + x) * 2 + 1] << 8);
+    }
+    for (int k = 0; k < 3; k++) {
+        const uint32_t px = (port_src_clut[k] & 0x3fu) * 16u, py = ((port_src_clut[k] >> 6) & 0x1ffu) - 256u;
+        if (!arch_file_read(lba, size, (py * 576u + px) * 2u, row, 32)) return;
+        for (int i = 0; i < 16; i++) port_pal[k][i] = (uint16_t)(row[2 * i] | row[2 * i + 1] << 8);
+    }
+    port_state = 1;
+}
+/* Let There Be Light: the tone of db 12's own night palettes (its wall band etc. against the hub's day ones: (30,30,19)
+   -> (3,0,11), (17,22,9) -> (2,0,5), (27,16,14) -> (3,0,8)): red / 10, green almost gone, blue from the brightness.
+   Darker and bluer than night_px (the furniture fix), so the picture sits in the dark like the walls around it. */
+static uint32_t port_dark(uint32_t r, uint32_t g, uint32_t b, uint32_t max) {
+    uint32_t nr = (r * 10 + 50) / 100, ng = (g * 3 + 50) / 100, nb = ((r + g + b) * 14 + 50) / 100;
+    if (nb > max) nb = max;
+    if (!(nr | ng | nb)) nb = 1;
+    return nr | ng << 8 | nb << 16;
+}
+static uint16_t port_night_px(uint16_t c) {
+    if (!(c & 0x7fff)) return c;
+    const uint32_t v = port_dark(c & 31, (c >> 5) & 31, (c >> 10) & 31, 31);
+    return (uint16_t)((c & 0x8000) | (v & 31) | ((v >> 8) & 31) << 5 | ((v >> 16) & 31) << 10);
+}
+static uint32_t port_night_col(uint32_t c) { return (c & 0xff000000u) | port_dark(c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff, 255); }
+static int port_level(int db) {
+    for (size_t i = 0; i < sizeof port_lv / sizeof port_lv[0]; i++) if (port_lv[i].db == db) return (int)i;
+    return -1;
+}
+/* the picture in VRAM at this level's spots (night tone in db 12); write = 1 puts it there, 0 only compares */
+static int port_vram(int li, int write) {
+    const int night = port_lv[li].db == 12;
+    uint16_t pal[16];
+    int same = 1;
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 16; i++) pal[i] = night ? port_night_px(port_pal[k][i]) : port_pal[k][i];
+        const int x = port_lv[li].pal[k][0], y = port_lv[li].pal[k][1];
+        for (int i = 0; i < 16 && same; i++) same = gpu_px_get(x + i, y) == pal[i];
+        if (write) gpu_vram_patch(x, y, 16, 1, pal);
+        const int bx = port_lv[li].blk[k][0], by = port_lv[li].blk[k][1];
+        for (int j = 0; j < 32 && same; j++)
+            for (int i = 0; i < 8 && same; i++) same = gpu_px_get(bx + i, by + j) == port_px[k][j * 8 + i];
+        if (write) gpu_vram_patch(bx, by, 8, 32, port_px[k]);
+    }
+    return same;
+}
+/* the model (pointers, moved texture coordinates, night colours) and the object, written to the RAM extension */
+static int port_write(int li) {
+    uint8_t m[PORT_MAX];
+    memcpy(m, port_rec, port_len);
+    uint32_t w;
+    w = 1; memcpy(m, &w, 4);
+    w = port_index; memcpy(m + 4, &w, 4);
+    const uint32_t fo = arch_rd32(m + 0x1c), co = arch_rd32(m + 0x18), nc = arch_rd32(m + 0x10) >> 16;
+    if (co == fo) { w = 0; memcpy(m + 0x18, &w, 4); }
+    else {
+        if (co + nc * 4 > port_len) return 0;
+        if (port_lv[li].db == 12)
+            for (uint32_t i = 0; i < nc; i++) { w = port_night_col(arch_rd32(m + co + 4 * i)); memcpy(m + co + 4 * i, &w, 4); }
+        w = PORT_MESH + co; memcpy(m + 0x18, &w, 4);
+    }
+    for (int k = 0xc; k <= 0x1c; k += 8) { w = PORT_MESH + arch_rd32(m + k); memcpy(m + k, &w, 4); }
+    uint32_t a = fo;
+    int moved = 0;
+    for (int g = 0; g < 16 && a + 4 <= port_len; g++) {
+        const uint32_t hd = arch_rd32(m + a), type = hd & 0xffff, cnt = hd >> 16;
+        a += 4;
+        if (type == 0xff || !cnt) break;
+        const uint32_t st = (type == 0x34 || type == 0x24 || type == 0x3c || type == 0x2c) ? 0x18 :
+                            (type == 0x30 || type == 0x20 || type == 0x28 || type == 0x38) ? 0xc : 0;
+        if (!st || a + cnt * st > port_len) { rt_logf("portrait: face group type %x unknown\n", type); return 0; }
+        for (uint32_t k = 0; k < cnt; k++, a += st) {
+            if (st != 0x18) continue;
+            uint8_t *t = m + a + 0xc;             /* u0 v0 clut u1 v1 tpage u2 v2 (u3 v3) */
+            const int nuv = (type == 0x3c || type == 0x2c) ? 4 : 3;
+            static const int uo[4] = { 0, 4, 8, 10 };
+            int pk = -1, umin = 255;
+            for (int i = 0; i < nuv; i++) if (t[uo[i]] < umin) umin = t[uo[i]];
+            const uint16_t c = (uint16_t)(t[2] | t[3] << 8), tp = (uint16_t)(t[6] | t[7] << 8);
+            if ((tp & 0x1ff) != 0x32 || umin < 0x60 || umin > 0xbf) { rt_logf("portrait: face texture %04x u %02x unexpected\n", tp, umin); return 0; }
+            pk = (umin - 0x60) / 32;
+            int ck = -1;
+            for (int i = 0; i < 3; i++) if (port_src_clut[i] == c) ck = i;
+            if (ck < 0) { rt_logf("portrait: face clut %04x unexpected\n", c); return 0; }
+            const int bx = port_lv[li].blk[pk][0], by = port_lv[li].blk[pk][1];
+            for (int i = 0; i < nuv; i++) {
+                const int du = t[uo[i]] - (0x60 + 32 * pk), dv = t[uo[i] + 1] - 0xa0;
+                if (du < 0 || du > 31 || dv < 0 || dv > 31) { rt_logf("portrait: face uv %02x %02x off its panel\n", t[uo[i]], t[uo[i] + 1]); return 0; }
+                t[uo[i]] = (uint8_t)((bx & 63) * 4 + du);
+                t[uo[i] + 1] = (uint8_t)((by & 255) + dv);
+            }
+            const uint16_t ntp = (uint16_t)((tp & ~0x1fu) | (unsigned)(bx >> 6) | (unsigned)(by >> 8) << 4);
+            const uint16_t nclut = (uint16_t)(port_lv[li].pal[ck][1] << 6 | port_lv[li].pal[ck][0] >> 4);
+            t[6] = (uint8_t)ntp; t[7] = (uint8_t)(ntp >> 8);
+            t[2] = (uint8_t)nclut; t[3] = (uint8_t)(nclut >> 8);
+            moved++;
+        }
+    }
+    for (uint32_t i = 0; i < port_len; i++) mem_w8(PORT_MESH + i, m[i]);
+    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(PORT_OBJ + i, 0);
+    mem_w16(PORT_OBJ + 0x08, 0x1000); mem_w16(PORT_OBJ + 0x0c, 0x1000); mem_w16(PORT_OBJ + 0x10, 0xf000);   /* TT's object 569 */
+    for (int i = 0; i < 3; i++) mem_w32(PORT_OBJ + 0x18 + 4u * i, (uint32_t)port_pos[i]);
+    mem_w32(PORT_OBJ + 0x40, 0x80031b84u);
+    mem_w32(PORT_OBJ + 0x88, PORT_MESH);
+    mem_w16(PORT_OBJ + 0x96, 569);
+    mem_w32(PORT_OBJ + 0xfc, 0x504f5200u | port_lv[li].db);   /* ours, for this db ("POR" + db) */
+    if (port_lg) rt_logf("portrait: db %d model at %08x, %d textured faces moved\n", port_lv[li].db, PORT_MESH, moved);
+    return moved > 0;
+}
+static int port_room(uint32_t room) {   /* the front room: by its box (room record +0x10 min x, +0x18 min z, +0x20 max x, +0x28 max z) */
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || room >= n || n > 128) return 0;
+    const uint32_t r = tbl + room * 0x70u;
+    return (int32_t)mem_r32(r + 0x10) == 13312 && (int32_t)mem_r32(r + 0x18) == -10240 &&
+           (int32_t)mem_r32(r + 0x20) == 28672 && (int32_t)mem_r32(r + 0x28) == -1024;
+}
+/* called with the room draw's arguments; 1 = the object should be drawn after this room */
+static int port_want(uint32_t room) {
+    if (port_lg < 0) port_lg = getenv("RUGRATS_PORTRAITLOG") != NULL;
+    if (!opt.portrait) return 0;
+    const int li = port_level((int32_t)mem_r32(0x800C5678u));
+    if (li < 0 || !port_room(room)) return 0;
+    if (port_state == 0) port_load();
+    if (port_state != 1) return 0;
+    if (mem_r32(PORT_OBJ + 0xfc) != (0x504f5200u | port_lv[li].db) || mem_r32(PORT_OBJ + 0x88) != PORT_MESH ||
+        mem_r32(PORT_OBJ + 0x40) != 0x80031b84u || mem_r32(PORT_MESH) != 1)
+        if (!port_write(li)) { port_state = -1; return 0; }
+    if (!port_vram(li, 0)) {
+        port_vram(li, 1);
+        if (port_lg) rt_logf("portrait: picture written to VRAM for db %d\n", port_lv[li].db);
+    }
+    return 1;
+}
+
 void f_80033818(void);
 void f_80031b84(void);
 int rt_hook_80033818(void) {
     static int in, lg = -1, run = -1, ok, draws;
-    if (in || cpu.r[4] != ARCH_ROOM || !opt.light_fixes || !opt.kitchen_arch || (int32_t)mem_r32(0x800C5678u) != 12)
+    if (in) return 0;
+    if (port_want(cpu.r[4])) {
+        static int pdraws;
+        const uint32_t cam = cpu.r[5], rect = cpu.r[6];
+        mem_w8(PORT_OBJ + 0x3b, (uint8_t)cpu.r[4]);      /* its room */
+        in = 1;
+        f_80033818();                                    /* the front room as the game draws it */
+        cpu.r[4] = PORT_OBJ; cpu.r[5] = cam; cpu.r[6] = rect;
+        f_80031b84();                                    /* + the portrait, like one of the room's objects */
+        in = 0;
+        if (port_lg && pdraws < 3) { pdraws++; rt_logf("portrait: drawn with the front room (frame stamp %08x)\n", mem_r32(PORT_OBJ + 0x60)); }
+        return 1;
+    }
+    if (cpu.r[4] != ARCH_ROOM || !opt.light_fixes || !opt.kitchen_arch || (int32_t)mem_r32(0x800C5678u) != 12)
         return 0;
     if (lg < 0) lg = getenv("RUGRATS_ARCHLOG") != NULL;
     if (mem_r8(0x800E00C0u) == 44) return 0;           /* power back on (ending cutscene's lit kitchen) */

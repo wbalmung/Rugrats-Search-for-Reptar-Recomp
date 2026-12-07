@@ -986,8 +986,8 @@ anims resume at that speed, so the walk plays at 2x until the player stops (same
 first walking frame where neither layer (`obj+0xa8`, `obj+0xb4`) plays 0x27/0x32.
 
 Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_MINORFIXES`; an ini
-from before has `npc_turn` / `chair_cushion`, read once as the default) is six small fixes in one row: Character
-Turning, Armchair Cushion, Banister, Bathroom Ceiling, Drawer Top and Flower Height (all below).
+from before has `npc_turn` / `chair_cushion`, read once as the default) is seven small fixes in one row: Character
+Turning, Armchair Cushion, Banister, Bathroom Ceiling, Drawer Top, Flower Height and Family Portrait (all below).
 
 Golf Jumping (part of Minigolf Fixes, `[game] golf_fixes`; `RUGRATS_GOLFJUMP=0/1` alone,
 `RUGRATS_GOLFJUMPLOG=1` logs each granted jump; 2026-12-05): Cross jumps in the golf holes (db 23..31) like in every other
@@ -1262,6 +1262,20 @@ backyard flowers are prop id 29. The hub places them at y 1074, Egg Hunt at 1074
 Be Light (and the unused db 19) at y 670 / 728, 404 too high (negative y is up), so the stems end in mid-air (also on a
 console). Fixed flowers below y 1000 are lowered by 404 (stateless-safe: the changed objects are remembered and put back
 when the option is turned off). Takes effect at once.
+
+Family Portrait (part of Minor Fixes, 2026-12-06; `runtime/hooks.c` `port_*`; debug `RUGRATS_PORTRAIT=0/1` alone,
+`RUGRATS_PORTRAITLOG=1`): the long family portrait on the front room's east wall, left of the front door, is object 569
+(DB21MOD.BIN model 0x37c: a brown frame and a picture of three 32 x 32 panels with three palettes). Only Touchdown Tommy
+and No More Cookies spawn it; the hub, Chuckie's Glasses, Let There Be Light, Cookie Race, db 18 and multiplayer golf have
+the same room and a bare wall. In those levels the model is read once from the player's disc (and the picture and
+palettes from DB21A.RAW) and drawn right after the front room (room draw `80033818`, room found by its box), like the
+kitchen arch. Its panels and palettes are written to VRAM spots per level (`port_lv[]`) that are zero in that level's
+sheet and in live VRAM and that no room texture entry or model face of the level uses (checked offline from the disc's
+LEVEL / MOD / RAW files and save states); the faces' texture page, CLUT and uv are moved there, and the spots are checked
+every time the portrait is drawn and written again if needed (level load, state load). In Let There Be Light the colours
+get that level's own night tone (`port_dark`: red / 10, green gone, blue from the brightness, fitted to its night wall
+palettes). Mirrorland (the house upside down) and Be Bad are left out. Multiplayer golf could not be entered for a
+check (entering db 22 from the hub runs out of memory in a test); it uses the same code with its own spots.
 
 Drawer Top (part of Minor Fixes, 2026-12-03; `runtime/hooks.c` `drawer_top`, from the object draw hooks; debug
 `RUGRATS_DRAWERTOP=0/1` alone): the pulled-out kitchen drawer (a box: corners +-544, +-131, +-579, front at z +579;
