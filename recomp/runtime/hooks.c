@@ -1214,6 +1214,15 @@ static void objlist_dump(void) {
 }
 void hooks_level_vblank(void) {
     objlist_dump();
+    {   /* debug: RUGRATS_LSELSEQ=<frame>:<db>,<frame>:<db>... = Level Select requests at those frames (hooks_frame) */
+        static const char *seq; static int init;
+        if (!init) { init = 1; seq = getenv("RUGRATS_LSELSEQ"); }
+        unsigned f; int db, n;
+        if (seq && sscanf(seq, "%u:%d%n", &f, &db, &n) == 2 && hooks_frame() >= f) {
+            hooks_level_request(db);
+            seq += n; if (*seq == ',') seq++; else seq = NULL;
+        }
+    }
     if (!level_exit_at || hooks_frame() < level_exit_at) return;
     level_exit_at = 0;
     if (level_want == 19) bebad_restore();
@@ -1488,7 +1497,10 @@ int rt_hook_80064a34(void) {
     f_80064a34();                                    /* the original, with the PS1's minimum frame step */
     inside = 0;
     mem_w32(tp, t);
-    if (log) rt_logf("probe: vbl %u mode %u ra %08x ticks %u->10 result %u\n", hooks_frame(), mode, ra, t, cpu.r[2]);
+    if (log) rt_logf("probe: vbl %u mode %u ra %08x ticks %u->10 result %u pos %d %d %d hit %d %d %d n %d %d %d\n", hooks_frame(), mode, ra, t,
+                     cpu.r[2], (int32_t)mem_r32(PROBE_PLAYER + 0x18), (int32_t)mem_r32(PROBE_PLAYER + 0x1c), (int32_t)mem_r32(PROBE_PLAYER + 0x20),
+                     (int32_t)mem_r32(PROBE_PLAYER + 0x104), (int32_t)mem_r32(PROBE_PLAYER + 0x108), (int32_t)mem_r32(PROBE_PLAYER + 0x10c),
+                     (int32_t)mem_r32(PROBE_PLAYER + 0x114), (int32_t)mem_r32(PROBE_PLAYER + 0x118), (int32_t)mem_r32(PROBE_PLAYER + 0x11c));
     return 1;
 }
 
@@ -2055,6 +2067,14 @@ static int fp_head(double out[3]) {
     }
     if (n < 3) return 0;
     const double rad = mem_r16(RCAM_PLAYER + 0x15c) == 9 ? 800 : 300;   /* 9 = Reptar (big, leans) */
+    {   /* stale skeleton (user 2026-12-08: after Level Select from the Training Level back to the hub the view stayed
+           in another room). The world joints are written when the player is drawn; after a level change they still
+           hold the old level's spot, the eye goes there, the player's room is not drawn from there and they never
+           update. Root joint far from the player's position (+0x18 / +0x20): -1, fp_update puts the eye over the
+           position instead until a draw brings the joints back. */
+        const double dx = j[0][0] - (int32_t)mem_r32(RCAM_PLAYER + 0x18), dz = j[0][2] - (int32_t)mem_r32(RCAM_PLAYER + 0x20);
+        if (dx * dx + dz * dz > (rad + 700) * (rad + 700)) return -1;
+    }
     int best = -1;
     for (int k = 1; k < n; k++) {
         const double dx = j[k][0] - j[0][0], dz = j[k][2] - j[0][2];
@@ -2067,6 +2087,263 @@ static int fp_head(double out[3]) {
     if (dy > 4000) return 0;
     fp_dy = dy;
     for (int a = 0; a < 3; a++) out[a] = j[fp_headj][a];
+    return 1;
+}
+/* The body follows the view (user 2026-12-08): standing still, the player faces fp_yaw, so the right stick turns the
+   character and a throw goes where the camera looks. Facing = int16 player+0x24 (4096 = full turn; yaw = 90 deg - a,
+   as R1 reads it; the game copies it to +0x2c and keeps it). Only standing (state player+0x18d == 0, also while
+   holding a toy) with no direction held (walking, the game turns the body toward the motion, which is camera
+   relative anyway). Checked: Cookie Race block save, view turned to -149 deg, Triangle -> block lands toward -144 deg
+   (without: along the old facing, -13 deg). RUGRATS_FPTURN=0 = off (the old view-only turning), RUGRATS_FPTURNLOG=1. */
+static void fp_face(void) {
+    static int on = -1, lg = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPTURN"); on = e ? atoi(e) != 0 : 1; }
+    if (lg < 0) lg = getenv("RUGRATS_FPTURNLOG") != NULL;
+    if (!on) return;
+    float lx = 0, ly = 0;
+    host_lstick(&lx, &ly);
+    const int dirs = (~host_pad_buttons(0)) & 0xF0;
+    const int st = mem_r8(RCAM_PLAYER + 0x18d);
+    const int a = (int)lround((1.5707963267948966 - fp_yaw) * (4096.0 / 6.283185307179586)) & 0xFFF;
+    if (lg) rt_logf("fpturn f%u st %d dirs %x stick %.2f %.2f face %d -> %d (+2c %d)\n", hooks_frame(), st, dirs, lx, ly,
+                    mem_r16(RCAM_PLAYER + 0x24), a, mem_r16(RCAM_PLAYER + 0x2c));
+    if (st != 0 || dirs || lx * lx + ly * ly > 0.04f) return;   /* 0 = standing (also holding a toy); not climbing etc. */
+    mem_w16(RCAM_PLAYER + 0x24, (uint16_t)a);
+}
+/* Carried toy in first person (user 2026-12-08: holding forward with a toy, Tommy got stuck and jittered in the
+   living room). The held object (player+0x1f0) is put in the player's hand once per frame by 8005ff88(player, 1)
+   (hand joint 15 + the offset at player+0x1f8 turned by the facing), and the game calls that only from the player's
+   draw 8003205c (ra 800323b0), after the draw's visibility test 8004a5dc. With the eye inside the head that test
+   fails, so the toy stayed where first person began; the carry collision then held Tommy against it.
+   Here it is called each first-person frame while something is held (calling it again after the draw writes the
+   same spot). RUGRATS_FPCARRY=0 = off. */
+void f_8005ff88(void);
+static void fp_carry(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPCARRY"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || !mem_r32(RCAM_PLAYER + 0x1f0)) return;
+    uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    cpu.r[29] = (save[29] - 0x100u) & ~7u;
+    cpu.r[4] = RCAM_PLAYER; cpu.r[5] = 1;
+    cpu.r[31] = 0x800323b0u;
+    f_8005ff88();
+    memcpy(cpu.r, save, sizeof save);
+    cpu.hi = hi; cpu.lo = lo;
+}
+/* Held toy in the view's corner (user 2026-12-08). In first person the toy in the hand is not drawn (the game draws
+   it from the player's draw 8003205c, culled with the eye inside the head) and would sit below the view anyway.
+   - Corner: right after the player's draw (rt_hook_8003205c, same camera / clip rect a1 / a2) the toy is drawn once
+     more by its own draw (obj+0x40: 80031b84 or 8003205c) with its position and rotation swapped for a pose fixed to
+     the camera: centre at screen (VM_SX, VM_SY) of the 160 x 120 half view (GTE units; the 16:9 squeeze is divided out), depth z = H * radius / VM_PIX (model
+     radius = model+8, so every toy shows about as big), turned VM_SPIN about the view's up axis and VM_TILT toward
+     the eye; then put back (gameplay keeps the hand position, fp_carry). Drawn like the lights-off panel: no
+     hi-res depth and SZ / 4 in the ordering table, so walls in front of the toy never cut it, and z >= H keeps it
+     out of the near cull. The game's own draws of the held toy are skipped while it is shown (fp_vm_hidden).
+   - Throw: Triangle while standing with a toy (walking, the game ignores it) turns the body to the view (player+0x24 / +0x2c) every frame until the toy
+     leaves the hand, so the game's throw goes straight along the camera's heading; meanwhile the corner pose
+     lifts toward the middle (wind-up, VM_WIND s).
+   - Flight: when the toy leaves the hand its draws are moved from where the corner pose last showed it onto its
+     real path over VM_FLY s (offset eased out, rotation slerped), so it leaves the view and lands on the floor
+     where the game puts it. RUGRATS_FPHELD=0 = off (the old hidden toy), RUGRATS_FPHELDLOG=1 logs. */
+void f_80031b84(void);
+void f_8003205c(void);
+#define VM_SX    125.0
+#define VM_SY     85.0
+#define VM_PIX    80.0   /* was 62 (user 2026-12-08: the train looked small) */
+#define VM_FRONT   5.0   /* a toy's front points this many degrees right of straight ahead (offsets the corner's perspective) */
+#define VM_FSX   100.0   /* long toys (with a front) sit a little further in: the near end would leave the screen */
+#define VM_FSY    68.0
+#define VM_PICK   0.35   /* pickup ease into the corner, s */
+#define VM_SPIN  -35.0
+#define VM_TILT   18.0
+#define VM_WIND   0.42   /* the game lets go about 0.45 s after Triangle */
+#define VM_FLY    0.35
+static int vm_on = -1, vm_lg;
+static int vm_draw;                        /* 1 = our corner draw is running, 2 = a moved flight draw */
+static uint32_t vm_obj;                    /* toy shown in the corner (0 = none) */
+static uint32_t vm_seen;                   /* hooks_frame of its last corner draw */
+static double vm_pos[3], vm_rot[9];        /* pose it was last drawn at */
+static int vm_throw; static double vm_throw_t, vm_wind;
+static double vm_pick_t = 99;              /* seconds since the toy was picked up (corner ease-in) */
+static uint32_t vm_fly; static double vm_fly_t, vm_fly_off[3], vm_fly_rot[9]; static int vm_fly_new;
+static int32_t vm_save_pos[3]; static int16_t vm_save_rot[9]; static uint32_t vm_save_flags;
+static void cam_rows(const double eye[3], const double tgt[3], double R[9]) {   /* fc_matrix's rows (right, down, forward) */
+    double f[3] = { tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2] };
+    const double fl = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    for (int a = 0; a < 3; a++) f[a] /= fl;
+    double r0[3] = { f[2], 0, -f[0] }, r1[3] = { -f[0] * f[1], f[0] * f[0] + f[2] * f[2], -f[1] * f[2] };
+    double r2[3] = { r0[1] * r1[2] - r0[2] * r1[1], r0[2] * r1[0] - r0[0] * r1[2], r0[0] * r1[1] - r0[1] * r1[0] };
+    double q0[3] = { r1[1] * r2[2] - r1[2] * r2[1], r1[2] * r2[0] - r1[0] * r2[2], r1[0] * r2[1] - r1[1] * r2[0] };
+    double *rows[3] = { q0, r1, r2 };
+    for (int i = 0; i < 3; i++) {
+        const double l = sqrt(rows[i][0] * rows[i][0] + rows[i][1] * rows[i][1] + rows[i][2] * rows[i][2]);
+        for (int j = 0; j < 3; j++) R[i * 3 + j] = rows[i][j] / l;
+    }
+}
+static void m_quat(const double m[9], double q[4]) {   /* rotation matrix -> quaternion (w, x, y, z) */
+    const double t = m[0] + m[4] + m[8];
+    if (t > 0) { double s = sqrt(t + 1) * 2; q[0] = s / 4; q[1] = (m[7] - m[5]) / s; q[2] = (m[2] - m[6]) / s; q[3] = (m[3] - m[1]) / s; }
+    else if (m[0] > m[4] && m[0] > m[8]) { double s = sqrt(1 + m[0] - m[4] - m[8]) * 2; q[0] = (m[7] - m[5]) / s; q[1] = s / 4; q[2] = (m[1] + m[3]) / s; q[3] = (m[2] + m[6]) / s; }
+    else if (m[4] > m[8]) { double s = sqrt(1 + m[4] - m[0] - m[8]) * 2; q[0] = (m[2] - m[6]) / s; q[1] = (m[1] + m[3]) / s; q[2] = s / 4; q[3] = (m[5] + m[7]) / s; }
+    else { double s = sqrt(1 + m[8] - m[0] - m[4]) * 2; q[0] = (m[3] - m[1]) / s; q[1] = (m[2] + m[6]) / s; q[2] = (m[5] + m[7]) / s; q[3] = s / 4; }
+}
+static void quat_m(const double q[4], double m[9]) {
+    const double w = q[0], x = q[1], y = q[2], z = q[3];
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - z * w);     m[2] = 2 * (x * z + y * w);
+    m[3] = 2 * (x * y + z * w);     m[4] = 1 - 2 * (x * x + z * z); m[5] = 2 * (y * z - x * w);
+    m[6] = 2 * (x * z - y * w);     m[7] = 2 * (y * z + x * w);     m[8] = 1 - 2 * (x * x + y * y);
+}
+static void vm_put(uint32_t o, const double p[3], const double r[9]) {   /* save the toy's pose, write ours */
+    vm_save_flags = mem_r32(o);
+    for (int a = 0; a < 3; a++) vm_save_pos[a] = (int32_t)mem_r32(o + 0x18 + 4u * a);
+    for (int k = 0; k < 9; k++) vm_save_rot[k] = (int16_t)mem_r16(o + 4 + 2u * k);
+    mem_w32(o, vm_save_flags & ~0x20u);   /* 0x20 = draw from the angles at +0x24: use our matrix */
+    for (int a = 0; a < 3; a++) mem_w32(o + 0x18 + 4u * a, (uint32_t)(int32_t)lround(p[a]));
+    for (int k = 0; k < 9; k++) { double v = r[k] * 4096.0; if (v > 32767) v = 32767; if (v < -32768) v = -32768; mem_w16(o + 4 + 2u * k, (uint16_t)(int16_t)lround(v)); }
+}
+static void vm_restore(uint32_t o) {
+    mem_w32(o, (mem_r32(o) & ~0x20u) | (vm_save_flags & 0x20u));
+    for (int a = 0; a < 3; a++) mem_w32(o + 0x18 + 4u * a, (uint32_t)vm_save_pos[a]);
+    for (int k = 0; k < 9; k++) mem_w16(o + 4 + 2u * k, (uint16_t)vm_save_rot[k]);
+}
+/* once per game frame (fp_update): throw facing, wind-up, start of the flight */
+static void fp_vm_tick(double dt) {
+    if (vm_on < 0) { const char *e = getenv("RUGRATS_FPHELD"); vm_on = e ? atoi(e) != 0 : 1; vm_lg = getenv("RUGRATS_FPHELDLOG") != NULL; }
+    const uint32_t held = mem_r32(RCAM_PLAYER + 0x1f0);
+    static int tri_prev = 1;
+    const int tri = !(host_pad_buttons(0) & 0x1000);
+    const int st = mem_r8(RCAM_PLAYER + 0x18d);   /* Triangle throws only standing (walking: the game ignores it) */
+    if (vm_on && held && tri && !tri_prev && !vm_throw && st == 0) { vm_throw = 1; vm_throw_t = 0; if (vm_lg) rt_logf("fpheld f%u throw starts, obj %08x\n", hooks_frame(), held); }
+    tri_prev = tri;
+    if (vm_throw) {
+        vm_throw_t += dt;
+        if (!held || vm_throw_t > 0.8 || st != 0) vm_throw = 0;
+        else {   /* straight along the view */
+            const uint16_t a = (uint16_t)((int)lround((1.5707963267948966 - fp_yaw) * (4096.0 / 6.283185307179586)) & 0xFFF);
+            mem_w16(RCAM_PLAYER + 0x24, a); mem_w16(RCAM_PLAYER + 0x2c, a);
+        }
+    }
+    vm_wind = vm_throw ? (vm_throw_t >= VM_WIND ? 1 : vm_throw_t / VM_WIND) : 0;
+    vm_wind = vm_wind * vm_wind * (3 - 2 * vm_wind);
+    if (vm_obj && held != vm_obj && hooks_frame() - vm_seen <= 4u && !held) {   /* left the hand: fly from the corner */
+        vm_fly = vm_obj; vm_fly_t = 0; vm_fly_new = 1;
+        memcpy(vm_fly_rot, vm_rot, sizeof vm_fly_rot);
+        if (vm_lg) rt_logf("fpheld f%u released %08x at %d %d %d, corner pose %.0f %.0f %.0f\n", hooks_frame(), vm_obj,
+                           (int32_t)mem_r32(vm_obj + 0x18), (int32_t)mem_r32(vm_obj + 0x1c), (int32_t)mem_r32(vm_obj + 0x20), vm_pos[0], vm_pos[1], vm_pos[2]);
+    } else if (vm_fly) {
+        vm_fly_t += dt;
+        if (vm_fly_t >= VM_FLY || mem_r32(RCAM_PLAYER + 0x1f0) == vm_fly) vm_fly = 0;
+    }
+    const uint32_t nobj = vm_on && fp_on ? held : 0;
+    if (nobj && nobj != vm_obj) vm_pick_t = 0;   /* picked up: ease into the corner */
+    else vm_pick_t += dt;
+    vm_obj = nobj;
+}
+/* the game's own draw of the toy shown in the corner: skipped */
+static int fp_vm_hidden(uint32_t o) {
+    return !vm_draw && vm_obj && o == vm_obj && fp_run && mem_r32(RCAM_PLAYER + 0x1f0) == o;
+}
+/* after the player's draw: the corner pose */
+static void fp_vm_draw(uint32_t a1, uint32_t a2) {
+    const uint32_t o = vm_obj;
+    if (!o || !fp_run || mem_r32(RCAM_PLAYER + 0x1f0) != o || vm_draw) return;
+    const uint32_t fn = mem_r32(o + 0x40), model = mem_r32(o + 0x88);
+    if ((fn != 0x80031b84u && fn != 0x8003205cu) || !model) return;
+    double ox, oy, H, ww;
+    gte_proj_params(&ox, &oy, &H, &ww);
+    static double vsx = VM_SX, vsy = VM_SY, vpix = VM_PIX, vspin = VM_SPIN, vtilt = VM_TILT, vfront = VM_FRONT; static int vinit;
+    if (!vinit) { vinit = 1; const char *e = getenv("RUGRATS_FPHELDPOS"); if (e) sscanf(e, "%lf,%lf,%lf,%lf,%lf,%lf", &vsx, &vsy, &vpix, &vspin, &vtilt, &vfront); }   /* debug: sx,sy,pix,spin,tilt,front */
+    double rad = mem_r16(model + 8);
+    if (rad < 60) rad = 60;
+    if (rad > 4000) rad = 4000;
+    /* front (user 2026-12-08, the train): a toy clearly longer one way (x or z extent of its vertices, model+0x10
+       low half = count, +0x14 = int16 x,y,z per 8 bytes) points the farther end of that axis (the train's cowcatcher,
+       x -637 vs 549) forward (VM_FRONT), placed at VM_FSX / VM_FSY; squarish toys (blocks) keep VM_SPIN */
+    static uint32_t fr_model; static int fr_has; static double fr_phi;
+    if (model != fr_model) {
+        fr_model = model; fr_has = 0;
+        const uint32_t nv = mem_r32(model + 0x10) & 0xFFFFu, vo = mem_r32(model + 0x14);
+        if (nv >= 4 && nv < 2000 && (vo >> 24) == 0x80) {
+            int lo[3] = { 32767, 32767, 32767 }, hi[3] = { -32768, -32768, -32768 };
+            for (uint32_t i = 0; i < nv; i++) for (int a = 0; a < 3; a++) {
+                const int v = (int16_t)mem_r16(vo + 8u * i + 2u * (uint32_t)a);
+                if (v < lo[a]) lo[a] = v;
+                if (v > hi[a]) hi[a] = v;
+            }
+            const int lx = hi[0] - lo[0], lz = hi[2] - lo[2];
+            if (lx > lz * 13 / 10) { fr_has = 1; fr_phi = -lo[0] > hi[0] ? -90 : 90; }        /* front -x / +x */
+            else if (lz > lx * 13 / 10) { fr_has = 1; fr_phi = -lo[2] > hi[2] ? 180 : 0; }   /* front -z / +z */
+            if (vm_lg) rt_logf("fpheld model %08x x %d..%d z %d..%d front %s %.0f\n", model, lo[0], hi[0], lo[2], hi[2], fr_has ? "yes" : "no", fr_phi);
+        }
+    }
+    const double spin0 = fr_has ? vfront - fr_phi : vspin;   /* Ry turns the model's angle phi (from +z toward +x) by spin */
+    const double cp = cos(fp_pitch);
+    const double tg[3] = { fp_eye[0] + cp * cos(fp_yaw) * 4096, fp_eye[1] - sin(fp_pitch) * 4096, fp_eye[2] + cp * sin(fp_yaw) * 4096 };
+    double C[9];
+    cam_rows(fp_eye, tg, C);
+    const double w = vm_wind;
+    const double z = H * rad / vpix * (1 + 0.15 * w);
+    const double bsx = fr_has && !getenv("RUGRATS_FPHELDPOS") ? VM_FSX : vsx, bsy = fr_has && !getenv("RUGRATS_FPHELDPOS") ? VM_FSY : vsy;
+    const double sx = bsx + (110 - bsx) * w, sy = bsy + (10 - bsy) * w;
+    const double cx = sx * z / (H * ww), cy = sy * z / H;   /* camera space */
+    for (int a = 0; a < 3; a++) vm_pos[a] = fp_eye[a] + cx * C[a] + cy * C[3 + a] + z * C[6 + a];
+    /* camera-space orientation L = tilt about the view's x axis * spin about its y axis; world M = C^T L */
+    const double sp = (spin0 - 20 * w) * (3.141592653589793 / 180), tl = (vtilt + 25 * w) * (3.141592653589793 / 180);
+    const double Ry[9] = { cos(sp), 0, sin(sp), 0, 1, 0, -sin(sp), 0, cos(sp) };
+    const double Rx[9] = { 1, 0, 0, 0, cos(tl), -sin(tl), 0, sin(tl), cos(tl) };
+    double L[9], M[9];
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { double s = 0; for (int k = 0; k < 3; k++) s += Rx[i * 3 + k] * Ry[k * 3 + j]; L[i * 3 + j] = s; }
+    /* stored transposed: the object matrix at +4 is kept column-major relative to C's rows (C^T L written as-is
+       turned the toy with the view, user 2026-12-08), so +4 = (C^T L)^T = L^T C */
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { double s = 0; for (int k = 0; k < 3; k++) s += C[k * 3 + j] * L[k * 3 + i]; M[i * 3 + j] = s; }
+    if (vm_pick_t < VM_PICK) {   /* just picked up: from where the hand holds it into the corner */
+        double t = vm_pick_t / VM_PICK; t = t * t * (3 - 2 * t);
+        double R[9], qa[4], qb[4], q[4], n = 0;
+        for (int k = 0; k < 9; k++) R[k] = (int16_t)mem_r16(o + 4 + 2u * k) / 4096.0;
+        for (int a = 0; a < 3; a++) vm_pos[a] = (int32_t)mem_r32(o + 0x18 + 4u * a) + (vm_pos[a] - (int32_t)mem_r32(o + 0x18 + 4u * a)) * t;
+        m_quat(R, qa); m_quat(M, qb);
+        if (qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0) for (int k = 0; k < 4; k++) qb[k] = -qb[k];
+        for (int k = 0; k < 4; k++) { q[k] = qa[k] * (1 - t) + qb[k] * t; n += q[k] * q[k]; }
+        n = sqrt(n); for (int k = 0; k < 4; k++) q[k] /= n;
+        quat_m(q, M);
+    }
+    memcpy(vm_rot, M, sizeof vm_rot);
+    vm_put(o, vm_pos, M);
+    mem_w32(o + 0x60, mem_r32(0x800C3F24u) - 1u);   /* not drawn yet this frame */
+    uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    cpu.r[4] = o; cpu.r[5] = a1; cpu.r[6] = a2; cpu.r[31] = 0x800323ecu;
+    vm_draw = 1;
+    if (fn == 0x80031b84u) f_80031b84(); else f_8003205c();
+    vm_draw = 0;
+    memcpy(cpu.r, save, sizeof save);
+    cpu.hi = hi; cpu.lo = lo;
+    vm_restore(o);
+    vm_seen = hooks_frame();
+    if (vm_lg) rt_logf("fpheld f%u corner %08x r %.0f z %.0f pos %.0f %.0f %.0f wind %.2f (H %.0f ww %.2f ofs %.0f %.0f)\n", hooks_frame(), o, rad, z,
+                       vm_pos[0], vm_pos[1], vm_pos[2], w, H, ww, ox, oy);
+}
+/* a draw of the toy in flight: moved from the corner pose onto its path (1 = moved, call vm_restore after) */
+static int fp_vm_fly(uint32_t o) {
+    if (!vm_fly || o != vm_fly || vm_draw) return 0;
+    double cur[3], R[9];
+    for (int a = 0; a < 3; a++) cur[a] = (int32_t)mem_r32(o + 0x18 + 4u * a);
+    for (int k = 0; k < 9; k++) R[k] = (int16_t)mem_r16(o + 4 + 2u * k) / 4096.0;
+    if (vm_fly_new) { for (int a = 0; a < 3; a++) vm_fly_off[a] = vm_pos[a] - cur[a]; vm_fly_new = 0; }
+    double t = vm_fly_t / VM_FLY; if (t > 1) t = 1;
+    const double e = 1 - t * t * (3 - 2 * t);
+    double p[3], qa[4], qb[4], q[4], M[9];
+    for (int a = 0; a < 3; a++) p[a] = cur[a] + vm_fly_off[a] * e;
+    m_quat(vm_fly_rot, qa); m_quat(R, qb);
+    double d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+    if (d < 0) { for (int k = 0; k < 4; k++) qb[k] = -qb[k]; d = -d; }
+    const double u = 1 - e;   /* nlerp: close enough for a 0.35 s blend */
+    double n = 0;
+    for (int k = 0; k < 4; k++) { q[k] = qa[k] * (1 - u) + qb[k] * u; n += q[k] * q[k]; }
+    n = sqrt(n); for (int k = 0; k < 4; k++) q[k] /= n;
+    quat_m(q, M);
+    vm_put(o, p, M);
     return 1;
 }
 static void fp_update(uint32_t cam) {
@@ -2097,7 +2374,14 @@ static void fp_update(uint32_t cam) {
     }
     double head[3];
     static double fp_lasthead[3]; static uint32_t fp_lastok;
-    if (fp_head(head)) { for (int a = 0; a < 3; a++) fp_lasthead[a] = head[a]; fp_lastok = hooks_frame(); }
+    const int hj = fp_head(head);
+    if (hj < 0) {   /* stale joints: eye over the player's position at the last head height */
+        head[0] = (int32_t)mem_r32(RCAM_PLAYER + 0x18);
+        head[1] = (int32_t)mem_r32(RCAM_PLAYER + 0x1c) - fp_dy;
+        head[2] = (int32_t)mem_r32(RCAM_PLAYER + 0x20);
+        if (lg) rt_logf("fp f%u stale joints: eye from the position\n", hooks_frame());
+    }
+    else if (hj) { for (int a = 0; a < 3; a++) fp_lasthead[a] = head[a]; fp_lastok = hooks_frame(); }
     else if (fp_on && hooks_frame() - fp_lastok < 30u) { for (int a = 0; a < 3; a++) head[a] = fp_lasthead[a]; }   /* joints invalid for a few frames (turn-in-place): keep the last head */
     else { if (lg) rt_logf("fp f%u off: no head\n", hooks_frame()); fp_on = 0; return; }
     if (!fp_on) {   /* start from the game's view direction */
@@ -2130,6 +2414,9 @@ static void fp_update(uint32_t cam) {
         }
         r1p = r1;
     }
+    fp_face();
+    fp_carry();
+    fp_vm_tick(ticks / 300.0);
     /* eye: the head joint, a little up and forward so the face does not fill the view */
     const double cp = cos(fp_pitch);
     fp_eye[0] = head[0] + cp * cos(fp_yaw) * fp_dy * 0.11;
@@ -3749,6 +4036,21 @@ int rt_hook_80031b84(void) {
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
     if (!in) { void hooks_banister_obj(uint32_t obj); hooks_banister_obj(cpu.r[4]); }   /* Minor Fixes: banister gap */
+    if (!in && vm_draw == 1) {   /* first person: the held toy in the view's corner (fp_vm_draw), over everything */
+        const int prev = gte_dcls;
+        gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
+        f_80031b84();
+        gte_dcls = prev; gte_near_sort = 0; in = 0;
+        near_pass = 0; near_hide = 0; near_slot = -1;
+        return 1;
+    }
+    if (!in && fp_vm_hidden(cpu.r[4])) return 1;   /* ... its hand position is not drawn */
+    if (!in && fp_vm_fly(cpu.r[4])) {              /* ... thrown: from the corner onto its path */
+        const uint32_t o = cpu.r[4];
+        vm_draw = 2; f_80031b84(); vm_draw = 0;
+        vm_restore(o);
+        return 1;
+    }
     if (!in && dark_panel(cpu.r[4])) {   /* Visitors from Outer Space lights-off panel: no widescreen squeeze */
         const int prev = gte_dcls;
         opt.widescreen = 0; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
@@ -4105,12 +4407,27 @@ int rt_hook_8003205c(void) {
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
     if (!in) { void hooks_banister_obj(uint32_t obj); hooks_banister_obj(cpu.r[4]); }   /* Minor Fixes: banister gap */
     if (in) return 0;
+    if (vm_draw == 1) {   /* first person: the held toy in the view's corner (fp_vm_draw), over everything */
+        const int prev = gte_dcls;
+        gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
+        f_8003205c();
+        gte_dcls = prev; gte_near_sort = 0; in = 0;
+        return 1;
+    }
+    if (fp_vm_hidden(cpu.r[4])) return 1;
+    if (fp_vm_fly(cpu.r[4])) {
+        const uint32_t fo = cpu.r[4];
+        vm_draw = 2; f_8003205c(); vm_draw = 0;
+        vm_restore(fo);
+        return 1;
+    }
     void hooks_stu_stretch(uint32_t obj, int on);
-    const uint32_t o = cpu.r[4];
+    const uint32_t o = cpu.r[4], a1 = cpu.r[5], a2 = cpu.r[6];
     hooks_stu_stretch(o, 1);                  /* Stu's longer shins: foot offsets only for this draw */
     const int r = obj_draw(f_8003205c, &in, DCLS_OBJ);
     if (!r) { in = 1; f_8003205c(); in = 0; }
     hooks_stu_stretch(o, 0);
+    if (o == RCAM_PLAYER) fp_vm_draw(a1, a2);   /* first person: the held toy in the corner */
     return 1;
 }
 /* Object near cull in widescreen (2026-11-14, user: kitchen counter cabinet popping at the left screen edge while

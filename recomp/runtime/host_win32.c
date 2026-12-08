@@ -1444,8 +1444,9 @@ static MenuItem menu_items[] = {
     { "Smooth Cutscenes", MI_CHOICE, &opt.cut_smooth, v_bool, 2, off_on, NULL, NULL, "video", "cut_smooth", NULL,
       "On: in-engine cutscenes run at your frame rate (motion blended between the disc's 18.75 steps per second; the picture is ~1/20 s behind the sound). Off: original 18.75 fps.", T_ENH },
     { "First Person Camera", MI_CHOICE, &opt.first_person, v_bool, 2, off_on, NULL, NULL, "input", "first_person", NULL,
-      "On: the camera sits at the player's eye level; the right stick (J L I K) looks around, R1 faces the way you "
-      "walk, and looking down shows the body. Cutscenes and the game's fixed cameras keep the normal view.", T_ENH },
+      "On: the camera sits at the player's eye level; the right stick (J L I K) looks around and turns the player, "
+      "so a throw goes where you look; a held toy shows in the corner; looking down shows the body. Cutscenes and the game's fixed cameras keep "
+      "the normal view.", T_ENH },
     { "Override Camera", MI_CHOICE, &opt.rcam_override, v_bool, 2, off_on, NULL, NULL, "input", "rcam_override", NULL,
       "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy).", T_ENH },
     { "Wall Bonk", MI_CHOICE, &opt.wall_bonk, v_bool, 2, off_on, NULL, NULL, "game", "wall_bonk", NULL,
