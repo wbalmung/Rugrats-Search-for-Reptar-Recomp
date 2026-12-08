@@ -1072,6 +1072,7 @@ int rt_hook_80018c38(void) {
     { extern void hooks_keep_progress_level(void); hooks_keep_progress_level(); } /* post-credits title is over */
     hooks_level = (int)mem_r32(0x800C5678u);
     hooks_level_vbl = hooks_frame();
+    if (hooks_level != 0) { void hooks_db0_check(void); hooks_db0_check(); }   /* db 0's stand-ins after a state load */
     if (hooks_level == 8) { int icm_restore(void); icm_restore(); }   /* again: a reload or quick load of db 8 */
     rt_logf("level: run db %d (mode %u) at vblank %u\n", hooks_level, cpu.r[4], hooks_level_vbl);
     if (level_want == -2) {
@@ -1084,7 +1085,7 @@ int rt_hook_80018c38(void) {
 }
 /* F1 Debug "Level Select" (host_win32.c): only while the level loop runs gameplay frames (not on the title,
    in cutscenes or in the pause screen); the request uses the same exit path as RUGRATS_LEVEL at the next vblank. */
-int hooks_gameplay(void) { return hooks_level > 0 && present_count - pace_present <= 2; }
+int hooks_gameplay(void) { return hooks_level >= 0 && present_count - pace_present <= 2; }
 void hooks_level_request(int db) {
     level_want = db;
     level_exit_at = hooks_frame() + 1;
@@ -1138,6 +1139,40 @@ static void bebad_restore(void) {
             mod_db, anim_db);
 }
 
+/* ---- db 22, the unused "Multiplayer Golf" house (2026-12-07, user) ----------------------------------------------
+   Nothing in the game loads db 22 (the menu's Multiplayer Golf plays holes 23-31): a smaller copy of the house (14
+   rooms: living room, front room with the closet door open, hall), staged as a scene. Its LEVEL / COL / LP / MOD /
+   A.RAW / ANM / HIE slots are filled, but FRM (id 328) and ROT (id 360) are zero although DB22FRM / DB22ROT are on the
+   disc, and its own animation set (108 slots, all byte-identical to db 20 / 21 / 23) lacks most of Tommy's moves
+   (an undefined slot loops forever in the animation player, see Be Bad above). Before a level change to db 22: ANM /
+   FRM / ROT from Touchdown Tommy (db 21, a superset of db 22's slots; its own HIE / MOD stay: they hold its extra
+   skeletons), the single-player camera (jump table 0x80012820, as Be Bad), music row (0x800B82E8, NULL for db 22) =
+   db 21's house music and effects, and cdrom.c rewrites Tommy's posed start record (db22_lp_fix).
+   Stick input: the player mover 8005be24 treats every db >= 22 as golf and zeroes the stick while the golf object
+   gp+0x430 (set only by the spawn of an object 724, 800494d8; never cleared on a level change) has +0x90 set. db 22
+   spawns no 724, so it kept the hub's pointer into memory that db 22 reuses (+0x90 non-zero: Tommy could jump but
+   never walk). It is pointed at a zeroed 0xA8-byte dummy object at DB22_GOLF (port RAM extension, after the portrait
+   mesh), so the golf code that reads it finds no ball. RUGRATS_DB22ANIM=<db> = animation donor (debug). */
+#define DB22_GOLF 0x807FFE00u
+static void db22_restore(void) {
+    extern int db22_lp_fix;
+    static const uint16_t base[] = { 274, 306, 338 };   /* ANM FRM ROT */
+    int anim_db = 21;
+    { const char *e = getenv("RUGRATS_DB22ANIM"); if (e) anim_db = atoi(e); }
+    for (unsigned i = 0; i < sizeof base / sizeof base[0]; i++) {
+        const uint32_t src = 0x800B2C40u + (base[i] + (uint32_t)anim_db) * 8, dst = 0x800B2C40u + (base[i] + 22u) * 8;
+        mem_w32(dst, mem_r32(src));
+        mem_w32(dst + 4, mem_r32(src + 4));
+    }
+    mem_w32(0x80012820u + 22 * 4, 0x80017CB0u);
+    if (!mem_r32(0x800B82E8u + 22 * 4)) mem_w32(0x800B82E8u + 22 * 4, mem_r32(0x800B82E8u + 21 * 4));
+    db22_lp_fix = 1;
+    for (uint32_t a = 0; a < 0xA8; a += 4) mem_w32(DB22_GOLF + a, 0);
+    mem_w32(0x800C3E80u + 0x430, DB22_GOLF);
+    rt_logf("level: db 22 restored: animations db %d, single-player camera, db 21 music, Tommy's start upright, "
+            "no golf object\n", anim_db);
+}
+
 /* Debug: RUGRATS_OBJLIST=<vblank>[,<vblank>...] (one value < 100: every n*100 vblanks) logs every object in the room lists (props +0x48, characters +0x4c)
    at those vblanks: address, list, room, id obj+150, flags, type obj+0xa6, position, skeleton obj+0x154. */
 static void objlist_dump(void) {
@@ -1182,8 +1217,15 @@ void hooks_level_vblank(void) {
     if (!level_exit_at || hooks_frame() < level_exit_at) return;
     level_exit_at = 0;
     if (level_want == 19) bebad_restore();
+    if (level_want == 22) db22_restore();
     if (level_want == 8) { int icm_restore(void); icm_restore(); }   /* icecream.c: Ice Cream Mountain */
     rt_logf("level: leaving db %d for db %d\n", hooks_level, level_want);
+    if (level_want == 0) {   /* 0 in the exit variable means "stay": leave for the hub, swapped at the loop's return */
+        void hooks_next_db(int db);
+        hooks_next_db(0);
+        mem_w32(0x800C4918u, 1);
+        return;
+    }
     mem_w32(0x800C4918u, (uint32_t)level_want);
 }
 /* The game's debug "pause message" box (8001d480, e.g. "MemAlloc() failed to find %d bytes.", "Couldn't allocate %d
@@ -1233,10 +1275,77 @@ static void cine_music_fix(void) {
         if (opt.cine_music && !mem_r8(ss + 0x14) && (fl & 1)) mem_w8(ss + 0x14, 1);
     }
 }
+/* ---- db 0, the "Animation Testing Database" (2026-12-07, user) -----------------------------------------------------
+   The menus' database also holds a small level, LEVEL00.BIN / .COL with its own spawn list (DB00LP: Tommy at 3676
+   -245 3609, a few objects): a developer's greybox room of two boxes (x 0..23552, z 0..19456) with ramps, wedges and
+   blocks, named "Animation Testing Database" on its loading card. Nothing in the released game runs it: the level
+   loop's exit variable 0x800C4918 = 0 means "stay". Level Select asks for it through the hub's db 1 and replaces the
+   next database the loop returns (s4 here) with 0. Before it loads, the file slots of db 0 are changed (the menus use
+   the same slots, so they are put back as soon as db 0's loop returns): ANM / FRM / ROT from db 21 (Touchdown Tommy;
+   db 0's own set lacks moves Tommy needs and hangs the keyframe loop 800551a8, as db 22's), the texture sheet from
+   cdrom.c (DB00A.RAW re-laid at the 576 width the loader expects, with stand-in grid textures for the room's
+   textures, which were never on the disc). Camera table entry 0 is already the single-player case; music row 0 is
+   set. Debug: RUGRATS_DB0ANIM=<db> animation donor. Original slots (USA disc): ANM 115595 / 5120, FRM 115598 / 5696,
+   ROT 115751 / 23336, RAW 115467 / 262144.
+   Sound (2026-12-07, user: "the music is horrendously loud, wrong instruments"): db 0's music row 14 (0x800B8180, also
+   the menus') pairs INTRO.SEP, which never starts (row +0xa stays 0xFF here as in the menus), with the menus' effects
+   bank DB00SFX (file 151: 11 programs, against 16 in a level's bank). The level's own sounds (Tommy, ambient loops on
+   voices 15..23) ask for programs the menus' bank lacks and all landed on its first sample, a 1.5 s near-full-scale
+   sound, at full level and at assorted pitches: that was the loud "music". While db 0 runs the row's effects bank
+   (+2) is the Training Level's (db 16: DB16SFX, user's pick, the only shipped level whose egg throwers (type 611,
+   six in db 0) have their own landing sound), put back to 151 with the slots. RUGRATS_DB0SFX=<db> another level's. */
+static int next_db_override = -1;   /* >= 0: the database the level loop's return value is replaced with, once */
+static const uint32_t db0_slot[4][3] = {   /* file id, disc LBA, size */
+    { 274, 115595u, 5120 }, { 306, 115598u, 5696 }, { 338, 115751u, 23336 }, { 499, 115467u, 262144 } };
+static void db0_restore(void) {
+    uint32_t cd_db0_sheet_lba(void);
+    int ad = 21;
+    { const char *a = getenv("RUGRATS_DB0ANIM"); if (a) ad = atoi(a); }
+    for (int i = 0; i < 3; i++) {
+        const uint32_t src = 0x800B2C40u + (db0_slot[i][0] + (uint32_t)ad) * 8, dst = 0x800B2C40u + db0_slot[i][0] * 8;
+        mem_w32(dst, mem_r32(src));
+        mem_w32(dst + 4, mem_r32(src + 4));
+    }
+    mem_w32(0x800B2C40u + 499 * 8, cd_db0_sheet_lba());
+    mem_w32(0x800B2C40u + 499 * 8 + 4, 576 * 256 * 2);
+    int sd = 16;
+    { const char *a = getenv("RUGRATS_DB0SFX"); if (a) sd = atoi(a); }
+    const uint32_t row = mem_r32(0x800B82E8u + 4u * (uint32_t)sd);   /* that level's music row: its effects bank */
+    const uint16_t sfx = (row >> 24) == 0x80 ? mem_r16(row + 2) : 191;
+    mem_w16(0x800B8182u, sfx);
+    rt_logf("level: db 0 restored: animations db %d, effects bank file %u, texture sheet 576 wide with stand-in room textures\n", ad, sfx);
+}
+static void db0_undo(void) {
+    for (int i = 0; i < 4; i++) {
+        mem_w32(0x800B2C40u + db0_slot[i][0] * 8, db0_slot[i][1]);
+        mem_w32(0x800B2C40u + db0_slot[i][0] * 8 + 4, db0_slot[i][2]);
+    }
+    mem_w16(0x800B8182u, 151);   /* music row 14: the menus' effects bank DB00SFX */
+    rt_logf("level: db 0 files put back for the menus\n");
+}
+/* RAM says (save states carry it): db 0's slots still point at the stand-ins -> put them back */
+static void db0_check(void) {
+    uint32_t cd_db0_sheet_lba(void);
+    if (mem_r32(0x800B2C40u + 499 * 8) == cd_db0_sheet_lba()) db0_undo();
+}
+void hooks_db0_check(void) { db0_check(); }
+void hooks_next_db(int db) { next_db_override = db; }
 int rt_hook_8006ee14(void) {
     if (cpu.r[31] == 0x80018210u) {
         rt_logf("level: loop returned, next db %d at vblank %u\n", (int)cpu.r[20], hooks_frame());
         if ((int32_t)cpu.r[20] == -1) hooks_keep_progress_snap();
+        {   /* debug: RUGRATS_NEXTDB=<db> replaces the next database once (any db, also 0) */
+            static int done;
+            const char *e = getenv("RUGRATS_NEXTDB");
+            if (e && !done && (int32_t)cpu.r[20] >= 0) { done = 1; next_db_override = atoi(e); }
+        }
+        if (next_db_override >= 0 && (int32_t)cpu.r[20] >= 0) {
+            cpu.r[20] = (uint32_t)next_db_override;
+            rt_logf("level: next db replaced by %d\n", next_db_override);
+            if (next_db_override == 0) db0_restore();
+        }
+        next_db_override = -1;
+        if ((int32_t)cpu.r[20] != 0) db0_check();   /* leaving db 0 (also after a state load): menus' files back */
     }
     if (cpu.r[31] == 0x80074318u) cine_music_fix();
     return 0;
@@ -6067,6 +6176,14 @@ int rt_hook_8006f644(void) {
         if (nskip < 0) { nskip = 0; const char *e = getenv("RUGRATS_SFXSKIP");
             while (e && *e && nskip < 16) { skip[nskip++] = (unsigned)strtoul(e, (char **)&e, 16); if (*e == ',') e++; else break; } }
         for (int i = 0; i < nskip; i++) if (cpu.r[4] == skip[i]) { cpu.r[2] = 0; return 1; }
+    }
+    /* db 0 (see db0_restore): its six egg throwers (type 611, 80052ed8) give their eggs landing sound 0x85; only the
+       Training Level (db 16) gets 0xb1, the splat in its own bank. 0x85 (played by the egg through 80087884, obj+0x88)
+       landed far below its note in the borrowed banks (DB21SFX: pitch 0x01e3, a 4 s low drone piling up to twice the
+       hub's music level). While db 0's slots are in use the egg plays the Training Level's splat instead (user). */
+    if (cpu.r[4] == 0x85) {
+        uint32_t cd_db0_sheet_lba(void);
+        if (mem_r32(0x800B2C40u + 499 * 8) == cd_db0_sheet_lba()) cpu.r[4] = 0xb1;
     }
     if (!on || cpu.r[4] != 0x5d || cpu.r[31] != 0x8005cbfcu) return 0;
     uint32_t fc = mem_r32(0x800C3F24u);              /* game frame counter, +1 per game frame */

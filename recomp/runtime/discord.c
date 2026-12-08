@@ -19,7 +19,7 @@ static const char *const lv_names[] = {
     "Visitors from Outer Space", "Toy Palace", "Reptar 2010", "Ice Cream Mountain", "The Mysterious Mr. Friend",
     "Chuckie's Glasses", "Circus Angelicus", "Let There Be Light", "Cookie Race", "The Return of Mr. Friend",
     "Mirrorland", "Training Level", "Gold Rush", "Egg Hunt", "Be Bad", "No More Cookies", "Touchdown Tommy",
-    "Multiplayer Golf",
+    "Unused House",
 };
 
 static HANDLE pipe = INVALID_HANDLE_VALUE;
@@ -28,7 +28,8 @@ static char image[64];         /* optional Rich Presence art key ([discord] imag
 static int nonce;
 
 static void level_text(int db, char *out, int n) {
-    if (db <= 0) snprintf(out, n, "In the menus");
+    if (db < 0) snprintf(out, n, "In the menus");
+    else if (db == 0) snprintf(out, n, "Animation Testing Database");   /* LEVEL00 (hooks.c db0_restore); the menus never run the level loop */
     else if (db < (int)(sizeof lv_names / sizeof lv_names[0])) snprintf(out, n, "%s", lv_names[db]);
     else if (db <= 31) {   /* golf dbs 23..31 are not in hole order: the game's hole index (80057d50) + 1 */
         static const char hole[9] = { 5, 3, 1, 7, 9, 2, 4, 6, 8 };

@@ -209,6 +209,12 @@ static int32_t vol_of(uint16_t r) {
 
 static void key_on(int n) {
     Voice *v = &vo[n];
+    {   /* RUGRATS_SPUKEYLOG=1 (debug): every key-on with sample, pitch and caller */
+        static int kl = -1;
+        if (kl < 0) kl = getenv("RUGRATS_SPUKEYLOG") != NULL;
+        if (kl) { uint32_t hooks_frame(void); rt_logf("spukey v%d start %05x pitch %04x vbl %u ra %08x\n", n, (uint32_t)REG(n * 16 + 6) << 3,
+                                                         REG(n * 16 + 4), hooks_frame(), cpu.r[31]); }
+    }
     if (getenv("RUGRATS_KOFFLOG") && v->phase) {
         uint32_t hooks_frame(void);
         rt_logf("kon-retrig v%d vbl %u lvl %d ph %d adsr %04x/%04x start %05x\n", n, hooks_frame(), v->level, v->phase,
@@ -460,6 +466,17 @@ void spu_frame(void) {
     /* 44100 / 60 = 735 */
     int frames = 735;
     acc += 0;
+    {   /* RUGRATS_SPUVOICES=<vblanks> (debug): every N vblanks, the sounding voices (sample start, pitch, volumes, envelope) */
+        static int every = -1; static uint32_t cnt;
+        if (every < 0) { const char *e = getenv("RUGRATS_SPUVOICES"); every = e ? atoi(e) : 0; }
+        if (every > 0 && ++cnt % (uint32_t)every == 0) {
+            uint32_t hooks_frame(void);
+            rt_logf("spuvoices vbl %u:", hooks_frame());
+            for (int n = 0; n < 24; n++)
+                if (vo[n].phase) rt_logf(" v%d %05x p%04x %04x/%04x l%d", n, vo[n].start, REG(n * 16 + 4), REG(n * 16), REG(n * 16 + 2), vo[n].level >> 8);
+            rt_logf("\n");
+        }
+    }
     mix(out, frames);
     host_audio_push(out, frames);
 }

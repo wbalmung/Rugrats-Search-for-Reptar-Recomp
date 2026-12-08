@@ -231,7 +231,7 @@ SETTINGS = [
      "as in the house; the garage windows show the night sky. Original: as on the disc."),
     ("Enhancements", "Cookie Race Fixes", "game", "cookie_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and "
-     "the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it. "
+     "the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it; the backyard cookie by Spike's doghouse sits on the race path. "
      "Applies when Cookie Race loads. Original: as on the disc."),
     ("Enhancements", "Minor Fixes", "game", "minor_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: characters the game moves (Spike, babies following you, Angelica, others) turn to face where they are going "

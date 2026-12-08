@@ -69,6 +69,89 @@ static void bath_ceiling(uint32_t lba, uint8_t *out) {
     }
 }
 
+/* db 22 (the unused "Multiplayer Golf" house, hooks.c db22_restore): its spawn list DB22LP.BIN poses Tommy for a scene
+   (record 46: held upside down, a 180-degree quaternion (2870, -38, 2921, -37), about 1000 units over the floor).
+   While db22_restore has asked for it, that record is rewritten as the sector is read: upright, turned 90 degrees
+   (the same yaw the pose had) and standing on the floor (y 1001, as Tommy's start in the other house levels). Only
+   when the sector still holds the disc's bytes. Nothing else reads DB22LP.BIN. */
+int db22_lp_fix;
+static void db22_start(uint32_t lba, uint8_t *out) {
+    static const uint8_t old[32] = { 0xb4, 0xff, 0xff, 0xff, 0x88, 0x29, 0, 0, 0, 0, 0, 0, 0x36, 0x0b, 0, 0,
+                                     0xda, 0xff, 0xff, 0xff, 0x69, 0x0b, 0, 0, 0xdb, 0xff, 0xff, 0xff };
+    static const uint8_t neu[32] = { 0xe9, 0x03, 0, 0, 0x88, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                     0x69, 0x0b, 0, 0, 0, 0, 0, 0, 0x36, 0x0b, 0, 0 };
+    if (lba != 124906u || !db22_lp_fix) return;
+    uint8_t *p = out + 24 + 324 + 12;          /* record 46 +12: y, z, 4 zero bytes, quaternion x, y, z, w */
+    if (!memcmp(p, old, 28)) memcpy(p, neu, 28);
+}
+
+/* db 0, the "Animation Testing Database" (hooks.c db0_restore, 2026-12-07, user): its texture sheet slot (file id 499)
+   holds the menus' DB00A.RAW, a 512 x 256 sheet (256 KB), but the level loader uploads every sheet as 576 x 256, so
+   the rows sheared into stripes and the last 28 rows (LEVEL00's palettes) were never loaded. LEVEL00.BIN's own room
+   textures (texture page 6 = VRAM x 384..447, its 9 palettes at x 384, y 503..511) were never on the disc: page 6
+   and those palette rows are empty in DB00A.RAW, MENU.TEX and fit no other level's sheet. While db 0 runs, the slot
+   points here: DB00A.RAW re-laid at 576 wide (so the menus' strip the db 0 models use lands where it should) plus a
+   plain grid "test" texture in page 6 rows 0..127 and nine soft colours as its palettes. Built from the player's disc
+   on first use. Virtual sectors DB0_LBA.. (icecream.c 440000.., hubrooms.c 442000.., crbath.c 446000..449071). */
+#define DB0_LBA   452000u
+#define DB0_NSECT 144u            /* 576 * 256 * 2 = 294912 bytes */
+static uint16_t *db0_sheet;
+static uint8_t db0_sub[4];
+static int db0_build(void) {
+    static const uint8_t base[9][3] = {   /* palette rows 503..511 (r, g, b of 31) */
+        { 8, 20, 20 }, { 24, 20, 14 }, { 26, 16, 20 }, { 18, 14, 24 }, { 28, 18, 8 },
+        { 28, 26, 10 }, { 12, 22, 10 }, { 10, 16, 26 }, { 22, 22, 22 } };
+    uint8_t sec[2352];
+    uint16_t *s = calloc(576 * 256, 2);
+    if (!s) return 0;
+    for (uint32_t k = 0; k < 128; k++) {   /* DB00A.RAW: 128 sectors at 115467 (USA disc), 512 halfwords a row */
+        if (!cd_disc_read(115467u + k, sec)) { free(s); return 0; }
+        if (k == 0) memcpy(db0_sub, sec + 16, 4);
+        for (int i = 0; i < 1024; i++) {
+            const uint32_t h = k * 1024u + (uint32_t)i;
+            s[(h / 512) * 576 + h % 512] = (uint16_t)(sec[24 + 2 * i] | sec[25 + 2 * i] << 8);
+        }
+    }
+    for (int v = 0; v < 128; v++)          /* page 6: 4-bit texels, 4 per halfword; grid every 16, 8 x 8 checker */
+        for (int x = 0; x < 64; x++) {
+            uint16_t h = 0;
+            for (int j = 0; j < 4; j++) {
+                const int u = x * 4 + j;
+                const int idx = (u % 16 == 0 || v % 16 == 0) ? 1 : ((u / 8 + v / 8) & 1) ? 2 : 3;
+                h |= (uint16_t)(idx << (4 * j));
+            }
+            s[v * 576 + 384 + x] = h;
+        }
+    for (int r = 0; r < 9; r++) {           /* palettes: 0 clear, 1 grid line, 2 / 3 checker */
+        uint16_t *p = s + (247 + r) * 576 + 384;
+        const int R = base[r][0], G = base[r][1], B = base[r][2];
+        for (int i = 1; i < 16; i++) {
+            const int f = i == 1 ? 60 : i == 3 ? 86 : 100;
+            p[i] = (uint16_t)((R * f / 100) | (G * f / 100) << 5 | (B * f / 100) << 10);
+        }
+    }
+    db0_sheet = s;
+    rt_logf("db0: texture sheet built (menus sheet at 576 wide, grid textures on page 6)\n");
+    return 1;
+}
+static int db0_sector(uint32_t lba, uint8_t *out) {
+    if (lba < DB0_LBA || lba >= DB0_LBA + DB0_NSECT) return 0;
+    if (!db0_sheet && !db0_build()) return 0;
+    const uint32_t k = lba - DB0_LBA, a = lba + 150;
+    memset(out, 0, 2352);
+    memset(out + 1, 0xFF, 10);
+    out[12] = (uint8_t)((a / 4500 / 10) << 4 | (a / 4500 % 10));
+    out[13] = (uint8_t)((a / 75 % 60 / 10) << 4 | (a / 75 % 60 % 10));
+    out[14] = (uint8_t)((a % 75 / 10) << 4 | (a % 75 % 10));
+    out[15] = 2;
+    memcpy(out + 16, db0_sub, 4);
+    out[18] = (uint8_t)((out[18] & ~0x81) | (k + 1 == DB0_NSECT ? 0x81 : 0));
+    memcpy(out + 20, out + 16, 4);
+    memcpy(out + 24, (const uint8_t *)db0_sheet + k * 2048, 2048);
+    return 1;
+}
+uint32_t cd_db0_sheet_lba(void) { return DB0_LBA; }
+
 /* what the game reads: a mod's replacement file (mods.c) or the image */
 int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     int mods_sector(uint32_t lba, uint8_t *out), icm_sector(uint32_t lba, uint8_t *out), hub_sector(uint32_t lba, uint8_t *out);
@@ -76,11 +159,13 @@ int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     if (icm_sector(lba, out)) return 1;   /* icecream.c: Ice Cream Mountain converted from this disc */
     if (hub_sector(lba, out)) return 1;   /* hubrooms.c: the house with the family room and garage (Hub World Enhancements) */
     if (crbath_sector(lba, out)) return 1;   /* crbath.c: Cookie Race's bathroom as in the house (Cookie Race Fixes) */
+    if (db0_sector(lba, out)) return 1;      /* db 0's texture sheet (above) */
     if (mods_sector(lba, out)) return 1;
     if (!disc || lba >= disc_sectors) { memset(out, 0, 2352); return 0; }
     fseek(disc, (long)lba * 2352, SEEK_SET);
     if (fread(out, 1, 2352, disc) != 2352) return 0;
     bath_ceiling(lba, out);
+    db22_start(lba, out);
     return 1;
 }
 

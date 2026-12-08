@@ -520,7 +520,8 @@ logs every list packet with its layer and each frame's room point count.
 - Sound debug: `RUGRATS_OUTWAV=<file>` raw stereo exactly as sent to the sound card (after rate control, before the
   volume); `RUGRATS_SPUSTEM=<file>` per-voice output (24 x int16 per 44.1 kHz frame); `RUGRATS_SPUPOP=<n>` logs
   per-voice sample jumps bigger than n; `RUGRATS_KOFFLOG=1` key-offs and key-on retriggers with level + ADSR;
-  `RUGRATS_ADSRLOG=1` every ADSR register write.
+  `RUGRATS_ADSRLOG=1` every ADSR register write; `RUGRATS_SPUKEYLOG=1` every key-on (voice, sample address, pitch,
+  caller); `RUGRATS_SPUVOICES=<n>` every n vblanks the sounding voices (sample, pitch, volumes, envelope level).
 - `RUGRATS_OVERLAP=0/1` overrides `overlap`; `RUGRATS_NOPRESENT=1` skips the final D3D Present (measure the CPU
   frame limit; nothing is shown). `RUGRATS_PROF` now also prints `late NN%` (frames shown via overlap).
 - `RUGRATS_WIDECULL=0/1` overrides `widecull` (portal culling widened to 16:9, default on);
@@ -728,7 +729,8 @@ Run nothing else heavy meanwhile. `contact_<config>.png` = one thumbnail per lev
 
 Level names in the report come from the game's own table. The default `--levels playable` runs 28 databases;
 these 4 are skipped (`--levels all` runs them anyway), because the released game can't play them from the hub:
-- 0 Menus: no level loop (always `timeout`).
+- 0 Menus: no level loop (always `timeout`). The menus' database also holds a small level of its own (LEVEL00, the
+  "Animation Testing Database"), which the port restores for Level Select (see "Level Select").
 - 8 Ice Cream Mountain: a cut level whose files (LEVEL08.BIN/.COL, DB08A.RAW, DB08LP) come from an older version of
   the game's tools; the released loader (`8002a208`) reads them as garbage (room table past the end of RAM, black
   screen). The port converts them from the player's disc when db 8 is requested (`icecream.c`, see "Level Select");
@@ -738,8 +740,11 @@ these 4 are skipped (`--levels all` runs them anyway), because the released game
   disc, orphaned, in `DATA/DB19/` (LEVEL19.BIN/.COL, DB19A.RAW, DB19ANM, DB19LP, TEXPOS; no MOD/FRM/ROT/HIE, SFX or
   voice). With the slots filled and models borrowed from another level it loads and renders (see HANDOFF Session
   log 2026-11-24 "Be Bad").
-- 22 Multiplayer Golf: from the hub it asks for file id 328, also not on the disc; the real game starts it from the
-  main menu after player setup. The 9 holes (23-31) are benchmarked as single levels.
+- 22 Unused House: a cut house level (the living room, front room and closet) that nothing in the released game
+  enters. Its FRM / ROT slots (ids 328 / 360) are zeroed, so from the hub it fails to load. The game's name table
+  calls it Multiplayer Golf and its camera table gives it the multiplayer camera, but the menu's Multiplayer
+  Golf plays the 9 holes (23-31), which are benchmarked as single levels. The port restores it for Level Select
+  (`db22_restore`, see "Level Select").
 Toy Palace (6) has a short black stretch (~4 of 37 sampled frames) when the scripted walk triggers something; it
 happens at native 1x on the CPU path and with or without the widescreen cull hook, so it is not a renderer bug
 (probably an in-game fade). Baseline: `bench/2026-11-06-baseline/` (see its report.md). Run-to-run noise:
@@ -917,7 +922,8 @@ Ball rolling (`8005fcb8`, stroke counted at launch): 1 swing in 3, 0.3 s later, 
 else is playing. Off: original.
 
 Level Select (Debug page, "Level Select..." row): a list of the 28 playable levels plus the cut levels "Ice Cream
-Mountain" and "Be Bad" (game database numbers; not 0 menus, 22 Multiplayer Golf, see "Per-level performance test").
+Mountain" and "Be Bad" and the cut "Unused House", and at the end db 0's test level, the "Animation Testing Database" (game database
+numbers, see "Per-level performance test").
 Ice Cream Mountain (db 8) is converted from the disc's pre-release files the first time it is requested
 (`icecream.c`, nothing of the game is shipped): level geometry, portals and texture table to the released level
 format, collision to the released cell format, the texture sheet moved from VRAM (512,0) to the released level spot
@@ -932,7 +938,40 @@ and the Pig Cop scaled to 1560 units, a little taller than Tommy's 1421; rest po
 polygons, larger ones blacked out the room). Debug: `RUGRATS_ICMDUMP=<dir>` writes the converted files (private).
 Be Bad (db 19) is restored on the way there (`bebad_restore` in hooks.c: file slots, models and animations from the
 Training Level, db 16, which has Tommy's stair animations; single-player camera; unfinished greybox level, see HANDOFF
-Session log 2026-11-24). Going there
+Session log 2026-11-24).
+Unused House (db 22) is restored the same way (`db22_restore` in hooks.c, `db22_start` in cdrom.c): its own
+animation files hang the keyframe loader (`800551a8`), so it gets Touchdown Tommy's (db 21; `RUGRATS_DB22ANIM=<db>`
+picks another); single-player camera; db 21's music. Tommy's start record (LP record 46, read from the disc sector)
+holds him upside down in mid-air (a 180-degree quaternion, posed for a scene that was never finished); the port
+rewrites it as the disc is read to stand upright on the living room floor. The player mover (`8005be24`) zeroes
+stick input in db 22 and up when the golf object pointer (`gp+0x430`, set when a golf hole spawns its ball object
+and never cleared) points at an object with `+0x90` set; db 22 inherits the hub's stale pointer, so the port points it
+at a zeroed dummy (`0x807FFE00`, RAM extension) and Tommy walks. No goal or exit; leave with Level Select.
+Animation Testing Database (db 0): the menus' database holds LEVEL00.BIN / .COL and a spawn list (DB00LP) of its own,
+a developer's greybox room (two boxes, x 0..23552, z 0..19456: ramps, wedges and blocks, Tommy's start at 3676 -245
+3609) named on its loading card. Nothing in the released game runs it, and the level loop's exit variable cannot ask
+for it (0 there means "stay"), so the request leaves for the hub (1) and the main loop's next database is replaced
+with 0 as the loop returns (`rt_hook_8006ee14`, `db0_restore` in hooks.c). Before it loads, db 0's file slots get
+db 21's animations (its own set hangs the keyframe loop `800551a8` like db 22's) and a texture sheet from cdrom.c
+(`db0_sector`, virtual sectors from LBA 452000): the slot holds the menus' DB00A.RAW, a 512-wide sheet that the
+level loader uploads as 576 wide (sheared stripes, and the last rows with the room's palettes never loaded); it is
+re-laid at 576 wide, and the room's own textures (page 6, palettes at VRAM x 384, y 503..511), which were never on
+the disc (empty in DB00A.RAW and MENU.TEX, no other sheet fits), get a plain grid texture in nine soft colours. The
+menus use the same slots, so they are put back as soon as db 0's loop returns (and at the start of any other level,
+for a state saved inside db 0). The bright green ramps are untextured faces in the level data. No goal or exit.
+Sound: db 0's music row (the menus' row 14) pairs a song that never starts (INTRO.SEP; the menus load it but never
+play it either) with the menus' effects bank DB00SFX (11 programs against 16 in a level's bank). The room's own sounds
+asked for programs it lacks and all landed on its first sample, a near-full-scale 1.5 s sound, at full level and
+assorted pitches: a loud jumble that sounded like music on the wrong instruments, about 14 dB over the hub's music,
+clipping. While db 0 runs, the row's effects bank is the Training Level's (db 16: DB16SFX; `RUGRATS_DB0SFX=<db>`
+another level's), put back with the slots. The room's six objects of type 611 are egg throwers (as the Training Level's
+one, above its store aisle): each throws an egg about once a second (sound 0x95) that lands with sound 0x85, which only
+the Training Level replaces with its splat 0xb1. In a borrowed bank 0x85 lands far below its note (DB21SFX: about 1/8
+speed, a 4 s low drone), so in db 0 the eggs play the Training Level's splat (`rt_hook_8006f644`). Measured with
+`RUGRATS_WAV`: RMS 3400..4300, about the Training Level's beside its thrower (2500..7100). The eggs draw as small tan
+squares (db 0's sheet has no egg picture).
+Debug: `RUGRATS_NEXTDB=<db>` replaces the next database once (any level, also 0), `RUGRATS_DB0ANIM=<db>` the donor.
+Going there
 (Enter / A / Cross / click) closes the menu and, at the next vblank, sets the level loop's exit variable `0x800C4918`
 to the level (`hooks_level_request`, same path as `RUGRATS_LEVEL` and the game's doors): the current level ends without
 saving and the chosen one loads with its normal title card / intro. Only during gameplay (`hooks_gameplay()`: level
@@ -993,7 +1032,7 @@ Golf Jumping (part of Minigolf Fixes, `[game] golf_fixes`; `RUGRATS_GOLFJUMP=0/1
 `RUGRATS_GOLFJUMPLOG=1` logs each granted jump; 2026-12-05): Cross jumps in the golf holes (db 23..31) like in every other
 level. The disc blocks it there: the player's idle handler (`8005d11c`) and walk body (`8005e1f4`) skip the Cross -> jump
 request when the database number is 23..31. Two load hooks (`rt_load_8005d4fc` / `rt_load_8005e770`, hooks.c
-`golf_jump_gate`) hand that compare 22 (multiplayer golf, which always allowed it) when the jump may happen: the player is
+`golf_jump_gate`) hand that compare 22 (the Unused House, which always allowed it) when the jump may happen: the player is
 only standing or walking (those two handlers), no state change was already requested this frame (so a Triangle that
 starts lining up the shot wins over a simultaneous Cross), neither action button (Triangle / the other one) is down, and the
 camera is on the player (while the ball rolls it follows the ball, word `0x800C4A64`, and walking is dead too).
@@ -1242,6 +1281,9 @@ port serves merged copies of its level, collision, object, model and texture fil
 the bathroom's mesh and its two cabinet-top collision cells from the house, objects 64 / 81 moved and the two 1244
 added as in the house, the toilet and faucet models from the house, and the 6 pictures plus 6 palettes Cookie Race's
 texture sheet lacks copied into empty, unused space of it. The house's Grandpa's Teeth entrance is left out.
+The backyard cookie by Spike's doghouse (DB13LP record 224, kind 7, at 50088 208 29801 by the fence, far off the race
+path near the end of the race) is moved onto the path, 1200 in front of where the user's save had Tommy (45295 208
+32479; `crbath.c`, same option). Applies when Cookie Race loads (a save made inside the race keeps the old spot).
 The kitchen's cookie bowl (object 67) and the grey tray beside it (object 66) are spawned 162 and 90 units above the table
 top (on a real PS1 too); the merged DB13LP.BIN puts them at y -910 and -635 so they sit on the table.
 `RUGRATS_CRBATH=0/1` overrides the option (Hub World Enhancements does not affect it); `RUGRATS_CRLOG=1`, `RUGRATS_CRDUMP=<dir>` (merged files: game data, never
@@ -1252,7 +1294,7 @@ Armchair Cushion (part of Minor Fixes; `runtime/hooks.c`
 a separate seat-cushion object (object id 0x83, model 412, an 8-corner box) inside the living-room armchair (0x82,
 model 413), whose model already has its own cushion. The two cushion fronts lie a few units apart, and the PS1 sorts
 each face on its own, so they flicker through each other as the camera turns (on a real console too). The house, Chuckie's
-Glasses and Multiplayer Golf only have the chair. With the option on the extra cushion is not drawn (it has no handler).
+Glasses and the Unused House (db 22) only have the chair. With the option on the extra cushion is not drawn (it has no handler).
 Takes effect at once. Debug `RUGRATS_CUSHION=0/1` alone.
 
 Banister Gap (part of Minor Fixes; `runtime/hooks.c` `hooks_banister_obj`, from the object draw hooks; debug
@@ -1268,7 +1310,7 @@ the step under them (865 at the landing worst; 129, the bottom piece, reaches it
 to 8 units into the step (step top = -4608 + 512 * floor((x - 14336) / 1024), -5120 left of 14336). Recognised by the
 piece's position and each post's exact original / fixed bottom, so Original puts them back. Mirrorland (db 15, the
 house upside down, the same pieces placed elsewhere) needs nothing: its posts end 60..125 inside the steps. db 22
-(multiplayer golf) could not be entered for a check; it has the same pieces at the same places.
+(the Unused House) has the same pieces at the same places.
 
 Flower Height (part of Minor Fixes, 2026-12-05; `runtime/hooks.c` `hooks_flowers`; debug `RUGRATS_FLOWERS=0/1` alone): the
 backyard flowers are prop id 29. The hub places them at y 1074, Egg Hunt at 1074, Cookie Race at 1080 / 1138, but Let There
@@ -1279,7 +1321,7 @@ when the option is turned off). Takes effect at once.
 Family Portrait (part of Minor Fixes, 2026-12-06; `runtime/hooks.c` `port_*`; debug `RUGRATS_PORTRAIT=0/1` alone,
 `RUGRATS_PORTRAITLOG=1`): the long family portrait on the front room's east wall, left of the front door, is object 569
 (DB21MOD.BIN model 0x37c: a brown frame and a picture of three 32 x 32 panels with three palettes). Only Touchdown Tommy
-and No More Cookies spawn it; the hub, Chuckie's Glasses, Let There Be Light, Cookie Race, db 18 and multiplayer golf have
+and No More Cookies spawn it; the hub, Chuckie's Glasses, Let There Be Light, Cookie Race, db 18 and the Unused House (db 22) have
 the same room and a bare wall. In those levels the model is read once from the player's disc (and the picture and
 palettes from DB21A.RAW) and drawn right after the front room (room draw `80033818`, room found by its box), like the
 kitchen arch. Its panels and palettes are written to VRAM spots per level (`port_lv[]`) that are zero in that level's
@@ -1287,8 +1329,8 @@ sheet and in live VRAM and that no room texture entry or model face of the level
 LEVEL / MOD / RAW files and save states); the faces' texture page, CLUT and uv are moved there, and the spots are checked
 every time the portrait is drawn and written again if needed (level load, state load). In Let There Be Light the colours
 get that level's own night tone (`port_dark`: red / 10, green gone, blue from the brightness, fitted to its night wall
-palettes). Mirrorland (the house upside down) and Be Bad are left out. Multiplayer golf could not be entered for a
-check (entering db 22 from the hub runs out of memory in a test); it uses the same code with its own spots.
+palettes). Mirrorland (the house upside down) and Be Bad are left out. The Unused House (db 22) uses the
+same code with its own spots.
 
 Drawer Top (part of Minor Fixes, 2026-12-03; `runtime/hooks.c` `drawer_top`, from the object draw hooks; debug
 `RUGRATS_DRAWERTOP=0/1` alone): the pulled-out kitchen drawer (a box: corners +-544, +-131, +-579, front at z +579;

@@ -1462,7 +1462,8 @@ static MenuItem menu_items[] = {
       "in the house; the garage windows show the night sky. Original: as on the disc.", T_ENH },
     { "Cookie Race Fixes", MI_CHOICE, &opt.cookie_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "cookie_fixes", NULL,
       "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is "
-      "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table. "
+      "back and the trash can and rug are where they belong; the cookie bowl and tray sit on the kitchen table; the "
+      "backyard cookie by Spike's doghouse sits on the race path. "
       "Applies when Cookie Race loads. Original: as on the disc.", T_ENH },
     { "Minor Fixes", MI_CHOICE, &opt.minor_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "minor_fixes", ap_minorfix,
       "Fixed: characters the game moves turn instead of walking in place; no armchair flicker; banister "
@@ -1633,9 +1634,11 @@ static void confirm_key(int vk) {
 
 /* Level Select (Debug row): a list of the playable levels over the options panel. Going there sets the game's
    own "next level" variable (hooks_level_request), so the current level ends as if through a door and the chosen one
-   loads with its normal intro. Level numbers are the game's databases (0x800C5678); left out: 0 menus and 22 Multiplayer
-   Golf (needs the main menu's player setup). The cut levels 8 Ice Cream Mountain (icecream.c: converted from the
-   disc's pre-release files) and 19 Be Bad (hooks.c bebad_restore) are in; see README "Per-level performance test". */
+   loads with its normal intro. Level numbers are the game's databases (0x800C5678). The cut levels
+   8 Ice Cream Mountain (icecream.c: converted from the disc's pre-release files), 19 Be Bad (hooks.c bebad_restore)
+   and 22, the unused house the game names "Multiplayer Golf" (hooks.c db22_restore; the menu's Multiplayer Golf
+   never loads it), are in, and at the end db 0's own small level, the "Animation Testing Database" (LEVEL00; hooks.c
+   db0_restore, cdrom.c db0_sector); see README "Per-level performance test". */
 int hooks_gameplay(void);
 void hooks_level_request(int db);
 static HFONT font_get(HFONT *cache, int *cache_h, int h, int weight);
@@ -1660,11 +1663,13 @@ static const struct { int db; const char *name; } lvl_list[] = {
     { 10, "Chuckie's Glasses" }, { 11, "Circus Angelicus" }, { 12, "Let There Be Light" }, { 13, "Cookie Race" },
     { 14, "The Return of Mr. Friend" }, { 15, "Mirrorland" }, { 16, "Training Level" }, { 17, "Gold Rush" },
     { 18, "Egg Hunt" }, { 19, "Be Bad (cut level)" }, { 20, "No More Cookies" }, { 21, "Touchdown Tommy" },
+    { 22, "Unused House (cut level)" },
     /* golf dbs are not in hole order: hole = the game's own index (80057d50, also hooks.c golf_idx) + 1; the par
        table 0x800B7FFC read with it matches each hole's HUD. The name table's "Hole One".."Nine" is just db order. */
     { 23, "Golf: hole 5" }, { 24, "Golf: hole 3" }, { 25, "Golf: hole 1" }, { 26, "Golf: hole 7" },
     { 27, "Golf: hole 9" }, { 28, "Golf: hole 2" }, { 29, "Golf: hole 4" }, { 30, "Golf: hole 6" },
     { 31, "Golf: hole 8" },
+    { 0, "Animation Testing Database (test level)" },
 };
 #define LVL_N ((int)(sizeof lvl_list / sizeof lvl_list[0]))
 #define LVL_VIS 12                           /* rows shown at once */

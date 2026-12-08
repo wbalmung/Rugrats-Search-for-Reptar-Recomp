@@ -648,6 +648,18 @@ static int build(Set *S) {
                 }
         }
         if (lg || moved_t != 2) rt_logf("crbath: %d kitchen objects moved onto the table (expected 2)\n", moved_t);
+        /* the backyard cookie by Spike's doghouse (record 224: u32 kind 7 = race cookie, s32 x, y, z; records 223..225
+           are of this kind) sits at the fence, far off the race path near the end of the race. 2026-12-07
+           user: put it in front of where Tommy stands on the path (user's save: Tommy at 44358 1163 33229, facing
+           obj+0x24 = 1464 = 128.7 deg); 1200 ahead along that heading, same height as the other cookies (y 208). */
+        int moved_c = 0;
+        for (uint32_t i = 0; i < cnt; i++) {
+            uint8_t *r = lp.d + 4 + 96 * i;
+            if (rd32(r) == 7 && (int32_t)rd32(r + 4) == 50088 && (int32_t)rd32(r + 8) == 208 && (int32_t)rd32(r + 12) == 29801) {
+                wr32(r + 4, (uint32_t)45295); wr32(r + 12, (uint32_t)32479); moved_c++;
+            }
+        }
+        if (lg || moved_c != 1) rt_logf("crbath: %d doghouse cookie moved onto the race path (expected 1)\n", moved_c);
         if (lg || moved != 2 || added != 2) rt_logf("crbath: objects %u moved, %u added (expected 2 / 2)\n", moved, added);
     }
 
