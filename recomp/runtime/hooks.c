@@ -2882,7 +2882,33 @@ int rt_hook_80076784(void) {
    still turns at its normal rate): he walks a tight circle instead. A held stick behind him, a flick, or the
    d-pad turn in place as before. Read on every frame with the stick pushed; it only matters when |s0| > 90 degrees.
    RUGRATS_ANALOGTURN=0 = original rule. */
+/* Free turning in first person (user 2026-12-08: circling the stick fast in first person confused the controls).
+   8005be24 sets the target heading (player+0x2c) to the stick direction (through the camera) at once, but the facing
+   (+0x24), which the walk moves along, turns toward it at a fixed rate (80 units of 4096 per 5 ticks, ~420 deg/s);
+   the stick going round faster leaves him walking off at an angle, then the 90-degree rule (rt_load_8005c798) stops
+   him to turn in place. Measured (train save, 60 fps, stick at 1080 deg/s): facing 80 / frame behind a target moving
+   205, then a bump. In first person (opt.first_person with the view live) for player 0 while walking (state
+   +0x18c 1 / 2): the 90-degree rule is off and after each call the facing is set to the target, so he walks where the
+   stick points at any turning speed (the next frame's step uses it). RUGRATS_FPFREE=0 = off, RUGRATS_FPFREELOG=1. */
+static int fp_free_env(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FPFREE"); on = e ? atoi(e) != 0 : 1; }
+    return on;
+}
+static int fp_free_on(uint32_t pl) {
+    return fp_free_env() && opt.first_person && fp_on && pl == RCAM_PLAYER && mem_r8(pl + 423) == 0;
+}
+static void fp_free_after(uint32_t pl) {
+    static int lg = -1;
+    if (lg < 0) lg = getenv("RUGRATS_FPFREELOG") != NULL;
+    const int st = mem_r8(pl + 0x18c);
+    const uint16_t f = mem_r16(pl + 0x24), t = mem_r16(pl + 0x2c);
+    if ((st != 1 && st != 2) || ((f ^ t) & 0xfff) == 0) return;
+    if (lg) rt_logf("fpfree f%u st %d face %d -> %d\n", hooks_frame(), st, f & 0xfff, t & 0xfff);
+    mem_w16(pl + 0x24, t);
+}
 uint32_t rt_load_8005c798(uint32_t v) {
+    if (fp_free_on(cpu.r[17])) { analog_want_prev = (int32_t)(cpu.r[18] & 0xfff); return 0; }
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_ANALOGTURN"); on = e ? atoi(e) != 0 : 1; }
     const int32_t want = (int32_t)(cpu.r[18] & 0xfff);
@@ -2973,7 +2999,14 @@ int rt_hook_8005be24(void) {
         lock_aim_fix(pl, before, ticks, db);
         return 1;
     }
-    if (!gallery && (opt.golf_aim <= 0 || db < 22 || db > 31)) return 0;
+    if (!gallery && (opt.golf_aim <= 0 || db < 22 || db > 31)) {
+        if (!fp_free_on(pl)) return 0;
+        inside = 1;
+        f_8005be24();       /* the original */
+        inside = 0;
+        fp_free_after(pl);
+        return 1;
+    }
     int32_t before = (int16_t)mem_r16(pl + 0x2c);
     uint32_t ticks = mem_r32(cpu.r[28] + 156);
     inside = 1;
