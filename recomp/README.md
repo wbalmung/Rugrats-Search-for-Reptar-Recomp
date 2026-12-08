@@ -1212,7 +1212,10 @@ Triangle go with it) stands in the middle of the closet, against its back wall f
 bedside table from the parents' room upstairs (bank 407) without its lamp: the lamp faces are dropped and the
 hole in the table top filled, and the copy goes in as bank 385 under object 66 (never spawned in the house),
 drawers toward the closet door. Both only with the closet; coming back from golf, Tommy now starts by the closet
-door instead of the old corner (return spot table 0x800B8718, 16 bytes per db, holes 23..31).
+door instead of the old corner (return spot table 0x800B8718, 16 bytes per db, holes 23..31). Ice Cream
+Mountain's entry cutscene was staged at the old corner, so while it runs (streamed cutscene in the house, db 25
+next) the bag stands on the bedside table there, turned as the disc places it, its node moved into the front room's object list so it is drawn
+(hubrooms.c `hubrooms_golf_cut`); the house reloads with the bag in the closet. Its opening close shot looked at the bag's body (the bag sits 1104 higher), so `hubrooms_golf_cam` turns the camera of each packet (header quaternion, before the game or Smooth Cutscenes read it) about its own right axis to aim 1104 higher than the disc's shot: fully over frames 1..19, easing to nothing at frame 63, where the pull-back reaches the disc's wide shot (`RUGRATS_GOLFCAM=0` = disc camera).
 Garage door opener (same option, 2026-12-07): the merged garage also gets Let There Be Light's garage door opener
 (object 169, the ceiling box and the door tracks; see Garage Door Opener), which db 10 never places.
 Toy chest (same option, 2026-12-07): the toy chest in Tommy's room (object 383) is an entrance to the Training

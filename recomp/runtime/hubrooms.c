@@ -55,7 +55,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 #include "hw.h"
+#include "cpu.h"
 #include "savestate.h"
 
 int cd_disc_read(uint32_t lba, uint8_t *out);
@@ -1178,10 +1180,141 @@ static int want(void) {
     return env >= 0 ? env : opt.hub_world;
 }
 int hubrooms_on(void) { return want(); }   /* hooks.c: sleeping Grandpa is part of the same option */
+/* Ice Cream Mountain's entry cutscene (2026-12-08, user): it was staged at the golf bag's old corner, so Tommy looks at
+   the bedside table there. While a streamed cutscene runs in the house with db 25 next (0x800C4918), the bag (object
+   399 still at its closet spot) stands on the table instead: table top y 571 - 637 = -66, bag model y -1606..1606,
+   unturned as the disc places it in that corner (user; the strap reaches past the table's 996 width along x). Called from hooks.c's packet hook;
+   the level loads right after, and the house comes back from the disc with the bag in the closet. The game draws a
+   room's objects only with the room, so the game's room update 8004a34c moves the bag from the closet's object list
+   (room 48) to the front room's (16), as the cutscene player does for the objects it moves. */
+#define GOLF_TOP_Y (TABLE_Y - 637 - 1606)
+static int golf_cut_on, golf_cam_last;   /* the bag was put on the table for this cutscene (cleared on the next hub build/apply) */
+static uint32_t find_obj(uint32_t tbl, int nrooms, uint16_t id, int32_t x, int32_t y, int32_t z, int *room) {
+    for (int r = 0; r < nrooms; r++) {
+        int g = 0;
+        for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+            const uint32_t o = mem_r32(nd + 8);
+            if (o && mem_r16(o + 150) == id && (int32_t)mem_r32(o + 0x18) == x && (int32_t)mem_r32(o + 0x1c) == y &&
+                (int32_t)mem_r32(o + 0x20) == z) { *room = r; return nd; }
+        }
+    }
+    return 0;
+}
+void hubrooms_golf_cut(void) {
+    if (!want() || mem_r32(0x800C5678u) != 1 || mem_r32(0x800C4918u) != 25) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu);
+    const int nrooms = (int)mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || nrooms <= 0 || nrooms > 128) return;
+    int rb = -1, rt = -1;
+    const uint32_t nb = find_obj(tbl, nrooms, GOLF_OBJ, GOLF_NX, GOLF_Y, GOLF_NZ, &rb);
+    if (!nb) return;                                       /* not in the closet (moved already, or option was off) */
+    const uint32_t o = mem_r32(nb + 8);
+    if (!find_obj(tbl, nrooms, TABLE_OBJ, TABLE_X, TABLE_Y, TABLE_Z, &rt)) return;
+    mem_w32(o + 0x18, (uint32_t)TABLE_X); mem_w32(o + 0x1c, (uint32_t)GOLF_TOP_Y); mem_w32(o + 0x20, (uint32_t)TABLE_Z);
+    for (int k = 0; k < 9; k++) mem_w16(o + 4 + 2u * k, k % 4 ? 0 : 4096);   /* rotation (int16 3x3 at +4): as on the disc */
+    {   /* the game's own room update for a moved object (8004a34c, as the cutscene player calls it at 80073eec) */
+        extern void f_8004a34c(void);
+        uint32_t save[32];
+        memcpy(save, cpu.r, sizeof save);
+        cpu.r[4] = o; cpu.r[31] = 0x80073eecu; f_8004a34c();
+        memcpy(cpu.r, save, sizeof save);
+    }
+    golf_cut_on = 1; golf_cam_last = -1;
+    rt_logf("hubworld: Ice Cream Mountain cutscene, golf bag %08x on the bedside table (room %d -> %d, table %d)\n", o, rb,
+            mem_r8(o + 59), rt);
+}
+/* Its camera (2026-12-08, user): the opening shot looks at the bag's top where the disc has it (clubs' heads in view);
+   with the bag 1104 higher on the table it showed the bag's body. Packet header (before the game or the Smooth
+   Cutscenes copy reads it): +0 frame, +4..+0xc eye, +0x10/+0x14 quaternion (13-bit fields, record counts in the top
+   6 bits). */
+/* The shot: frames 1..19 hold over the bag (eye 26099,-2946,-8170), 20..62 pull back to the wide shot held from 63.
+   q = (x, y, z, w) * 4096; the rows of its rotation matrix are the camera's axes in the world, row 3 = view direction
+   (frame 1's points at the bag). The camera turns about its own right axis (row 1) so that it aims at the point the
+   disc's shot aims at (where the view passes the bag's old upright axis) raised by the bag's lift, 1104, times a
+   weight: 1 up to frame 19, easing to 0 at frame 63, so the pull-back ends on the disc's wide shot. The eye is left
+   alone. RUGRATS_GOLFCAM=0 = the disc's camera, RUGRATS_GOLFCAMLOG=1 logs each packet. */
+#define GOLF_LIFT  (GOLF_Y - GOLF_TOP_Y)
+#define GOLF_CAM_HOLD 19
+#define GOLF_CAM_END  63
+void hubrooms_golf_cam(uint32_t pk) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_GOLFCAM"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || !golf_cut_on || !pk || mem_r32(pk) == 0xDDDDDDDDu || mem_r32(0x800C5678u) != 1) return;
+    const uint32_t fr = mem_r32(pk) & 0xFFFF, w0 = mem_r32(pk + 0x10), w1 = mem_r32(pk + 0x14);
+    if ((int)fr == golf_cam_last) return;   /* this packet was turned already */
+    golf_cam_last = (int)fr;
+    const int32_t qi[4] = { (int32_t)(w0 << 19) >> 19, (int32_t)(w0 << 6) >> 19,
+                            (int32_t)(w1 << 19) >> 19, (int32_t)(w1 << 6) >> 19 };
+    const double eye[3] = { (int32_t)mem_r32(pk + 4), (int32_t)mem_r32(pk + 8), (int32_t)mem_r32(pk + 12) };
+    double wgt = 0;
+    if (fr >= 1 && fr <= GOLF_CAM_HOLD) wgt = 1;
+    else if (fr > GOLF_CAM_HOLD && fr < GOLF_CAM_END) {
+        const double u = (double)(fr - GOLF_CAM_HOLD) / (GOLF_CAM_END - GOLF_CAM_HOLD);
+        wgt = 1 - u * u * (3 - 2 * u);
+    }
+    const int lg2 = getenv("RUGRATS_GOLFCAMLOG") != NULL;
+    if (wgt <= 0) {
+        if (lg2) rt_logf("golfcam f %u eye %.0f %.0f %.0f q %d %d %d %d (disc)\n", fr, eye[0], eye[1], eye[2], qi[0], qi[1], qi[2], qi[3]);
+        return;
+    }
+    double n = 0;
+    for (int i = 0; i < 4; i++) n += (double)qi[i] * qi[i];
+    if (n <= 0) return;
+    n = sqrt(n);
+    const double x = qi[0] / n, y = qi[1] / n, z = qi[2] / n, w = qi[3] / n;
+    double R[3][3] = {
+        { 1 - 2 * (y * y + z * z), 2 * (x * y - w * z),     2 * (x * z + w * y) },
+        { 2 * (x * y + w * z),     1 - 2 * (x * x + z * z), 2 * (y * z - w * x) },
+        { 2 * (x * z - w * y),     2 * (y * z + w * x),     1 - 2 * (x * x + y * y) },
+    };
+    const double *f = R[2];
+    const double fxz = f[0] * f[0] + f[2] * f[2];
+    if (fxz < 1e-6) return;
+    const double d = ((GOLF_X - eye[0]) * f[0] + (GOLF_Z - eye[2]) * f[2]) / fxz;   /* nearest the old upright axis */
+    if (d <= 0) return;
+    double t[3];
+    for (int i = 0; i < 3; i++) t[i] = d * f[i];
+    t[1] -= GOLF_LIFT * wgt;                                                          /* y is down */
+    const double a2 = t[0] * R[1][0] + t[1] * R[1][1] + t[2] * R[1][2];
+    const double a3 = t[0] * R[2][0] + t[1] * R[2][1] + t[2] * R[2][2];
+    const double al = atan2(a2, a3), c = cos(al), s = sin(al);
+    for (int i = 0; i < 3; i++) {
+        const double r2 = R[1][i], r3 = R[2][i];
+        R[1][i] = c * r2 - s * r3;
+        R[2][i] = c * r3 + s * r2;
+    }
+    double q[4];   /* matrix -> (x, y, z, w), the inverse of the formula above */
+    const double tr = R[0][0] + R[1][1] + R[2][2];
+    if (tr > 0) {
+        const double S = sqrt(tr + 1) * 2;
+        q[3] = S / 4; q[0] = (R[2][1] - R[1][2]) / S; q[1] = (R[0][2] - R[2][0]) / S; q[2] = (R[1][0] - R[0][1]) / S;
+    } else if (R[0][0] > R[1][1] && R[0][0] > R[2][2]) {
+        const double S = sqrt(1 + R[0][0] - R[1][1] - R[2][2]) * 2;
+        q[3] = (R[2][1] - R[1][2]) / S; q[0] = S / 4; q[1] = (R[0][1] + R[1][0]) / S; q[2] = (R[0][2] + R[2][0]) / S;
+    } else if (R[1][1] > R[2][2]) {
+        const double S = sqrt(1 + R[1][1] - R[0][0] - R[2][2]) * 2;
+        q[3] = (R[0][2] - R[2][0]) / S; q[0] = (R[0][1] + R[1][0]) / S; q[1] = S / 4; q[2] = (R[1][2] + R[2][1]) / S;
+    } else {
+        const double S = sqrt(1 + R[2][2] - R[0][0] - R[1][1]) * 2;
+        q[3] = (R[1][0] - R[0][1]) / S; q[0] = (R[0][2] + R[2][0]) / S; q[1] = (R[1][2] + R[2][1]) / S; q[2] = S / 4;
+    }
+    const double dot = q[0] * x + q[1] * y + q[2] * z + q[3] * w;
+    int32_t qo[4];
+    for (int i = 0; i < 4; i++) {
+        double v = (dot < 0 ? -q[i] : q[i]) * n;   /* same hemisphere and length as the packet's */
+        v = v > 4095 ? 4095 : v < -4096 ? -4096 : v;
+        qo[i] = (int32_t)lround(v);
+    }
+    mem_w32(pk + 0x10, (w0 & 0xFC000000u) | ((uint32_t)(qo[1] & 0x1FFF) << 13) | (uint32_t)(qo[0] & 0x1FFF));
+    mem_w32(pk + 0x14, (w1 & 0xFC000000u) | ((uint32_t)(qo[3] & 0x1FFF) << 13) | (uint32_t)(qo[2] & 0x1FFF));
+    if (lg2) rt_logf("golfcam f %u eye %.0f %.0f %.0f q %d %d %d %d -> %d %d %d %d (weight %.2f, tilt %.1f deg)\n", fr,
+                     eye[0], eye[1], eye[2], qi[0], qi[1], qi[2], qi[3], qo[0], qo[1], qo[2], qo[3], wgt, al * 57.29578);
+}
 static uint32_t orig[F_N][2];
 static int orig_ok[F_N];
 static void apply(void) {
     if (lg < 0) lg = getenv("RUGRATS_HUBLOG") != NULL;
+    golf_cut_on = 0;
     int on = want();
     if (on && state == 0) state = build() ? 1 : -1;
     if (state < 0) on = 0;

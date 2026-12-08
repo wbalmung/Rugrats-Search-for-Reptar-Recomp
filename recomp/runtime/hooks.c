@@ -6026,6 +6026,7 @@ int rt_hook_8007412c(void) {
     cut_last_vbl = hooks_frame(); cut_seen = 1;   /* cutscene_prop(): a streamed cutscene is running */
     if (inside) return 0;
     { void hooks_grandpa_cut(void); hooks_grandpa_cut(); }   /* Hub World Enhancements: Grandpa's eyes open again */
+    { void hubrooms_golf_cut(void); hubrooms_golf_cut(); }   /* Hub World Enhancements: golf bag on the bedside table */
     uint32_t gp = cpu.r[28];
     uint32_t cnt0 = mem_r16(gp + 3508);
     const int sm = cutsm_active();
@@ -6073,6 +6074,7 @@ int rt_hook_8007412c(void) {
     }
     static uint8_t tmp[CUTP_MAX];
     uint32_t pk = mem_r8(gp + 104) ? mem_r32(gp + 96) : 0, pl = 0;
+    { void hubrooms_golf_cam(uint32_t); hubrooms_golf_cam(pk); }   /* Hub World Enhancements: camera on the bag's top */
     if (sm && pk && mem_r32(pk) != 0xDDDDDDDDu && (pl = cutp_len(pk)) != 0)
         for (uint32_t i = 0; i < pl; i += 4) { const uint32_t w = mem_r32(pk + i); memcpy(tmp + i, &w, 4); }
     const uint32_t ra_in = cpu.r[31];
