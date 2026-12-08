@@ -103,6 +103,31 @@ static const struct {
     {  67,  386,  386, 255, 512, 20, 49738, 709, 12310,  296, 128, 16, 128, 512, 60,   0, 4096 },
 };
 #define NBONUS (sizeof bonus / sizeof bonus[0])
+/* Golf bag and bedside table (2026-12-07, user; with the closet only): the golf bag in the front room's corner by the
+   closet (object 399, model 514; its spawn record makes it the Ice Cream Mountain entrance: +46 6, +66 db 25, so its
+   label and Triangle go with it) is moved to the middle of the closet's back wall (facing the door) and turned 90 degrees (the model is 1341 wide
+   across x with its strap, the closet 1024). Its corner gets the small bedside table from the parents' room upstairs
+   (object 185, bank 407) without its lamp (model_drop_lamp), as its own model: object 66 (the hub never spawns it,
+   its table record is laid out as 185's) maps to bank 385, which the hub's bank does not have. Model y 453 = bottom,
+   floor 1024; drawers on local -z, turned 180 degrees like upstairs so they face the closet door (+z). */
+static uint32_t golfmoved;   /* build(): golf bag records moved into the closet (1 expected) */
+/* Where Tommy is put back in the house after a level: the game's table 0x800B8718, 16 bytes per db {x, y, z, 0}.
+   Golf holes 23..31 have the spot in front of the golf bag's old corner (26808,779,-8518); with the bag moved they
+   get one in the front room by the closet door. Option off: the exe's own. */
+#define RET_TAB    0x800B8718u
+static const int32_t ret_golf[3] = { 28200, 779, -6144 };
+#define GOLF_OBJ   399
+#define GOLF_X     27939
+#define GOLF_Y     (-568)
+#define GOLF_Z     (-9604)
+#define GOLF_NX    30230
+#define GOLF_NZ    (-6144)
+#define TABLE_OBJ  66
+#define TABLE_BANK 385
+#define TABLE_SRC  407
+#define TABLE_X    28140
+#define TABLE_Y    571
+#define TABLE_Z    (-9535)
 
 enum { F_LEVEL, F_COL, F_LP, F_MOD, F_RAW, F_N };
 static const uint16_t hub_id[F_N] = { 435, 467, 403, 243, 500 };   /* LEVEL01.BIN .COL DB01LP DB01MOD DB01A.RAW */
@@ -509,6 +534,66 @@ static int model_mirror_z(uint8_t *m, uint32_t len) {
     }
     return 1;
 }
+/* The bedside table without its lamp (2026-12-07, user): bank 407 (object 185, upstairs by the parents' bed) is one
+   model, table + lamp. Vertices 0..23 are the table (y -637 = top, 453 = bottom); 24..43 the lamp, whose base ring
+   24 / 27 / 29 / 31 / 33 lies on the top (y -637) and is part of the top's triangulation. Every face with a corner
+   above the top (y < -637) goes; the pentagon left in the top is filled with three flat triangles in the top's
+   colour (copied from a kept top face, corner order as the top's: clockwise seen from above). Faces are the last
+   thing in the record, so it only shrinks; *len is set to the new length. Returns 0 (record untouched) if the model
+   is not the one expected. */
+static int model_drop_lamp(uint8_t *m, uint32_t *len) {
+    static const uint8_t ring[5] = { 24, 27, 29, 31, 33 }, fill[3][3] = { { 24, 29, 27 }, { 24, 31, 29 }, { 24, 33, 31 } };
+    const uint32_t n = *len;
+    if (n < 0x20) return 0;
+    const uint32_t nv = rd32(m + 0x10) & 0xffff, vo = rd32(m + 0x14), a0 = rd32(m + 0x1c);
+    if (nv != 44 || vo + 8 * nv > n || a0 >= n) return 0;
+    for (int k = 0; k < 5; k++) if ((int16_t)rd16(m + vo + 8 * ring[k] + 2) != -637) return 0;
+    uint8_t *out = malloc(n);
+    if (!out) return 0;
+    uint32_t a = a0, o = a0, dropped = 0;
+    int filled = 0, ok = 0;
+    memcpy(out, m, a0);
+    for (int g = 0; g < 64 && a + 4 <= n; g++) {
+        const uint32_t hd = rd32(m + a), t = hd & 0xffff, c = hd >> 16;
+        if (t == 0xff || !c) { memcpy(out + o, m + a, 4); o += 4; ok = 1; break; }
+        a += 4;
+        const uint32_t st = (t == 0x34 || t == 0x24 || t == 0x3c || t == 0x2c) ? 0x18 :
+                            (t == 0x30 || t == 0x20 || t == 0x28 || t == 0x38) ? 0xc : 0;
+        if (!st || a + c * st > n) break;
+        const uint32_t ho = o;
+        uint32_t kept = 0;
+        o += 4;
+        const uint8_t *top = NULL;
+        for (uint32_t k = 0; k < c; k++, a += st) {
+            const uint8_t *f = m + a;
+            int up = 0, ontop = 1;
+            for (int v = 4; v < 7; v++) {
+                if (f[v] >= nv) { up = 1; break; }
+                const int y = (int16_t)rd16(m + vo + 8 * f[v] + 2);
+                up |= y < -637; ontop &= y == -637;
+            }
+            if (up) { dropped++; continue; }
+            if (t == 0x20 && ontop) top = f;
+            memcpy(out + o, f, st); o += st; kept++;
+        }
+        if (t == 0x20 && top && !filled && o + 3 * 0xc <= n) {   /* this group lost far more than three */
+            for (int k = 0; k < 3; k++) {
+                memcpy(out + o, top, 0xc);
+                memcpy(out + o + 4, fill[k], 3);
+                o += 0xc; kept++;
+            }
+            filled = 1;
+        }
+        if (kept) wr32(out + ho, t | kept << 16);
+        else o = ho;                                   /* an empty group would end the list */
+        if (o > n) break;
+    }
+    if (!ok || !filled || dropped < 3 || o > n) { free(out); return 0; }
+    memcpy(m, out, o);
+    *len = o;
+    free(out);
+    return 1;
+}
 /* bank: +0 c0de0001, +4 n, n x (id << 21 | offset), records from 8 + 4n; a record ends at the next offset */
 static int bank_rec(const uint8_t *b, uint32_t n, uint32_t id, uint32_t *off, uint32_t *len) {
     if (n < 8 || rd32(b) != 0xc0de0001u) return 0;
@@ -543,6 +628,7 @@ static int build(void) {
     uint8_t *tl = NULL, *tc = NULL, *tr = NULL, *NT = NULL;   /* Touchdown Tommy's level / collision / sheet */
     uint32_t tln = 0, tcn = 0, trn = 0;
     int closet = 0, tdy = 0, tmap[MAXR];
+    golfmoved = 0;
     memset(tcache, 0, sizeof tcache); ntcache = 0; nnew = 0; newpal = 0; nfree = 0; tex_moved = tex_same = 0;
     tex.n = 0; ntex = 0;
     for (int i = 0; i < F_N; i++) {
@@ -809,6 +895,14 @@ static int build(void) {
             int drop = 0;
             for (int k = 0; k < nknob; k++) drop |= v[0] == 1 && v[1] == 527 && v[2] == knob[k][0] && v[3] == knob[k][1] && v[4] == knob[k][2];
             if (drop) { gone++; continue; }
+            if (closet && v[0] == 1 && v[1] == GOLF_OBJ && v[2] == GOLF_X && v[3] == GOLF_Y && v[4] == GOLF_Z) {
+                uint8_t c[96];                       /* the golf bag (Ice Cream Mountain entrance) into the closet */
+                memcpy(c, r, 96);
+                wr32(c + 8, (uint32_t)GOLF_NX); wr32(c + 16, (uint32_t)GOLF_NZ);
+                wr32(c + 24, 0); wr32(c + 28, 2896); wr32(c + 32, 0); wr32(c + 36, 2896);   /* 90 degrees about y */
+                put(&lp, c, 96); cnt++; golfmoved++;
+                continue;
+            }
             if (closet && room_at(rrec, 44, v + 2) < 0 && room_at(rrec, NR, v + 2) >= 48) {
                 uint8_t c[96];
                 memcpy(c, r, 96);
@@ -859,6 +953,15 @@ static int build(void) {
             wr32(r + 36, (uint32_t)-1060);
             put(&lp, r, 96); cnt++; added++;
         }
+        if (closet && golfmoved == 1) {   /* the lampless bedside table where the golf bag stood (see TABLE_OBJ) */
+            uint8_t r[96];
+            memset(r, 0, sizeof r);
+            const int32_t v[5] = { 1, TABLE_OBJ, TABLE_X, TABLE_Y, TABLE_Z };
+            memcpy(r, v, 20);
+            wr32(r + 28, 4096);               /* turned 180 degrees like the one upstairs: drawers toward +z, the door */
+            put(&lp, r, 96); cnt++; added++;
+        }
+        if (closet && golfmoved != 1) rt_logf("hubworld: golf bag not found (%u), not moved\n", golfmoved);
         wr32(lp.d, cnt);
         NEED(gone == (uint32_t)nknob);
         if (lg) rt_logf("hubworld: objects -%u knobs +%u\n", gone, added);
@@ -872,10 +975,10 @@ static int build(void) {
         NEED(rd32(M) == 0xc0de0001u && base <= hn[F_MOD]);
         uint8_t *recs = malloc(hn[F_MOD] - base + 65536);
         NEED(recs);
-        uint32_t rl = hn[F_MOD] - base, *ents = malloc(4 * (n + 8)), ne = 0;
+        uint32_t rl = hn[F_MOD] - base, *ents = malloc(4 * (n + 12)), ne = 0;
         if (!ents) { free(recs); NEED(0); }
         memcpy(recs, M + base, rl);
-        uint32_t addid[8], addoff[8], na = 0;
+        uint32_t addid[12], addoff[12], na = 0;
         for (unsigned t = 0; t < sizeof take / sizeof take[0]; t++) {
             uint32_t doff, dlen, hoff, hlen;
             if (!bank_rec(d[F_MOD], dn[F_MOD], take[t], &doff, &dlen) || dlen > 65536) { free(recs); free(ents); NEED(0); }
@@ -896,13 +999,41 @@ static int build(void) {
             if (!bank_rec(M, hn[F_MOD], 498, &hoff, &hlen) || !model_mirror_z(recs + hoff - base, hlen))
                 rt_logf("hubworld: closet door model 498 not mirrored\n");
         }
+        if (closet && golfmoved == 1) {   /* the bedside table without its lamp as TABLE_BANK (see TABLE_OBJ) */
+            uint32_t hoff, hlen;
+            uint8_t *m = NULL;
+            uint32_t xo, xl;                   /* TABLE_BANK must be free in the hub's bank */
+            int tok = na < 12 && !bank_rec(M, hn[F_MOD], TABLE_BANK, &xo, &xl) &&
+                      bank_rec(M, hn[F_MOD], TABLE_SRC, &hoff, &hlen) && hlen <= 65536;
+            if (tok) {
+                tok = (m = malloc(hlen)) != NULL;
+                if (tok) { memcpy(m, M + hoff, hlen); tok = model_drop_lamp(m, &hlen); }
+            }
+            if (tok) {
+                recs = realloc(recs, rl + hlen);
+                memcpy(recs + rl, m, hlen);
+                addid[na] = TABLE_BANK; addoff[na++] = rl; rl += hlen;
+                if (lg) rt_logf("hubworld: bedside table %u without its lamp as %u (%u bytes)\n", TABLE_SRC, TABLE_BANK, hlen);
+            } else {                           /* no model: take the table's spawn record back out */
+                rt_logf("hubworld: bedside table model not added\n");
+                const uint32_t nl = rd32(lp.d);
+                for (uint32_t i = 0; i < nl; i++) {
+                    uint8_t *r = lp.d + 4 + 96 * i;
+                    if (rd32(r) != 1 || rd32(r + 4) != TABLE_OBJ || (int32_t)rd32(r + 8) != TABLE_X) continue;
+                    memmove(r, r + 96, lp.n - (size_t)(r + 96 - lp.d));
+                    lp.n -= 96; wr32(lp.d, nl - 1);
+                    break;
+                }
+            }
+            free(m);
+        }
         for (size_t b = 0; b < NBONUS; b++) {   /* bonus entrance models (see bonus[]) */
             if (!bonus[b].donor_mod) continue;      /* the hub's own model */
             uint32_t mn = 0, rn = 0, doff, dlen;
             uint8_t *dm = disc_file(bonus[b].donor_mod, &mn, NULL);
             uint8_t *dr = bonus[b].donor_raw ? disc_file(bonus[b].donor_raw, &rn, NULL) : NULL;
             uint8_t *m = NULL, *nb2 = NULL;
-            int bok = dm && bank_rec(dm, mn, bonus[b].donor_bank, &doff, &dlen) && dlen <= 65536 && na < 8 &&
+            int bok = dm && bank_rec(dm, mn, bonus[b].donor_bank, &doff, &dlen) && dlen <= 65536 && na < 12 &&
                       (m = malloc(dlen)) != NULL;
             if (bok) memcpy(m, dm + doff, dlen);
             if (bok && bonus[b].donor_raw) {        /* textured: that level's sheet is the donor for this one call */
@@ -1032,6 +1163,15 @@ static void apply(void) {
         if (!orig_ok[i]) { exe_entry(hub_id[i], &orig[i][0], &orig[i][1]); orig_ok[i] = 1; }
         mem_w32(a, on ? vf[i].lba : orig[i][0]);
         mem_w32(a + 4, on ? vf[i].n : orig[i][1]);
+    }
+    for (int db = 23; db <= 31; db++) {               /* golf return spots (see RET_TAB) */
+        const int set = on && golfmoved == 1;
+        for (int k = 0; k < 3; k++) {
+            int32_t v;
+            memcpy(&v, game_exe + 0x800 + (RET_TAB + 16u * db + 4u * k - 0x80010000u), 4);
+            if (set) v = ret_golf[k];
+            mem_w32(RET_TAB + 16u * db + 4u * k, (uint32_t)v);
+        }
     }
     uint32_t pool;
     memcpy(&pool, game_exe + 0x800 + (POOL_TAB + 4 - 0x80010000u), 4);

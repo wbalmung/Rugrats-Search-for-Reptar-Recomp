@@ -1205,7 +1205,14 @@ be walked into. The house parks seven Reptar bar spawn records (object 835) insi
 used to be, so the game filed the bar under room 0 and never drew it in the world; inside the new closet room it
 was drawn wherever the game had moved it, through the walls. Hub spawn points in no hub room that the closet rooms
 would take are moved 1500 units east into the wall behind the closet (checked against every room box: in no room
-again). If db 21's
+again). Golf bag and bedside table (same option, 2026-12-07): the golf bag in the front room's corner by the
+closet (object 399, the Ice Cream Mountain entrance: its spawn record carries the level, so the label and
+Triangle go with it) stands in the middle of the closet, against its back wall facing the door, turned 90 degrees to fit. Its corner gets the small
+bedside table from the parents' room upstairs (bank 407) without its lamp: the lamp faces are dropped and the
+hole in the table top filled, and the copy goes in as bank 385 under object 66 (never spawned in the house),
+drawers toward the closet door. Both only with the closet; coming back from golf, Tommy now starts by the closet
+door instead of the old corner (return spot table 0x800B8718, 16 bytes per db, holes 23..31).
+If db 21's
 data is not as expected the closet is left out (log line) and the rest is built as before. Debug:
 `RUGRATS_CLOSETDOOR=0` leaves the door object out.
 Bathroom ceiling (Minor Fixes since 2026-12-03; hubrooms.c `bath_ceiling_fix`): the bathroom's green ceiling had a two-tile beige

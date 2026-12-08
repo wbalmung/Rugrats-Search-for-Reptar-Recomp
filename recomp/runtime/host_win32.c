@@ -1470,9 +1470,9 @@ static MenuItem menu_items[] = {
       "without gap, on the steps; no beige bathroom ceiling patch; kitchen drawer has a top; flowers on the "
       "ground; family portrait in the front room. Original: as on the disc.", T_ENH },
     { "Hub World Enhancements", MI_CHOICE, &opt.hub_world, v_bool, 2, off_on, NULL, NULL, "game", "hub_world", NULL,
-      "On: explore the family room, garage and front door closet (from other levels on your disc); Grandpa naps, DiDi "
-      "washes up, Stu types; replay finished bonus stages; alphabet block back. Applies when the house "
-      "loads. Off: original.", T_ENH },
+      "On: explore the family room, garage and front door closet (golf bag inside); Grandpa naps, DiDi washes "
+      "up, Stu types; replay finished bonus stages; alphabet block back. Applies when the house loads. Off: "
+      "original.", T_ENH },
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
       "Fixed: the bulbs over the bathroom mirror get their texture (no green squares) and the living-room toys "
       "and alphabet block can be picked up as in the house. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
