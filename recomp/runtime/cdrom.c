@@ -159,6 +159,7 @@ int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     if (icm_sector(lba, out)) return 1;   /* icecream.c: Ice Cream Mountain converted from this disc */
     if (hub_sector(lba, out)) return 1;   /* hubrooms.c: the house with the family room and garage (Hub World Enhancements) */
     if (crbath_sector(lba, out)) return 1;   /* crbath.c: Cookie Race's bathroom as in the house (Cookie Race Fixes) */
+    { int garage_sector(uint32_t lba, uint8_t *out); if (garage_sector(lba, out)) return 1; }   /* garage.c: garage door opener (Minor Fixes) */
     if (db0_sector(lba, out)) return 1;      /* db 0's texture sheet (above) */
     if (mods_sector(lba, out)) return 1;
     if (!disc || lba >= disc_sectors) { memset(out, 0, 2352); return 0; }

@@ -971,6 +971,16 @@ static int build(void) {
             wr32(r + 36, (uint32_t)-1060);
             put(&lp, r, 96); cnt++; added++;
         }
+        {   /* garage door opener (2026-12-07, user): Let There Be Light's object 169 (bank 479, in the hub's bank too):
+               the motor box on the garage ceiling and the two tracks down the sides of the door; db 10, whose garage
+               this is, never places it (garage.c adds it there and in Egg Hunt / No More Cookies, Minor Fixes) */
+            uint8_t r[96];
+            memset(r, 0, sizeof r);
+            const int32_t v[5] = { 1, 169, 46617, -2108, 10115 };
+            memcpy(r, v, 20);
+            wr32(r + 36, 4096);
+            put(&lp, r, 96); cnt++; added++;
+        }
         if (closet && golfmoved == 1) {   /* the lampless bedside table where the golf bag stood (see TABLE_OBJ) */
             uint8_t r[96];
             memset(r, 0, sizeof r);

@@ -1025,8 +1025,9 @@ anims resume at that speed, so the walk plays at 2x until the player stops (same
 first walking frame where neither layer (`obj+0xa8`, `obj+0xb4`) plays 0x27/0x32.
 
 Minor Fixes (Enhancements page, ini `[game] minor_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_MINORFIXES`; an ini
-from before has `npc_turn` / `chair_cushion`, read once as the default) is seven small fixes in one row: Character
-Turning, Armchair Cushion, Banister, Bathroom Ceiling, Drawer Top, Flower Height and Family Portrait (all below).
+from before has `npc_turn` / `chair_cushion`, read once as the default) is eight small fixes in one row: Character
+Turning, Armchair Cushion, Banister, Bathroom Ceiling, Drawer Top, Flower Height, Family Portrait and Garage Door
+Opener (all below).
 
 Golf Jumping (part of Minigolf Fixes, `[game] golf_fixes`; `RUGRATS_GOLFJUMP=0/1` alone,
 `RUGRATS_GOLFJUMPLOG=1` logs each granted jump; 2026-12-05): Cross jumps in the golf holes (db 23..31) like in every other
@@ -1212,6 +1213,8 @@ bedside table from the parents' room upstairs (bank 407) without its lamp: the l
 hole in the table top filled, and the copy goes in as bank 385 under object 66 (never spawned in the house),
 drawers toward the closet door. Both only with the closet; coming back from golf, Tommy now starts by the closet
 door instead of the old corner (return spot table 0x800B8718, 16 bytes per db, holes 23..31).
+Garage door opener (same option, 2026-12-07): the merged garage also gets Let There Be Light's garage door opener
+(object 169, the ceiling box and the door tracks; see Garage Door Opener), which db 10 never places.
 Toy chest (same option, 2026-12-07): the toy chest in Tommy's room (object 383) is an entrance to the Training
 Level (db 16): its spawn record gets +46 6 and +66 16 like the house's level entrances (label "Easy / Training
 Level", sparkles, Triangle). The game only starts db 16 from the title menu, so (only when it was entered from the
@@ -1345,6 +1348,17 @@ every time the portrait is drawn and written again if needed (level load, state 
 get that level's own night tone (`port_dark`: red / 10, green gone, blue from the brightness, fitted to its night wall
 palettes). Mirrorland (the house upside down) and Be Bad are left out. The Unused House (db 22) uses the
 same code with its own spots.
+
+Garage Door Opener (part of Minor Fixes, 2026-12-07; `runtime/garage.c`; debug `RUGRATS_GARAGE=0/1` alone): Let There
+Be Light's garage (db 12, also Be Bad, db 19) has a garage door opener, object 169 (model bank 479): the motor box on
+the ceiling and the two metal tracks that run from it down both sides of the garage door, spawn record at
+46617,-2108,10115 with no rotation. Chuckie's Glasses (db 10), Egg Hunt (db 18) and No More Cookies (db 20) have the
+same garage but never place it, although each level's model file carries bank 479 (placed for that level's own
+texture sheet and colours: Let There Be Light's copy is dark only through its own night colours, so the others come
+out lit like their garage). With the option on, those levels' spawn lists (`DBxxLP.BIN`) are served from virtual
+sectors with that one record added, built once from the player's disc; a list that already places 169 is left
+alone; Off gives the file table's own entry. Applies the next time the level loads. The hub's garage is added with
+Hub World Enhancements (below).
 
 Drawer Top (part of Minor Fixes, 2026-12-03; `runtime/hooks.c` `drawer_top`, from the object draw hooks; debug
 `RUGRATS_DRAWERTOP=0/1` alone): the pulled-out kitchen drawer (a box: corners +-544, +-131, +-579, front at z +579;
