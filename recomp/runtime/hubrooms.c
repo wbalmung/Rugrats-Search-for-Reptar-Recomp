@@ -110,12 +110,21 @@ static const struct {
    (object 185, bank 407) without its lamp (model_drop_lamp), as its own model: object 66 (the hub never spawns it,
    its table record is laid out as 185's) maps to bank 385, which the hub's bank does not have. Model y 453 = bottom,
    floor 1024; drawers on local -z, turned 180 degrees like upstairs so they face the closet door (+z). */
-static uint32_t golfmoved;   /* build(): golf bag records moved into the closet (1 expected) */
+/* Toy chest in Tommy's room (2026-12-07, user): its spawn record (object 383 at 39601,-5781,11113) becomes a hub
+   entrance to the Training Level (db 16): +46 6 and +66 db as the house's own level entrances (the golf bag's record
+   is laid out so), which gives it the label, the sparkles and Triangle (hooks.c names its difficulty line). */
+#define CHEST_OBJ  383
+#define CHEST_X    39601
+#define CHEST_Z    11113
+#define CHEST_DB   16
+static uint32_t golfmoved, chest;   /* build(): golf bag records moved into the closet / toy chest records made an
+                                       entrance (1 each expected) */
 /* Where Tommy is put back in the house after a level: the game's table 0x800B8718, 16 bytes per db {x, y, z, 0}.
-   Golf holes 23..31 have the spot in front of the golf bag's old corner (26808,779,-8518); with the bag moved they
-   get one in the front room by the closet door. Option off: the exe's own. */
+   db 16 has the house's default start (5775,779,19403: the game never sends it there), golf holes 23..31 the spot in
+   front of the golf bag's old corner (26808,779,-8518). With the toy chest / the bag moved they get spots in front
+   of them (Tommy's room floor y -5365 as db 12's; the front room by the closet door). Option off: the exe's own. */
 #define RET_TAB    0x800B8718u
-static const int32_t ret_golf[3] = { 28200, 779, -6144 };
+static const int32_t ret_chest[3] = { 39700, -5365, 11900 }, ret_golf[3] = { 28200, 779, -6144 };
 #define GOLF_OBJ   399
 #define GOLF_X     27939
 #define GOLF_Y     (-568)
@@ -886,6 +895,7 @@ static int build(void) {
         const uint8_t *rrec[50];
         for (int i = 0; i < NR; i++) rrec[i] = i < 44 ? H.rooms + 112 * i : from[i]->rooms + 112 * src[i];
         uint32_t moved = 0, hubonly = 0;
+        chest = 0;
         put32(&lp, 0);
         uint32_t cnt = 0, gone = 0, added = 0;
         for (uint32_t i = 0; i < nh; i++) {
@@ -895,6 +905,13 @@ static int build(void) {
             int drop = 0;
             for (int k = 0; k < nknob; k++) drop |= v[0] == 1 && v[1] == 527 && v[2] == knob[k][0] && v[3] == knob[k][1] && v[4] == knob[k][2];
             if (drop) { gone++; continue; }
+            if (v[0] == 1 && v[1] == CHEST_OBJ && v[2] == CHEST_X && v[4] == CHEST_Z) {
+                uint8_t c[96];                       /* the toy chest: Training Level entrance */
+                memcpy(c, r, 96);
+                wr16(c + 46, 6); wr16(c + 66, CHEST_DB);
+                put(&lp, c, 96); cnt++; chest++;
+                continue;
+            }
             if (closet && v[0] == 1 && v[1] == GOLF_OBJ && v[2] == GOLF_X && v[3] == GOLF_Y && v[4] == GOLF_Z) {
                 uint8_t c[96];                       /* the golf bag (Ice Cream Mountain entrance) into the closet */
                 memcpy(c, r, 96);
@@ -915,6 +932,7 @@ static int build(void) {
             put(&lp, r, 96); cnt++;
         }
         if (lg || hubonly) rt_logf("hubworld: %u spawn points out of the new rooms, %u could not be moved\n", moved, hubonly);
+        if (chest != 1) rt_logf("hubworld: toy chest found %u times (expected 1)\n", chest);
         for (uint32_t i = 0; i < nd; i++) {
             const uint8_t *r = d[F_LP] + 4 + 96 * i;
             int32_t v[5];
@@ -1164,12 +1182,13 @@ static void apply(void) {
         mem_w32(a, on ? vf[i].lba : orig[i][0]);
         mem_w32(a + 4, on ? vf[i].n : orig[i][1]);
     }
-    for (int db = 23; db <= 31; db++) {               /* golf return spots (see RET_TAB) */
-        const int set = on && golfmoved == 1;
+    for (int db = 16; db <= 31; db++) {               /* return spots (see RET_TAB) */
+        const int set = on && ((db == CHEST_DB && chest == 1) || (db >= 23 && golfmoved == 1));
+        if (db != CHEST_DB && db < 23) continue;
         for (int k = 0; k < 3; k++) {
             int32_t v;
             memcpy(&v, game_exe + 0x800 + (RET_TAB + 16u * db + 4u * k - 0x80010000u), 4);
-            if (set) v = ret_golf[k];
+            if (set) v = db == CHEST_DB ? ret_chest[k] : ret_golf[k];
             mem_w32(RET_TAB + 16u * db + 4u * k, (uint32_t)v);
         }
     }

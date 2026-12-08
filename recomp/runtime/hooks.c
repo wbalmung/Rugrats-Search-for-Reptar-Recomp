@@ -1330,9 +1330,36 @@ static void db0_check(void) {
 }
 void hooks_db0_check(void) { db0_check(); }
 void hooks_next_db(int db) { next_db_override = db; }
+/* Training Level from the hub (Hub World Enhancements, 2026-12-07, user): hubrooms.c makes the toy chest in Tommy's
+   room an entrance to db 16. The game only starts db 16 from the title menu, so its pause menu (800398bc) treats it
+   like the hub: "Quit Level" opens "Quit Game?" (lw 0x800C5678 at 80039cc8; db 1 or 16 -> no level quit). When db 16
+   was entered from the hub, that load reads 2 instead, and Quit Level takes the ordinary path back to the hub.
+   Set when the level loop returns 16 from the hub with the option on, cleared when it returns anything but 16
+   (a restart inside db 16 keeps it); kept in save states.
+   Back in the hub the player start (80078f28..) puts Tommy at the return spot of the previous db (0x800C567C) from
+   the table 0x800B8718 (hubrooms.c sets db 16's to the toy chest), except after db 16 (or none): default start.
+   When db 16 came from the chest (train_ret, set as the loop returns 1 from it), the previous-db read for that check
+   gives 0 and the x read that follows (indexed by it) gives db 16's x; y / z are read again from 0x800C567C = 16. */
+static int train_from_hub, train_ret;
+uint32_t rt_load_80039cc8(uint32_t v) { return v == 16 && train_from_hub ? 2 : v; }
+uint32_t rt_load_80078f28(uint32_t v) { return v == 16 && train_ret ? 0 : v; }
+uint32_t rt_load_80078f4c(uint32_t v) {
+    if (!train_ret || mem_r32(0x800C567Cu) != 16) return v;
+    train_ret = 0;
+    rt_logf("level: back from the Training Level at the toy chest\n");
+    return mem_r32(0x800B8718u + 16u * 16u);
+}
 int rt_hook_8006ee14(void) {
     if (cpu.r[31] == 0x80018210u) {
         rt_logf("level: loop returned, next db %d at vblank %u\n", (int)cpu.r[20], hooks_frame());
+        {
+            int hubrooms_on(void);
+            const int cur = (int)mem_r32(0x800C5678u), nx = (int)cpu.r[20];
+            train_ret = nx == 1 && cur == 16 && train_from_hub;
+            if (nx == 16 && cur == 1) train_from_hub = hubrooms_on();
+            else if (nx != 16) train_from_hub = 0;
+            if (nx == 16) rt_logf("level: Training Level %s\n", train_from_hub ? "from the hub's toy chest" : "as on the disc");
+        }
         if ((int32_t)cpu.r[20] == -1) hooks_keep_progress_snap();
         {   /* debug: RUGRATS_NEXTDB=<db> replaces the next database once (any db, also 0) */
             static int done;
@@ -1400,6 +1427,8 @@ void hooks_state(StateIO *s) {
     ST(s, step_last_cycles); ST(s, step_init); ST(s, acc_ticks); ST(s, acc_secs); ST(s, frame_counter);
     ST(s, blink_acc); ST(s, blink_fc); ST(s, blink_step);
     ST(s, hooks_level); ST(s, hooks_level_vbl); ST(s, level_exit_at);
+    if (st_loading(s)) train_from_hub = train_ret = 0;   /* older states: as on the disc */
+    ST(s, train_from_hub); ST(s, train_ret);
     /* presents the pacing hook has not consumed yet (the host present counter itself is not game state) */
     uint32_t pending = present_count - frame_present;
     ST(s, pending);

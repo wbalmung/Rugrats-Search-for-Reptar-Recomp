@@ -147,6 +147,9 @@ LOAD_HOOKS = {
     0x8005c0ec: "player movement 8005be24: d-pad y axis (Analog Movement, same)",
     0x8005d4fc: "player idle 8005d11c: database number at the jump gate (Golf Jumping: golf holes may jump)",
     0x8005e770: "player walk body 8005e1f4: database number at the jump gate (Golf Jumping, same)",
+    0x80039cc8: "pause menu 800398bc: database number at the Quit Level gate (Training Level entered from the hub's toy chest quits to the hub)",
+    0x80078f28: "hub player start 80078xxx: previous database (16 = Training Level is sent to the default start; from the toy chest it is not)",
+    0x80078f4c: "hub player start: return spot x from the table 0x800B8718 (the toy chest's, with the previous read)",
     0x80061480: "movement 80061448 (second mover): d-pad x axis (Analog Movement, same)",
     0x800614ec: "movement 80061448: d-pad y axis (Analog Movement, same)",
 }

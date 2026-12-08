@@ -1212,6 +1212,13 @@ bedside table from the parents' room upstairs (bank 407) without its lamp: the l
 hole in the table top filled, and the copy goes in as bank 385 under object 66 (never spawned in the house),
 drawers toward the closet door. Both only with the closet; coming back from golf, Tommy now starts by the closet
 door instead of the old corner (return spot table 0x800B8718, 16 bytes per db, holes 23..31).
+Toy chest (same option, 2026-12-07): the toy chest in Tommy's room (object 383) is an entrance to the Training
+Level (db 16): its spawn record gets +46 6 and +66 16 like the house's level entrances (label "Easy / Training
+Level", sparkles, Triangle). The game only starts db 16 from the title menu, so (only when it was entered from the
+chest, remembered in save states): the pause menu's Quit Level is not turned into Quit Game (load hook 80039cc8),
+and back in the house (Quit Level, or the level's own exit door to db 1) Tommy starts in front of the chest
+instead of the default start (db 16's return spot set; load hooks 80078f28 / 80078f4c get past the game's 'after
+db 16: default start' check). Started from the title menu, the Training Level behaves as on the disc.
 If db 21's
 data is not as expected the closet is left out (log line) and the rest is built as before. Debug:
 `RUGRATS_CLOSETDOOR=0` leaves the door object out.

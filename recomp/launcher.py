@@ -240,7 +240,8 @@ SETTINGS = [
     ("Enhancements", "Hub World Enhancements", "game", "hub_world", 1, BOOL, OFF_ON,
      "On: the family room and garage behind the closed doors can be explored (from Chuckie's Glasses, read from "
      "your disc), and the closet behind the front room's door stands open (from Touchdown Tommy), with the golf bag "
-     "(Ice Cream Mountain) inside and a bedside table in its old corner; "
+     "(Ice Cream Mountain) inside and a bedside table in its old corner; the toy chest in Tommy's room takes you "
+     "to the Training Level (and you come back to it); "
      "Grandpa naps in his armchair, DiDi washes up and Stu types at the basement computer; "
      "an alphabet block is back on the living room floor. "
      "Applies when the house loads."),
