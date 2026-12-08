@@ -173,6 +173,7 @@ typedef struct {
     int voice_restore;   /* 1 = idle chatter also plays voice lines the game never requests (hooks.c), 0 = original */
     int note_fade;       /* 1 = released notes fade over >= ~3 ms (game's instant release rate 0 clicks), 0 = original */
     int cine_music;      /* 1 = Fixed: a cutscene's music stop also stops level music with a resume pending (hooks.c cine_music_fix); 0 = original */
+    int fp_limbs;        /* First Person Limbs (F1 Enhancements, ini [input] fp_limbs, default 0 = Hidden): 1 = arms / legs drawn in first person (hooks.c fp_head_hide_set) */
     int first_person;    /* First Person Camera (F1 Enhancements, ini [input] first_person, default 0): eye at the player's head (hooks.c fp_*) */
     int rcam_override;   /* 1 = right-stick camera also in levels where it is off by default (hooks.c rcam_excluded) */
     int wall_bonk;       /* 1 = original: walking into a wall bonks (anim, sound, short lock); 0 = just stop */

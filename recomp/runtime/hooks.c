@@ -2045,8 +2045,8 @@ int rt_hook_8002b660(void) {
    so the game's follow camera never sees it. Eye = the head joint of the player's skeleton (world joint records at
    player+0x248, 0x20 bytes each, translation at +0x14: joint 0 root, 1 torso, 2 head) lifted a little; direction =
    fp_yaw / fp_pitch, turned by the right stick (host_rstick, as the other cameras); R1 turns the view to the way the
-   player faces. Movement stays camera relative, so forward walks where you look. The model is drawn as usual: from
-   inside the head its faces point away (back faces are culled), the torso shows when looking down.
+   player faces. Movement stays camera relative, so forward walks where you look. The model is drawn without its head
+   (see "Body in first person" below): torso, arms and legs show when looking down.
    Only while the game's gameplay camera follows the player: not in fixed staged cameras (cam mode 4), streamed
    cutscenes, or when the game's own camera target is far from the player (in-level cutscene shots); then the normal
    camera runs and the view starts again from it. RUGRATS_FIRSTPERSON=0/1, RUGRATS_FPLOG=1 logs the eye. */
@@ -2111,6 +2111,34 @@ static void fp_face(void) {
                     mem_r16(RCAM_PLAYER + 0x24), a, mem_r16(RCAM_PLAYER + 0x2c));
     if (st != 0 || dirs || lx * lx + ly * ly > 0.04f) return;   /* 0 = standing (also holding a toy); not climbing etc. */
     mem_w16(RCAM_PLAYER + 0x24, (uint16_t)a);
+}
+/* Body in first person: no head, arms and legs shown (user 2026-12-08). The player draw 8003205c draws the skeleton
+   part by part; each part's centre depth (8001eb4c, ra 80032284) under the near limit (sp+0x50) or over 65000 makes it
+   RETURN (L_80032470), not skip the part. Parts are in slot order (0 hips, 1 torso, 2 head, then arms / legs), so with
+   the eye inside the head only hips and torso were ever drawn (and the post-loop hand carry, see fp_carry).
+   Now, while the player is drawn with the first-person camera of this frame (fp_body): a part under the near limit
+   gets the limit as its depth (the loop goes on) and its mesh is skipped (fp_skip_mesh), and the head part's mesh is
+   always skipped (fp_hide_mesh), both in the part loop (rt_hook_80010000, ra 80032348). Skeleton obj+0x154: part =
+   skel+0x34+slot*40, mesh at +0x24 (skel+0x14+bone = slot); the world joint records at player+0x248 are in slot
+   order, so the head part is slot fp_headj (Tommy: slot 2 = bone 16, mesh 8016d394).
+   Option First Person Limbs (opt.fp_limbs, user 2026-12-08, default Hidden): Hidden ends the loop at the head part
+   (its depth returned as 0x10000, over the 65000 limit), as the game did with the eye inside the head: hips and
+   torso only; Shown = the above. Only while fp_lookat set this frame's view (fp_look_frame): cutscenes, staged cameras
+   and every other camera draw the whole player as the game does. RUGRATS_FPLIMBS=0/1 overrides the option;
+   RUGRATS_FPHEAD=1 = the game's own cull, RUGRATS_FPHEADLOG=1 logs each part. */
+static uint32_t fp_hide_mesh, fp_skip_mesh, fp_look_frame = 0x80000000u;
+static int fp_body;
+static void fp_head_hide_set(void) {
+    static int keep = -1, lg = -1;
+    if (keep < 0) { const char *e = getenv("RUGRATS_FPHEAD"); keep = e ? atoi(e) != 0 : 0; lg = getenv("RUGRATS_FPHEADLOG") != NULL; }
+    fp_hide_mesh = fp_skip_mesh = 0; fp_body = 0;
+    if (keep || !opt.first_person || !fp_on || !fp_run || fp_look_frame != hooks_frame() || fp_headj < 0) return;
+    fp_body = 1;
+    const uint32_t skel = mem_r32(RCAM_PLAYER + 0x154);
+    if (!skel) return;
+    const uint32_t sl = (uint32_t)fp_headj;
+    fp_hide_mesh = mem_r32(skel + 0x34 + sl * 40u + 0x24);
+    if (lg) rt_logf("fphead f%u slot %u mesh %08x\n", hooks_frame(), sl, fp_hide_mesh);
 }
 /* Carried toy in first person (user 2026-12-08: holding forward with a toy, Tommy got stuck and jittered in the
    living room). The held object (player+0x1f0) is put in the player's hand once per frame by 8005ff88(player, 1)
@@ -2493,6 +2521,7 @@ static int fp_lookat(uint32_t cam) {
     f_800211e8();
     rcam_in_lookat = 0;
     fc_matrix(m, fp_eye, tg);
+    fp_look_frame = hooks_frame();   /* this frame is drawn from the eye (fp_head_hide_set) */
     return 1;
 }
 
@@ -3983,6 +4012,13 @@ int rt_hook_80010000(void) {
     static int in, on = -1, lg = -1;
     if (in) return 0;
     /* posed parent part (character draw loop 8003205c, one call per skeleton slot): Stu's shins / feet get id 4092 */
+    if (fp_body && cpu.r[31] == 0x80032348u) {   /* first person: the head and parts at the eye */
+        static int lg = -1;
+        if (lg < 0) lg = getenv("RUGRATS_FPHEADLOG") != NULL;
+        const int skip = cpu.r[4] == fp_hide_mesh || cpu.r[4] == fp_skip_mesh;
+        if (lg) rt_logf("fphead part mesh %08x%s\n", cpu.r[4], skip ? " (hidden)" : "");
+        if (skip) return 1;
+    }
     if (cpu.r[31] == 0x80032348u && (gte_oid_fixed == 4093u || gte_oid_fixed == 4092u)) {
         gte_oid_fixed = hooks_posed_low_mesh(cpu.r[4]) ? 4092u : 4093u;
         int hooks_posed_hide_mesh(uint32_t mesh);
@@ -4506,8 +4542,10 @@ int rt_hook_8003205c(void) {
     void hooks_stu_stretch(uint32_t obj, int on);
     const uint32_t o = cpu.r[4], a1 = cpu.r[5], a2 = cpu.r[6];
     hooks_stu_stretch(o, 1);                  /* Stu's longer shins: foot offsets only for this draw */
+    if (o == RCAM_PLAYER) fp_head_hide_set();   /* first person: no head, the rest of the body drawn (rt_hook_80010000) */
     const int r = obj_draw(f_8003205c, &in, DCLS_OBJ);
     if (!r) { in = 1; f_8003205c(); in = 0; }
+    fp_hide_mesh = fp_skip_mesh = 0; fp_body = 0;
     hooks_stu_stretch(o, 0);
     if (o == RCAM_PLAYER) fp_vm_draw(a1, a2);   /* first person: the held toy in the corner */
     return 1;
@@ -4531,6 +4569,19 @@ int rt_hook_8001eb4c(void) {
     if (on < 0) { const char *e = getenv("RUGRATS_NEARSIDE"); on = e ? atoi(e) != 0 : 1; }
     const uint32_t ra = cpu.r[31], obj = cpu.r[16];
     in = 1; f_8001eb4c(); in = 0;
+    if (ra == 0x80032284u && fp_body) {   /* first person: a near part of the player is skipped, not the rest of the body */
+        const int32_t z = (int32_t)cpu.r[2], nearz = (int32_t)mem_r32(cpu.r[29] + 0x50u);
+        fp_skip_mesh = 0;
+        if (!opt.fp_limbs && (cpu.r[21] == (uint32_t)fp_headj * 0x28u || z < nearz)) {   /* Limbs Hidden: end the draw at the head (or an earlier part at the eye) */
+            cpu.r[2] = 0x10000u;   /* > 65000: the loop returns */
+            return 1;
+        }
+        if (z < nearz) {
+            fp_skip_mesh = mem_r32(mem_r32(cpu.r[20] + 0x154u) + cpu.r[21] + 0x58u);
+            cpu.r[2] = (uint32_t)nearz;
+        }
+        return 1;
+    }
     if (ra != 0x80031c3cu) return 1;
     near_pass = 0; near_hide = 0; near_slot = -1;
     const int32_t z = (int32_t)cpu.r[2], h = (int32_t)gte_read(58);

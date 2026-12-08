@@ -218,6 +218,9 @@ SETTINGS = [
      "On: the camera sits at the player's eye level; the right stick (J L I K) looks around and turns the player, "
      "so a throw goes where you look; a held toy shows in the corner; looking down shows the body. Cutscenes and the game's fixed cameras keep "
      "the normal view."),
+    ("Enhancements", "First Person Limbs", "input", "fp_limbs", 0, BOOL, ["Hidden", "Shown"],
+     "First Person Camera only. Hidden: looking down shows the torso and diaper, no arms or legs. "
+     "Shown: the arms and legs are drawn too (the head always stays hidden). Cutscenes always show the whole body."),
     ("Enhancements", "Override Camera", "input", "rcam_override", 0, BOOL, OFF_ON,
      "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy)."),
     ("Enhancements", "Wall Bonk", "game", "wall_bonk", 1, BOOL, OFF_ON,

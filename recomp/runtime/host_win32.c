@@ -1288,6 +1288,7 @@ static int want_fs;
 static const char *const off_on[] = { "Off", "On" };
 static const char *const finallevel_names[] = { "Default", "Enhanced" };
 static const char *const shotwalk_names[] = { "Original", "Fixed" };
+static const char *const fplimbs_names[] = { "Hidden", "Shown" };
 static const char *const subpx_names[] = { "Off", "Near only", "On" };
 static const char *const filt_names[] = { "Sharp", "Smooth" };
 static const char *const aa_names[] = { "Off", "Downsample", "Downsample + FXAA" };
@@ -1447,6 +1448,9 @@ static MenuItem menu_items[] = {
       "On: the camera sits at the player's eye level; the right stick (J L I K) looks around and turns the player, "
       "so a throw goes where you look; a held toy shows in the corner; looking down shows the body. Cutscenes and the game's fixed cameras keep "
       "the normal view.", T_ENH },
+    { "First Person Limbs", MI_CHOICE, &opt.fp_limbs, v_bool, 2, fplimbs_names, NULL, NULL, "input", "fp_limbs", NULL,
+      "First Person Camera only. Hidden: looking down shows the torso and diaper, no arms or legs. "
+      "Shown: the arms and legs are drawn too (the head always stays hidden). Cutscenes always show the whole body.", T_ENH },
     { "Override Camera", MI_CHOICE, &opt.rcam_override, v_bool, 2, off_on, NULL, NULL, "input", "rcam_override", NULL,
       "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy).", T_ENH },
     { "Wall Bonk", MI_CHOICE, &opt.wall_bonk, v_bool, 2, off_on, NULL, NULL, "game", "wall_bonk", NULL,
@@ -2923,6 +2927,7 @@ static void load_config(void) {
     opt.no_timers = GetPrivateProfileIntA("game", "no_timers", 0, ini) != 0;
     opt.rcam_override = GetPrivateProfileIntA("input", "rcam_override", 0, ini) != 0;
     opt.first_person = GetPrivateProfileIntA("input", "first_person", 0, ini) != 0;
+    opt.fp_limbs = GetPrivateProfileIntA("input", "fp_limbs", 0, ini) != 0;
     bind_load(ini);
     if (opt.golf_aim < 0) opt.golf_aim = 0;
     if (opt.golf_aim > 400) opt.golf_aim = 400;
@@ -3035,6 +3040,7 @@ int main(int argc, char **argv) {
         if ((e = getenv("RUGRATS_BARROAR"))) { opt.bar_roar = atoi(e); if (opt.bar_roar < 0 || opt.bar_roar > 2) opt.bar_roar = 1; }
         if ((e = getenv("RUGRATS_RCAMOVR"))) opt.rcam_override = atoi(e) != 0;
         if ((e = getenv("RUGRATS_FIRSTPERSON"))) opt.first_person = atoi(e) != 0;
+        if ((e = getenv("RUGRATS_FPLIMBS"))) opt.fp_limbs = atoi(e) != 0;
         if ((e = getenv("RUGRATS_WALLBONK"))) opt.wall_bonk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_SHOTWALK"))) opt.shot_walk = atoi(e) != 0;
         if ((e = getenv("RUGRATS_GOLFFIXES"))) opt.golf_fixes = atoi(e) != 0;
