@@ -1752,6 +1752,7 @@ static double rcam_h, rcam_dy, rcam_w;  /* smoothed horizontal distance / height
    never asks (it stays behind the player); the manual camera does, so it can't swing through tunnel walls (golf
    pyramid maze, 2026-11-07). Called on a scratch area below the guest stack pointer; all registers restored. */
 void f_8002b240(void);
+static int32_t rcam_grid_ceil, rcam_grid_floor;   /* spans of the last rcam_grid call */
 static int rcam_grid(const double p[3]) {
     uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
     memcpy(save, cpu.r, sizeof save);
@@ -1762,6 +1763,7 @@ static int rcam_grid(const double p[3]) {
     cpu.r[31] = save[31];
     f_8002b240();
     int res = (int32_t)cpu.r[2];
+    rcam_grid_ceil = (int32_t)mem_r32(b + 0x20); rcam_grid_floor = (int32_t)mem_r32(b + 0x24);
     memcpy(cpu.r, save, sizeof save);
     cpu.hi = hi; cpu.lo = lo;
     return res;
@@ -2166,6 +2168,16 @@ static uint32_t vm_seen;                   /* hooks_frame of its last corner dra
 static double vm_pos[3], vm_rot[9];        /* pose it was last drawn at */
 static int vm_throw; static double vm_throw_t, vm_wind;
 static double vm_pick_t = 99;              /* seconds since the toy was picked up (corner ease-in) */
+static uint32_t vm_land; static double vm_land_t;   /* toy let go in first person, kept on the floor */
+static int model_ymax(uint32_t model) {    /* lowest point of a model below its origin (vertex y max, y down) */
+    static uint32_t cm; static int cy;
+    if (model == cm) return cy;
+    cm = model; cy = 0;
+    const uint32_t nv = mem_r32(model + 0x10) & 0xFFFFu, vo = mem_r32(model + 0x14);
+    if (nv < 1 || nv >= 2000 || (vo >> 24) != 0x80) return cy;
+    for (uint32_t i = 0; i < nv; i++) { const int v = (int16_t)mem_r16(vo + 8u * i + 2u); if (v > cy) cy = v; }
+    return cy;
+}
 static uint32_t vm_fly; static double vm_fly_t, vm_fly_off[3], vm_fly_rot[9]; static int vm_fly_new;
 static int32_t vm_save_pos[3]; static int16_t vm_save_rot[9]; static uint32_t vm_save_flags;
 static void cam_rows(const double eye[3], const double tgt[3], double R[9]) {   /* fc_matrix's rows (right, down, forward) */
@@ -2206,6 +2218,41 @@ static void vm_restore(uint32_t o) {
     mem_w32(o, (mem_r32(o) & ~0x20u) | (vm_save_flags & 0x20u));
     for (int a = 0; a < 3; a++) mem_w32(o + 0x18 + 4u * a, (uint32_t)vm_save_pos[a]);
     for (int k = 0; k < 9; k++) mem_w16(o + 4 + 2u * k, (uint16_t)vm_save_rot[k]);
+}
+/* keep a toy let go in first person on the floor (fp_vm_tick, and right before each of its draws: the game's bounce
+   keeps its own height and writes it again every frame) */
+static void vm_land_fix(uint32_t o) {
+    const uint32_t model = mem_r32(o + 0x88);
+    const int ymax = model ? model_ymax(model) : 0;
+    const int32_t y = (int32_t)mem_r32(o + 0x1c);
+    const double p[3] = { (int32_t)mem_r32(o + 0x18), y - ymax - 64.0, (int32_t)mem_r32(o + 0x20) };
+    if (ymax > 0 && rcam_grid(p) == 0 && y + ymax > rcam_grid_floor && y + ymax - rcam_grid_floor < 400) {
+        if (vm_lg) rt_logf("fpheld f%u land %08x y %d -> %d (floor %d, bottom +%d)\n", hooks_frame(), o, y,
+                           rcam_grid_floor - ymax, rcam_grid_floor, ymax);
+        mem_w32(o + 0x1c, (uint32_t)(rcam_grid_floor - ymax));
+    }
+}
+/* Toy Landing (part of Minor Fixes, opt.toy_land; user 2026-12-08: a thrown toy's bottom sat in the floor, first
+   for first person, then for every camera). The game's bounce (8008821c from 80087fa8 writes obj+0x1c every frame
+   from its own state) stops wherever the last bounce ends, often in the floor: the Cookie Race block (lowest vertex
+   +256) thrown across open carpet, grid floor (8002b240) 1024, should rest at 768 but stops at 802 in PCSX-Redux
+   (the original game, ~20 fps), 835 in the port at 30 fps, 852 at 60 (third person alike; against the wall it
+   happens to stop at 771); the train set down with Circle 96 units in. A toy that leaves Tommy's hands (player+0x1f0
+   goes from it to something else) is kept with its lowest vertex on the floor under it while it flies (flag
+   0x10000000) and for 1 s after it stops - here once per game frame and right before each of its draws
+   (fp_vm_fly). Only when it is below that floor by less than 400 (a toy on furniture, or a different floor level,
+   is left alone). Runs from fp_update for every camera. RUGRATS_TOYLAND=0/1 = this part alone. */
+static void land_tick(double dt) {
+    static uint32_t prev;
+    const uint32_t held = mem_r32(RCAM_PLAYER + 0x1f0);
+    if (prev && held != prev && opt.toy_land) { vm_land = prev; vm_land_t = 0; }
+    prev = held;
+    if (!vm_land) return;
+    const uint32_t o = vm_land;
+    const int flying = (mem_r32(o) & 0x10000000u) != 0;
+    if (flying) vm_land_t = 0; else vm_land_t += dt;
+    if (!opt.toy_land || held == o || vm_land_t > 1.0 || !mem_r32(o + 0x88)) vm_land = 0;
+    else vm_land_fix(o);
 }
 /* once per game frame (fp_update): throw facing, wind-up, start of the flight */
 static void fp_vm_tick(double dt) {
@@ -2326,6 +2373,7 @@ static void fp_vm_draw(uint32_t a1, uint32_t a2) {
 }
 /* a draw of the toy in flight: moved from the corner pose onto its path (1 = moved, call vm_restore after) */
 static int fp_vm_fly(uint32_t o) {
+    if (vm_land && o == vm_land && !vm_draw) vm_land_fix(o);   /* on the floor in this draw too */
     if (!vm_fly || o != vm_fly || vm_draw) return 0;
     double cur[3], R[9];
     for (int a = 0; a < 3; a++) cur[a] = (int32_t)mem_r32(o + 0x18 + 4u * a);
@@ -2354,6 +2402,7 @@ static void fp_update(uint32_t cam) {
     if (ticks > 40) ticks = 40;
     if (hooks_frame() - fp_seen > 60u) fp_on = 0;   /* gameplay camera gone > 1 s: start again from the game's view */
     fp_seen = hooks_frame();
+    land_tick(ticks / 300.0);   /* Minor Fixes: Toy Landing (every camera) */
     if (!opt.first_person) { fp_on = 0; return; }
     /* cutscene / staged camera tests */
     if (rcam_fixed(cam) || hooks_cutscene_running() || mem_r32(RCAM_PLAYER + 0x224) != cam) {
