@@ -40,15 +40,19 @@ import java.util.zip.ZipOutputStream;
 /* The installer app (recomp/tools/make_installer.py packs it): builds the game on the phone from the user's own disc,
    so the APK carries no game code. First start: asks for the disc image (system file picker), copies it to
    rugrats.bin in the app's folder (Android/data/recomp.rugrats/files, where the game reads it too), then
-     1. unpacks our sources (assets/src.zip: runtime, compiled shaders, SDL headers, tagsites.txt) to files/src
+     1. unpacks our sources (assets/src.zip: runtime, compiled shaders, SDL headers, tagsites.txt, regions.txt) to files/src
         and the C headers + crt objects (assets/sys.zip) to files/sys, when the APK is newer than the last unpack;
-     2. recompiles the disc to files/src/gen with librecomp_exe.so (= recomp/tools/recomp.c, checks the SHA1);
+     2. recompiles the disc to files/src/gen with librecomp_exe.so (= recomp/tools/recomp.c, checks the SHA1: any
+        of the seven discs in regions.txt); for a European disc it also writes gen/runtime, our runtime with the
+        addresses moved to that game, which is compiled instead of src/runtime, with the flags in gen/flags.txt;
      3. compiles gen (-O1) + runtime (-O2) with the carried clang (libclang_exe.so, Termux's clang) on every core;
         clang's two big libraries (libLLVM.so, libclang-cpp.so: ~200 MB) ship compressed in assets/llvm.zip (APK
         ~85 MB instead of ~210 MB), are unpacked to files/llvm for the build and removed after it;
      4. links files/libmain.so with lld and starts the game (Game = SDL's activity loading that library).
    Later starts go straight to the game (after an app update: built again first); --ez rebuild true builds
-   again. A disc that fails a check is kept (never deleted); the app asks for another. Test: extra "env" is
+   again. "Change disc" (launcher shortcut, action recomp.rugrats.DISC) asks for another one: it is copied to
+   rugrats.bin.new and replaces rugrats.bin only once the game is built from it. A disc that fails a check is kept
+   (never deleted; rugrats.bin.unrecognised); the app asks for another. Test: extra "env" is
    passed on to the game (see Game.java).
    One build at a time per process (busy): reopening the app during a build shows that build (log and status are
    kept in statics and drawn by whichever Builder is on screen, ui). Android freezes the app while it is in the
@@ -63,9 +67,11 @@ import java.util.zip.ZipOutputStream;
    saves/before-import-<date>/ (never deleted). The game runs in this process, so after an import while it ran
    the app restarts it (its memory card would otherwise be written back over the imported one). */
 public class Builder extends Activity {
-    static final long DISC_BYTES = 608424768L;   /* Rugrats: Search for Reptar (USA), SLUS-00650, .bin */
+    /* the discs (assets/regions.txt): bytes of each region's .bin */
+    static final Set<Long> discSizes = new HashSet<>();
+    static long discMax = 1;
     static final int PICK = 1, EXPORT = 2, IMPORT = 3;
-    static final String SAVES_ACTION = "recomp.rugrats.SAVES";
+    static final String SAVES_ACTION = "recomp.rugrats.SAVES", DISC_ACTION = "recomp.rugrats.DISC";
     /* look: the PC launcher's dark theme with its purple accent (launcher.py C = {...}) */
     static final int BG = 0xff17151c, CARD = 0xff1d1a24, FIELD = 0xff25222d, LINE = 0xff322e3b, TEXT = 0xfff0edf6,
         MUTED = 0xffaba5b8, LOGTXT = 0xffb9b3c6, ACCENT = 0xff7a48e6, ACCENT_HI = 0xff8655ee, OFF = 0xff777085,
@@ -97,6 +103,8 @@ public class Builder extends Activity {
     void log(final String s) {
         Log.i("phonebuild", s);
         synchronized (Builder.class) {
+            /* opened by the first line, so a start that builds nothing keeps the last build's log */
+            if (logf == null) try { logf = new PrintWriter(new FileWriter(new File(app.getExternalFilesDir(null), "build.log"))); } catch (IOException e) { }
             if (logf != null) { logf.println(s); logf.flush(); }
             logText.append(shortPaths(s)).append('\n');
         }
@@ -222,7 +230,7 @@ public class Builder extends Activity {
         } });
         action2 = secondary(medium);
         action2.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            if (stBtn == BTN_SAVES) exportSaves(); else pickFile(IMPORT);
+            if (stBtn == BTN_SAVES) exportSaves(); else if (built()) play(); else pickFile(IMPORT);
         } });
         action3 = secondary(medium);
         action3.setText("Import saves");
@@ -238,7 +246,7 @@ public class Builder extends Activity {
         brow.addView(action3, b3);
         left.addView(brow, lp(W, W, dp(28)));
         hint = text(12, MUTED, regular);
-        hint.setText("USA version, SLUS-00650  \u00b7  .bin file, 608 MB");
+        hint.setText("Any of the game's seven releases  \u00b7  .bin file, 500 to 610 MB");
         left.addView(hint, lp(W, W, dp(12)));
 
         LinearLayout steps = new LinearLayout(this);
@@ -324,7 +332,7 @@ public class Builder extends Activity {
         action.setVisibility(stBtn == BTN_NONE ? View.GONE : View.VISIBLE);
         action.setText(stBtn == BTN_RETRY ? "Try again" : stBtn == BTN_SAVES ? "Play" : "Choose disc image");
         action2.setVisibility(stBtn == BTN_PICK || stBtn == BTN_SAVES ? View.VISIBLE : View.GONE);
-        action2.setText(stBtn == BTN_SAVES ? "Export saves" : "Import saves");
+        action2.setText(stBtn == BTN_SAVES ? "Export saves" : stBtn == BTN_PICK && built() ? "Play" : "Import saves");
         action3.setVisibility(stBtn == BTN_SAVES ? View.VISIBLE : View.GONE);
         hint.setVisibility(stBtn == BTN_PICK ? View.VISIBLE : View.GONE);
         stepsRow.setVisibility(stBtn == BTN_SAVES ? View.INVISIBLE : View.VISIBLE);
@@ -358,26 +366,42 @@ public class Builder extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        buildScreen();
         files = getFilesDir();
+        loadDiscs();
+        buildScreen();
         appDir = files.getParent();   /* /data/user/0/recomp.rugrats */
         ui = this;
         app = getApplicationContext();
         if (busy.get()) { render(); return; }   /* opened again during a copy or build: show that one */
         synchronized (Builder.class) {
-            if (logf != null) logf.close();
+            if (logf != null) { logf.close(); logf = null; }
             logText.setLength(0);
-            try { logf = new PrintWriter(new FileWriter(new File(getExternalFilesDir(null), "build.log"))); } catch (IOException e) { logf = null; }
         }
         if (SAVES_ACTION.equals(getIntent().getAction())) { savesScreen(null); render(); return; }
-        if (built() && !getIntent().getBooleanExtra("rebuild", false)) { startGame(); return; }
-        if (!disc().exists()) askDisc("Choose your disc image", "The game is built on this phone from your own copy of the "
-            + "disc. Choose its .bin file; it is copied into the app's folder, and your file is left as it is.");
+        if (DISC_ACTION.equals(getIntent().getAction())) { discScreen(); render(); return; }
+        if (built() && !newDisc().exists() && !getIntent().getBooleanExtra("rebuild", false)) { startGame(); return; }
+        if (!disc().exists() && !newDisc().exists()) discScreen();
         else startBuild();
         render();
     }
 
+    void loadDiscs() {
+        if (!discSizes.isEmpty()) return;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("regions.txt"), "US-ASCII"))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                String[] kv = l.split("=", 2);
+                if (l.startsWith("#") || kv.length < 2) continue;
+                if (!kv[0].trim().equals("size")) continue;
+                long n = Long.parseLong(kv[1].trim());
+                discSizes.add(n);
+                discMax = Math.max(discMax, n);
+            }
+        } catch (IOException e) { Log.e("phonebuild", "regions.txt: " + e); }
+    }
+
     File disc() { return new File(getExternalFilesDir(null), "rugrats.bin"); }
+    /* a disc just chosen, until the game is built from it (not *.bin: the game takes the .bin in this folder) */
+    File newDisc() { return new File(getExternalFilesDir(null), "rugrats.bin.new"); }
 
     /* the game is built and not older than this APK (an app update brings new runtime code: build again, when the
        disc is there to build from) */
@@ -389,7 +413,22 @@ public class Builder extends Activity {
 
     void askDisc(String ttl, String why) { show(0, ttl, why, BTN_PICK, -1, null, false); }
 
+    void discScreen() {
+        if (built()) askDisc("Change disc", "Choose another release's .bin file to build the game in its language. Your saves "
+            + "are kept, but each release only loads its own.");
+        else askDisc("Choose your disc image", "The game is built on this phone from your own disc, in its language. Choose the "
+            + ".bin file; it is copied into the app's folder.");
+    }
+
     void startGame() {
+        if (Game.started && (importedSinceStart || rebuiltSinceStart)) {   /* this process still has the old game / card loaded */
+            Intent i = new Intent(this, Builder.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            if (getIntent().getExtras() != null) i.putExtras(getIntent().getExtras());
+            i.removeExtra("rebuild");
+            startActivity(i);
+            android.os.Process.killProcess(android.os.Process.myPid());
+            return;
+        }
         Intent g = new Intent(this, Game.class);
         if (getIntent().getExtras() != null) g.putExtras(getIntent().getExtras());   /* test: env */
         startActivity(g);
@@ -438,8 +477,8 @@ public class Builder extends Activity {
             if (u != null) u.runOnUiThread(new Runnable() { public void run() {
                 if (u.resumed && builtWaiting) { builtWaiting = false; u.startGame(); } } });
         }
-        else if (badDisc) askDisc("This disc image doesn't match", "It is not the USA version (SLUS-00650), or the "
-            + "image is damaged. It was kept in the app's folder; choose another .bin file to replace it.");
+        else if (badDisc) askDisc("This disc image doesn't match", "It is none of the game's seven releases, or the "
+            + "image is damaged. It was kept in the app's folder; choose another .bin file.");
         else show(stStep, "The build didn't finish", "The log shows what went wrong. Nothing was lost: you can try again.",
             BTN_RETRY, -1, null, true);
     }
@@ -462,11 +501,12 @@ public class Builder extends Activity {
         } catch (Exception e) { }
         log("picked " + name + " (" + size + " bytes)");
         if (name.toLowerCase(Locale.ROOT).endsWith(".cue")) { askDisc("Choose the .bin file", "That is the .cue file. The disc image is the .bin file next to it."); return; }
-        if (size >= 0 && size != DISC_BYTES) {
-            askDisc("This file doesn't match", "It is " + size / 1048576 + " MB; the disc image is " + DISC_BYTES / 1048576
-                + " MB. Choose the .bin file of the USA version (SLUS-00650).");
+        if (size >= 0 && !discSizes.contains(size)) {
+            askDisc("This file doesn't match", "It has " + size + " bytes, and no release's disc image has that size. Choose the "
+                + ".bin file of your disc.");
             return;
         }
+        final long total = size > 0 ? size : discMax;
         if (!busy.compareAndSet(false, true)) return;
         beginWork();
         show(0, "Copying your disc", "The disc image is copied into the app's folder.", BTN_NONE, 0, "0%", false);
@@ -479,7 +519,7 @@ public class Builder extends Activity {
                 while ((k = in.read(buf)) > 0) {
                     o.write(buf, 0, k);
                     n += k;
-                    int p = (int) (n * 1000 / DISC_BYTES);
+                    int p = (int) Math.min(1000, n * 1000 / total);
                     if (p != last) { last = p; show(0, "Copying your disc", "The disc image is copied into the app's folder.", BTN_NONE, p, p / 10 + "%", false); }
                 }
             } catch (Exception e) {
@@ -491,8 +531,8 @@ public class Builder extends Activity {
                 return;
             }
             log("copied " + n + " bytes in " + (System.nanoTime() - t0) / 1000000 + " ms");
-            if (n != DISC_BYTES) { busy.set(false); BuildService.end(app); askDisc("This file doesn't match", "It is not the size of the disc image. Choose the .bin file."); return; }
-            if (!part.renameTo(disc())) { busy.set(false); BuildService.end(app); askDisc("Couldn't save the disc image", "The copy could not be put in the app's folder. Check the free space and try again."); return; }
+            if (!discSizes.contains(n)) { busy.set(false); BuildService.end(app); askDisc("This file doesn't match", "No release's disc image has that size. Choose the .bin file."); return; }
+            if (!part.renameTo(newDisc())) { busy.set(false); BuildService.end(app); askDisc("Couldn't save the disc image", "The copy could not be put in the app's folder. Check the free space and try again."); return; }
             runBuild();   /* busy stays set: no second build can start in between */
         } }).start();
     }
@@ -534,20 +574,13 @@ public class Builder extends Activity {
         show(0, "Your saves", note != null ? note : d, BTN_SAVES, -1, null, false);
     }
 
-    /* Play from the saves screen: after an import while the game ran in this process, restart the process */
+    /* Play from the saves or disc screen */
     void play() {
-        if (Game.started && importedSinceStart) {
-            Intent i = new Intent(this, Builder.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(i);
-            android.os.Process.killProcess(android.os.Process.myPid());
-            return;
-        }
         if (built()) startGame();
-        else if (!disc().exists()) askDisc("Choose your disc image", "The game is built on this phone from your own copy "
-            + "of the disc. Choose its .bin file; it is copied into the app's folder, and your file is left as it is.");
+        else if (!disc().exists() && !newDisc().exists()) discScreen();
         else startBuild();
     }
-    static volatile boolean importedSinceStart;
+    static volatile boolean importedSinceStart, rebuiltSinceStart;
 
     void exportSaves() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -673,6 +706,7 @@ public class Builder extends Activity {
         super.onNewIntent(i);
         setIntent(i);
         if (SAVES_ACTION.equals(i.getAction()) && !busy.get()) savesScreen(null);
+        if (DISC_ACTION.equals(i.getAction()) && !busy.get()) discScreen();
     }
 
     Object[] run(List<String> cmd) throws Exception {
@@ -749,22 +783,35 @@ public class Builder extends Activity {
         }
 
         /* the game's code: recompiled from the user's disc, never shipped */
-        File disc = disc();
+        final boolean changed = newDisc().exists();
+        File disc = changed ? newDisc() : disc();
         File gen = new File(src, "gen");
-        if (gen.isDirectory()) for (File f : gen.listFiles()) f.delete();
+        delTree(gen);
         gen.mkdirs();
+        badDisc = false;
         long tr = System.nanoTime();
-        Object[] rr = run(Arrays.asList(nld + "/librecomp_exe.so", disc.toString(), gen.toString(), src + "/tagsites.txt"));
+        Object[] rr = run(Arrays.asList(nld + "/librecomp_exe.so", disc.toString(), gen.toString(), src + "/tagsites.txt",
+            src + "/regions.txt", src + "/runtime"));
         log(((String) rr[1]).trim());
         log("recompile rc=" + rr[0] + " in " + (System.nanoTime() - tr) / 1000000 + " ms");
-        if ((int) rr[0] != 0) { badDisc = ((String) rr[1]).contains("SHA1 mismatch"); return false; }
+        if ((int) rr[0] != 0) {
+            badDisc = ((String) rr[1]).contains("SHA1 mismatch");
+            if (badDisc && changed) newDisc().renameTo(new File(ext, "rugrats.bin.unrecognised"));   /* the disc from before stays in use */
+            return false;
+        }
+        /* a European disc: compile the runtime moved to that game, with its flags */
+        final String rt = new File(gen, "runtime").isDirectory() ? "gen/runtime" : "runtime";
+        final List<String> flags = new ArrayList<>();
+        try (BufferedReader r = new BufferedReader(new FileReader(new File(gen, "flags.txt")))) {
+            for (String l; (l = r.readLine()) != null; ) if (!l.trim().isEmpty()) flags.add(l.trim());
+        }
 
         /* compile list (build.py): generated files at -O1 (huge functions), runtime at -O2 */
         List<String[]> js = new ArrayList<>();
         String[] gl = gen.list(); Arrays.sort(gl);
         for (String n : gl) if (n.endsWith(".c")) js.add(new String[] { "-O1", "gen/" + n });
-        String[] rl = new File(src, "runtime").list(); Arrays.sort(rl);
-        for (String n : rl) if (n.endsWith(".c")) js.add(new String[] { "-O2", "runtime/" + n });
+        String[] rl = new File(src, rt).list(); Arrays.sort(rl);
+        for (String n : rl) if (n.endsWith(".c")) js.add(new String[] { "-O2", rt + "/" + n });
         /* RetroAchievements: rcheevos (src.zip rcheevos/, MIT), as build.py compiles it */
         final boolean ra = new File(src, "rcheevos/include/rc_client.h").isFile();
         if (ra) for (String d : new String[] { "src/api", "src/client", "src/hash", "src/runtime", "src/util" }) {
@@ -800,13 +847,14 @@ public class Builder extends Activity {
                 File o = new File(obj, (j[1].startsWith("rcheevos/") ? "rcv_" : "") + f.getName() + ".o");
                 List<String> cmd = new ArrayList<>(Arrays.asList(nld + "/libclang_exe.so",
                     "--target=aarch64-linux-android24", "--sysroot=" + sys, "-resource-dir=" + sys + "/res", "-fPIC",
-                    "-std=c11", "-I", src + "/runtime", "-I", src + "/gen", "-I", src + "/shaders", "-I", src + "/sdlinc",
+                    "-std=c11", "-I", src + "/" + rt, "-I", src + "/gen", "-I", src + "/shaders", "-I", src + "/sdlinc",
                     "-w", "-fwrapv", "-fno-strict-aliasing", j[0], "-DPLAT_POSIX", "-pthread", "-DPLAT_NO_D3D11",
                     "-DPLAT_SDLGPU"));
                 if (ra) cmd.addAll(Arrays.asList("-DRA_ENABLED", "-DRC_CLIENT_SUPPORTS_HASH", "-DRC_HASH_NO_ENCRYPTED",
                     "-DRC_HASH_NO_ZIP", "-DRA_SDL_HOST", "-I", src + "/rcheevos/include"));
                 if (rla) cmd.addAll(Arrays.asList("-DRLA_ENABLED", "-DRL_ACH_WITH_RA", "-I", src + "/rl_achievements/include",
                     "-I", src + "/cjson"));
+                cmd.addAll(flags);
                 cmd.addAll(Arrays.asList("-c", f.toString(), "-o", o.toString()));
                 try {
                     Object[] rr = Builder.this.run(cmd);
@@ -836,6 +884,8 @@ public class Builder extends Activity {
         log("link rc=" + r[0] + " in " + (System.nanoTime() - t1) / 1000000 + " ms" + (((String) r[1]).isEmpty() ? "" : "\n" + r[1]));
         if ((int) r[0] != 0) return false;
         if (!tmp.renameTo(so)) { log("rename failed"); return false; }
+        rebuiltSinceStart = true;
+        if (changed && !newDisc().renameTo(disc())) { log("rename failed: " + newDisc()); return false; }
         log("libmain.so " + so.length() / 1024 + " KB, total " + (System.nanoTime() - T0) / 1000000 + " ms");
         return true;
     }

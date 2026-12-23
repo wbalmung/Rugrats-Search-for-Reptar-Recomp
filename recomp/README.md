@@ -1,6 +1,6 @@
 # Rugrats: Search for Reptar — native PC build (static recompilation)
 
-Turns a disc image of the game (any of the seven in `tools/regions.txt`; Linux and Android: the USA one)
+Turns a disc image of the game (any of the seven in `tools/regions.txt`)
 into `Rugrats.exe`, a native x86-64 Windows program. No emulator core: the game's MIPS
 code is translated to C and compiled. A small native runtime stands in for the PS1 hardware
 (GPU, GTE, SPU, CD, pad, BIOS).
@@ -54,10 +54,13 @@ Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator comp
    `.bin` at runtime), SPU, pad, Win32 host.
 
 `tools/recomp.c` is steps 1-3 in one C program, for places without Python (the phone builds the game itself):
-`recomp <disc.bin> <out_dir> [tools/tagsites.txt]` writes the same `gen/` files byte for byte as the three Python
-tools (checked on the PC and on a Pixel 7 Pro, ~3 s there). Its hook tables are recomp.py's (`c_tables()`): when
+`recomp <disc.bin> <out_dir> <tools/tagsites.txt> <tools/regions.txt> <runtime>` writes the same `gen/` files byte for
+byte as the three Python tools (checked on the PC and on a Pixel 7 Pro, ~3 s there), for any of the seven discs. For a
+European one it also does `regions.py move_c()`'s part: `gen/runtime/` is the runtime with its addresses moved, to
+compile instead of `runtime/`. `gen/flags.txt` has the `-DREGION_...` flags, one per line (empty for the USA). Its hook tables are recomp.py's (`c_tables()`): when
 recomp.py's HOOKS / STEP_HOOKS / LOAD_HOOKS / RESUME_POINTS change, paste `c_tables()`'s output between recomp.c's
-TABLES markers; `release_check.py` refuses a commit while they differ. Any other rule change goes in both files.
+TABLES markers; `release_check.py` refuses a commit while they differ. Any other rule change goes in both files
+(also `regions.py`'s `load()` / `move()` / `move_c()` / `defines()`).
 
 ## The European discs
 
@@ -83,10 +86,12 @@ nothing else is needed. The runtime checks at start that `disc=` is the disc the
 `build.py --target android` builds `Rugrats.apk` on the PC (the game's code inside: for your own phone only, never
 to share). `tools/make_installer.py` makes `build_installer/RugratsInstaller.apk` instead, which may be shared: it
 holds no game code and builds the game on the phone (`android/Builder.java`): disc picker -> copy to
-`Android/data/recomp.rugrats/files/rugrats.bin` (a file that fails a check is kept, never deleted) -> `recomp.c`
+`Android/data/recomp.rugrats/files/rugrats.bin` (first as `rugrats.bin.new`, which replaces it once the game is built, so a
+bad pick leaves the old game working; a file that fails the SHA1 check is kept as `rugrats.bin.unrecognised`) -> `recomp.c`
 (`librecomp_exe.so`) -> Termux's clang 21 + lld (`libclang_exe.so`, `liblld_exe.so`, pinned `.deb`s, `--fetch`
 downloads them) compile `gen/` (-O1) and the runtime (-O2) on every core -> `files/libmain.so` -> `android/Game.java`
-(SDL's activity) loads it. Rebuild: start `.Builder` with `--ez rebuild true`. `--debuggable` allows `adb shell
+(SDL's activity) loads it. Rebuild: start `.Builder` with `--ez rebuild true`. Another disc: launcher shortcut
+"Change disc" (action `recomp.rugrats.DISC`). `--debuggable` allows `adb shell
 run-as`; Android then shows a test-build warning. Both APKs use the same package and key, so either replaces the
 other and keeps the app folder (disc, saves, ini). After an app update the installer builds the game again
 before starting it (`libmain.so` older than the APK), so new runtime code reaches the phone. Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,

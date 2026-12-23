@@ -210,10 +210,10 @@ def c_tables():
         return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
     lines = []
     for name, d in (("HOOKS", HOOKS), ("STEP_HOOKS", STEP_HOOKS), ("LOAD_HOOKS", LOAD_HOOKS)):
-        lines.append(f"static const Hook {name}[] = {{")
+        lines.append(f"static Hook {name}[] = {{")
         lines += [f"    {{ 0x{a:08x}u, {lit(s)} }}," for a, s in d.items()]
         lines.append("};")
-    lines.append("static const uint32_t RESUME_POINTS[] = { " + ", ".join(f"0x{a:08x}u" for a in RESUME_POINTS) + " };")
+    lines.append("static uint32_t RESUME_POINTS[] = { " + ", ".join(f"0x{a:08x}u" for a in RESUME_POINTS) + " };")
     lines += [f"#define TAG_RANGE0 0x{TAG_RANGE[0]:08x}u", f"#define TAG_RANGE1 0x{TAG_RANGE[1]:08x}u",
               f"#define FUNCS_PER_FILE {FUNCS_PER_FILE}"]
     return "\n".join(lines) + "\n"

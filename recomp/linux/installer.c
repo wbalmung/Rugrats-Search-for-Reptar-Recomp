@@ -5,10 +5,11 @@
      lib/libSDL3.so.0    our SDL3 build
      tools/recomp        tools/recomp.c (disc -> C, checks the SHA1); tools/chd2bin (.chd -> .bin)
      zig/                the compiler (zig cc: clang + lld + C library headers), unchanged, unused files left out
-     src/                runtime/, vendor/, shaders/, sdlinc/, tagsites.txt, BUILD_ID (hash of all that goes in a build)
+     src/                runtime/, vendor/, shaders/, sdlinc/, tagsites.txt, regions.txt (the seven discs), BUILD_ID (hash
+                         of all that goes in a build)
    It never writes beside itself (an AppImage is read-only, RecompLauncher replaces the folder on an update).
    Everything goes into one game folder: rugrats, libSDL3.so.0, rugrats.ini, saves/, mods/, disc/ (a copy or unpacked
-   CHD), .recomplauncher-build (the BUILD_ID it was built from), and _build/ while building.
+   CHD), .recomplauncher-build (the BUILD_ID it was built from + the size of the disc image), and _build/ while building.
 
    usage: RugratsRecomp                                             window: pick the disc, build, play
           RugratsRecomp --prepare [--game=<disc>] --dir=<folder>    RecompLauncher's setup step (no window)
@@ -30,13 +31,14 @@
 #include <unistd.h>
 #include "plat.h"
 
-#define DISC_BYTES 608424768LL
 #define PMAX 4096
 #define MARK ".recomplauncher-build"
 #define ZIG_TARGET "x86_64-linux-gnu.2.31"
 
 static char pkg[PMAX], game[PMAX];   /* our own folder / the game folder */
 static char build_id[128];
+static long long disc_size[16], disc_max;   /* src/regions.txt: every region's image has its own size */
+static int ndiscs;
 
 /* ---- shared state: the worker threads write, the window (or the progress printer) reads ---- */
 static SDL_Mutex *mu;
@@ -120,13 +122,32 @@ static int copy_file(const char *from, const char *to, mode_t mode, float f0, fl
     if (b) remove(part);   /* our own unfinished copy, never the player's file */
     return fail("Couldn't write %s: %s.", to, SDL_GetAtomicInt(&cancel) ? "stopped" : strerror(e));
 }
+static void load_sizes(void) {
+    char p[PMAX], l[1024];
+    long long n;
+    FILE *f = fopen(pj(p, pkg, "src/regions.txt"), "r");
+    while (f && ndiscs < 16 && fgets(l, sizeof l, f))
+        if (sscanf(l, "size = %lld", &n) == 1) { disc_size[ndiscs++] = n; if (n > disc_max) disc_max = n; }
+    if (f) fclose(f);
+}
+static int is_disc_size(long long n) {
+    for (int i = 0; i < ndiscs; i++) if (disc_size[i] == n) return 1;
+    return 0;
+}
 static int built(void) {
     char p[PMAX], id[128];
     return fsize(pj(p, game, "rugrats")) > 0 && read_line(pj(p, game, MARK), id, sizeof id);
 }
 static int up_to_date(void) {
     char p[PMAX], id[128];
-    return built() && read_line(pj(p, game, MARK), id, sizeof id) && !strcmp(id, build_id);
+    if (!built() || !read_line(pj(p, game, MARK), id, sizeof id)) return 0;
+    id[strcspn(id, " ")] = 0;   /* then the size of the disc image */
+    return !strcmp(id, build_id);
+}
+static int built_from(long long size) {
+    char p[PMAX], id[128];
+    const char *s = read_line(pj(p, game, MARK), id, sizeof id) ? strchr(id, ' ') : NULL;
+    return s && atoll(s) == size;
 }
 static void saved_disc(char *out) {
     char ini[PMAX];
@@ -205,7 +226,7 @@ static int unpack_chd(char *disc) {
     struct statvfs v;
     SDL_CreateDirectory(pj(dir, game, "disc"));
     pj(part, dir, "rugrats.bin.part");
-    if (!statvfs(dir, &v) && (long long)v.f_bavail * (long long)v.f_frsize < DISC_BYTES + (64LL << 20))
+    if (!statvfs(dir, &v) && (long long)v.f_bavail * (long long)v.f_frsize < disc_max + (64LL << 20))
         return fail("Not enough free space to unpack the CHD: it needs about 700 MB in %s.", game);
     char *av[] = { pj(tool, pkg, "tools/chd2bin"), disc, part, NULL };
     int rc = run(av, &out, chd_line);
@@ -213,7 +234,7 @@ static int unpack_chd(char *disc) {
     if (e) e[strcspn(e, "\r\n")] = 0;
     e = e ? e + 7 : "it couldn't be read";
     if (!strncmp(e, "this CHD ", 9)) e += 9;
-    if (rc) { remove(part); wrong_disc(e[0] == 'i' && e[1] == 's' ? "This CHD %s. Only a CHD made from the USA release's disc works." : "This CHD can't be used: %s.", e); }
+    if (rc) { remove(part); wrong_disc(e[0] == 'i' && e[1] == 's' ? "This CHD %s. Only a CHD made from a disc of the game works." : "This CHD can't be used: %s.", e); }
     else strcpy(disc, part);   /* checked by tools/recomp, then renamed */
     free(out);
     return rc == 0;
@@ -224,7 +245,7 @@ typedef struct { char *src, *obj; int o1; } Job;
 static Job jobs[512];
 static int njobs;
 static SDL_AtomicInt next_job, jobs_done, job_failed;
-static char *cflags[48];
+static char *cflags[64];
 
 static void add_job(const char *dir, const char *name, const char *pre, int o1) {
     char b[PMAX], o[400];
@@ -248,7 +269,7 @@ static int SDLCALL compile_thread(void *u) {
     while (!SDL_GetAtomicInt(&job_failed) && !SDL_GetAtomicInt(&cancel)) {
         int i = SDL_AddAtomicInt(&next_job, 1), n = 0;
         if (i >= njobs) break;
-        char *av[64], *out = NULL;
+        char *av[80], *out = NULL;
         av[n++] = zig; av[n++] = "cc";
         for (char **f = cflags; *f; f++) av[n++] = *f;
         av[n++] = jobs[i].o1 ? "-O1" : "-O2";   /* huge generated functions: -O1, as build.py */
@@ -272,18 +293,20 @@ static int SDLCALL compile_thread(void *u) {
     return 0;
 }
 static int compile_all(void) {
-    static char inc[8][PMAX + 80];
+    static char inc[8][PMAX + 80], more[8][80];   /* more: gen/flags.txt */
     static const char *rc[] = { "api", "client", "hash", "runtime", "util" };
-    static const char *id[] = { "runtime", "shaders", "sdlinc", "vendor/rcheevos/include",
-                                "vendor/rl_achievements/include", "vendor/cjson" };
+    static const char *id[] = { "shaders", "sdlinc", "vendor/rcheevos/include", "vendor/rl_achievements/include",
+                                "vendor/cjson" };
     static char *fixed[] = { "-target", ZIG_TARGET, "-std=c11", "-D_GNU_SOURCE", "-w", "-fwrapv", "-fno-strict-aliasing",
         "-fno-sanitize=undefined", "-pthread", "-DPLAT_POSIX", "-DPLAT_NO_D3D11", "-DPLAT_SDLGPU", "-DRA_ENABLED",
         "-DRC_CLIENT_SUPPORTS_HASH", "-DRC_HASH_NO_ENCRYPTED", "-DRC_HASH_NO_ZIP", "-DRA_SDL_HOST", "-DRLA_ENABLED",
         "-DRL_ACH_WITH_RA" };   /* = build.py --target linux */
-    char d[PMAX], src[PMAX], gen[PMAX];
+    char d[PMAX], src[PMAX], gen[PMAX], rt[PMAX];
+    struct stat sb;
     int n = 0;
     pj(src, pkg, "src");
     pj(gen, game, "_build/gen");
+    if (stat(pj(rt, gen, "runtime"), &sb)) pj(rt, src, "runtime");   /* a European disc: the copy tools/recomp made for it */
     SDL_CreateDirectory(pj(d, game, "_build/obj"));
     for (int i = 0; i < njobs; i++) { free(jobs[i].src); free(jobs[i].obj); }
     njobs = 0;
@@ -291,7 +314,7 @@ static int compile_all(void) {
     SDL_SetAtomicInt(&jobs_done, 0);
     SDL_SetAtomicInt(&job_failed, 0);
     add_dir(gen, "", 1);   /* first: the slowest files */
-    add_dir(pj(d, src, "runtime"), "", 0);
+    add_dir(rt, "", 0);
     for (int i = 0; i < 5; i++) {
         char r[64];
         snprintf(r, sizeof r, "vendor/rcheevos/src/%s", rc[i]);
@@ -302,7 +325,16 @@ static int compile_all(void) {
     for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) cflags[n++] = fixed[i];
     snprintf(inc[0], sizeof inc[0], "-I%s", gen);
     cflags[n++] = inc[0];
-    for (int i = 0; i < 6; i++) { snprintf(inc[i + 1], sizeof inc[0], "-I%s/%s", src, id[i]); cflags[n++] = inc[i + 1]; }
+    snprintf(inc[1], sizeof inc[1], "-I%s", rt);
+    cflags[n++] = inc[1];
+    for (int i = 0; i < 5; i++) { snprintf(inc[i + 2], sizeof inc[0], "-I%s/%s", src, id[i]); cflags[n++] = inc[i + 2]; }
+    FILE *f = fopen(pj(d, gen, "flags.txt"), "r");
+    if (!f) return fail("Can't read %s.", d);
+    for (int i = 0; i < 8 && fgets(more[i], sizeof more[i], f); i++) {
+        more[i][strcspn(more[i], "\r\n")] = 0;
+        if (more[i][0]) cflags[n++] = more[i];
+    }
+    fclose(f);
     cflags[n] = NULL;
     SDL_Thread *t[32];
     int nt = SDL_min(SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM() / 700);   /* big generated files: ~0.5 GB each */
@@ -328,7 +360,7 @@ static int link_game(void) {
 }
 
 static const char INI[] =
-    "[game]\n; Your Rugrats: Search for Reptar (USA) disc image. Only read, never written.\ndisc=\n\n"
+    "[game]\n; Your Rugrats: Search for Reptar disc image. Only read, never written.\ndisc=\n\n"
     "[video]\n; Everything here can be changed in the game's menu.\n; 1 = 16:9 widescreen, 0 = original 4:3\nwidescreen=1\n"
     "scale=3\nfullscreen=0\n; gameplay frame rate. 60/75/100/150 are perfectly even.\nfps=60\nvsync=1\n"
     "; internal resolution 1..9 (4 is about 1080p, 9 is 4K)\ninternal=2\noverclock=4\nrealtime_step=1\n";
@@ -340,7 +372,7 @@ static void recomp_line(const char *l) {
     if (!strncmp(l, "SHA1 ok", 7)) step(0.17f, "Translating the game's code");
 }
 static int build_game(void) {
-    char disc[PMAX], full[PMAX], kept[PMAX], p[PMAX], q[PMAX], r[PMAX], *out = NULL;
+    char disc[PMAX], full[PMAX], kept[PMAX], p[PMAX], q[PMAX], r[PMAX], s[PMAX], t[PMAX], *out = NULL;
     snprintf(disc, sizeof disc, "%s", job_disc);
     pj(kept, game, "disc/rugrats.bin");
     step(0, "Checking your disc image");
@@ -349,26 +381,26 @@ static int build_game(void) {
     int chd = has_ext(disc, ".chd");
     if (has_ext(disc, ".cue") && !resolve_cue(disc)) return 0;
     if (fsize(disc) < 0) return wrong_disc("Your disc image can't be read: %s", disc);
+    long long picked_size = fsize(disc);
     if (chd) { if (!unpack_chd(disc)) return 0; }
-    else if (fsize(disc) != DISC_BYTES)
-        return wrong_disc("This isn't the supported disc image: it has %lld bytes, the USA release's .bin has %lld.",
-                          fsize(disc), DISC_BYTES);
+    else if (!is_disc_size(picked_size))
+        return wrong_disc("This isn't a supported disc image: it has %lld bytes, and no release's .bin has that size.", picked_size);
     step(0.13f, "Checking your disc image");
-    char *av[] = { pj(q, pkg, "tools/recomp"), disc, p, pj(r, pkg, "src/tagsites.txt"), NULL };
+    char *av[] = { pj(q, pkg, "tools/recomp"), disc, p, pj(r, pkg, "src/tagsites.txt"), pj(s, pkg, "src/regions.txt"),
+                   pj(t, pkg, "src/runtime"), NULL };
     int rc = run(av, &out, recomp_line), sha = strstr(out, "SHA1 mismatch") != NULL;
     free(out);
     if (rc) {
-        if (chd) remove(disc);   /* the copy we unpacked, not the player's .chd */
-        if (sha) return wrong_disc("This isn't the supported disc image (its SHA1 differs). Only the USA release, SLUS-00650, works.");
+        if (sha) return wrong_disc("This isn't a supported disc image: its SHA1 is none of the seven releases'. It may be a changed or bad copy.");
         return fail("Reading the game's code from the disc failed. The log below says why.");
-    }
-    if (chd) {
-        if (rename(disc, kept)) return fail("Couldn't write %s.", kept);
-        strcpy(disc, kept);
     }
     if (!compile_all()) return 0;
     step(0.93f, "Linking the game");
     if (!link_game()) return 0;
+    if (chd) {   /* not earlier: it may be another region's than the game that is there now */
+        if (rename(disc, kept)) return fail("Couldn't write %s.", kept);
+        strcpy(disc, kept);
+    }
     if (!realpath(disc, full)) return wrong_disc("Your disc image can't be read: %s", disc);
     if (job_copy && !chd) {
         char k[PMAX];
@@ -388,7 +420,7 @@ static int build_game(void) {
     if (!plat_ini_set(q, "game", "disc", full)) return fail("Couldn't write %s.", q);
     FILE *f = fopen(p, "w");
     if (!f) return fail("Couldn't write %s.", p);
-    fprintf(f, "%s\n", build_id);
+    fprintf(f, "%s %lld\n", build_id, picked_size);
     return fclose(f) ? fail("Couldn't write %s.", p) : 1;
 }
 static int SDLCALL worker(void *u) {
@@ -396,6 +428,7 @@ static int SDLCALL worker(void *u) {
     char d[PMAX];
     int ok = build_game();
     rm_build();
+    remove(pj(d, game, "disc/rugrats.bin.part"));   /* a CHD we unpacked and didn't use, never the player's file */
     rmdir(pj(d, game, "disc"));   /* only when empty */
     if (ok) step(1, "Built");
     SDL_LockMutex(mu);
@@ -426,10 +459,15 @@ static int prepare(const char *disc) {
     pj(kept, game, "disc/rugrats.bin");
     remove(pj(part, game, "disc/rugrats.bin.part"));   /* left by a cancelled run, like _build */
     rm_build();
-    if (up_to_date() && fsize(kept) == DISC_BYTES) { step(1, "Already built"); return 0; }
     snprintf(job_disc, sizeof job_disc, "%s", *disc ? disc : kept);
+    if (up_to_date() && is_disc_size(fsize(kept))) {   /* another disc = another language: build that one */
+        char d[PMAX];
+        snprintf(d, sizeof d, "%s", job_disc);
+        if (!*disc || ((!has_ext(d, ".cue") || resolve_cue(d)) && built_from(fsize(d)))) { step(1, "Already built"); return 0; }
+        st.wrong_disc = 0;   /* a bad .cue is reported by the build */
+    }
     if (fsize(job_disc) < 0) {
-        puts("wrong-input game Your disc image is needed to build the game: pick your Rugrats: Search for Reptar (USA) .bin, .cue or .chd.");
+        puts("wrong-input game Your disc image is needed to build the game: pick your Rugrats: Search for Reptar .bin, .cue or .chd.");
         return 1;
     }
     job_copy = 1;
@@ -471,6 +509,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s is missing: unpack the whole download and start RugratsRecomp from there.\n", p);
         return 1;
     }
+    load_sizes();
+    if (!ndiscs) { fprintf(stderr, "src/regions.txt is missing: unpack the whole download again.\n"); return 1; }
     if (do_prep) {
         if (!dir) { puts("--prepare needs --dir=<folder>"); return 1; }
         cli = 1;

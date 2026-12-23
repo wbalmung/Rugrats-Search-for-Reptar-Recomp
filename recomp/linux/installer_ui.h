@@ -200,8 +200,8 @@ static void draw_home(void) {
     int have = built(), cur = up_to_date(), dok = fsize(disc) >= 0;
     text(40, 58, TITLE, 0xffffff, !have ? "Build the game from your disc" : cur ? "Ready to play" : "Update ready");
     float y = para(40, 112, BODY, 760, MUTED, !have ?
-        "This app has no game data in it. Pick your own disc image of the USA release (SLUS-00650: .bin, .cue or .chd), "
-        "and the game is built from it on this PC." :
+        "This app has no game data in it. Pick your own disc image (.bin, .cue or .chd) of any of the game's seven "
+        "releases, and the game is built from it on this PC, in the language of the disc." :
         cur ? "Every setting is in the game's own menu." :
         "This version has a newer game. Building it again keeps your saves and settings.");
     if (have && !dok) y = para(40, y + 14, BODY, 760, ERR, "Your disc image isn't where it was. Choose it again.");

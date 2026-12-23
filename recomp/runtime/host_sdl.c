@@ -2214,10 +2214,10 @@ int main(int argc, char **argv) {
     if (!opt.disc[0]) {
 #ifdef __ANDROID__
         char m[1300];
-        snprintf(m, sizeof m, "Copy your Rugrats (USA) .bin file into %s, then start the game again.", base_dir);
+        snprintf(m, sizeof m, "Copy your Rugrats .bin file into %s, then start the game again.", base_dir);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", m, NULL);
 #else
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", "Set disc= in rugrats.ini to your Rugrats (USA) .bin file.", NULL);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", "Set disc= in rugrats.ini to the Rugrats .bin file this game was built from.", NULL);
 #endif
         return RT_EXIT_NO_DISC;
     }

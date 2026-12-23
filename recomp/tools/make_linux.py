@@ -11,7 +11,7 @@ same files (plus an icon, a .desktop file and the AppImage runtime's licences) a
   zig/                the pinned Zig release (its C compiler), files unchanged, what building C for x86_64 Linux
                       doesn't need left out
   src/                our runtime + recomp/vendor sources, gpu_sdl.hlsl compiled to SPIR-V (dxc), the SDL3 headers,
-                      tagsites.txt, BUILD_ID (changes when anything that goes into a built game changes)
+                      tagsites.txt, regions.txt, BUILD_ID (changes when anything that goes into a built game changes)
   licenses/           licence texts of all of the above
   recomplauncher.json RecompLauncher's setup file, Linux version (recomplauncher_json.py)
 
@@ -130,7 +130,8 @@ def collect(work, dxc):
             f["src/runtime/" + n] = data
         elif re.match(r"recomp/vendor/(rcheevos|rl_achievements|cjson)/", rel):
             f["src/" + rel[7:]] = data
-    f["src/tagsites.txt"] = src["recomp/tools/tagsites.txt"]
+    for n in ("tagsites.txt", "regions.txt"):
+        f["src/" + n] = src["recomp/tools/" + n]
     shaders = os.path.join(work, "shaders")
     build.build_shaders(build.find_dxc(dxc), shaders, "spv")
     f["src/shaders/gpu_sdl_spv.h"] = read(shaders, "gpu_sdl_spv.h")

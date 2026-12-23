@@ -10,7 +10,8 @@ Result: <out>/RugratsInstaller.apk (default out: build_installer/ next to recomp
   assets/llvm.zip    libLLVM.so + libclang-cpp.so (clang's big libraries), deflated: unpacked on the phone per build
                      libSDL3.so        SDL3 for Android, as in build.py --target android
   assets/src.zip     our runtime sources (the SDL host, not the Win32 one), gpu_sdl.hlsl compiled to SPIR-V
-                     (gpu_sdl_spv.h, made here with dxc), the SDL3 headers, tools/tagsites.txt
+                     (gpu_sdl_spv.h, made here with dxc), the SDL3 headers, tools/tagsites.txt, tools/regions.txt
+  assets/regions.txt the same list of the seven discs, for the app (sizes and names)
   assets/sys.zip     C headers (Termux ndk-sysroot, no C++) + clang's own headers, crt objects, compiler-rt builtins
 
 Executables in the APK are named lib*_exe.so: Android only installs lib*.so files into the app's native library
@@ -263,6 +264,7 @@ def main():
             for f in fs:
                 z.write(os.path.join(r, f), "sdlinc/" + os.path.relpath(os.path.join(r, f), inc).replace(os.sep, "/"))
         z.write(os.path.join(HERE, "tagsites.txt"), "tagsites.txt")
+        z.write(os.path.join(HERE, "regions.txt"), "regions.txt")
         # Third-party code compiled on the phone too (Builder): rcheevos (RetroAchievements, MIT), the Recomp Achievements
         # library and cJSON (vendor/README.md)
         for lib in ("rcheevos", "rl_achievements", "cjson"):
@@ -272,6 +274,7 @@ def main():
                     if f.endswith((".c", ".h")) or f == "LICENSE.txt":
                         z.write(os.path.join(r, f), lib + "/" + os.path.relpath(os.path.join(r, f), rcv).replace(os.sep, "/"))
         names = z.namelist()
+    shutil.copy(os.path.join(HERE, "regions.txt"), assets)
     bad = [n for n in names if "/gen/" in n or n.startswith("gen/") or "recomp_exe" in n or n.endswith((".bin", ".exe", ".so"))]
     if bad:
         sys.exit(f"refused: game-derived files in src.zip: {bad}")
@@ -299,18 +302,26 @@ def main():
     import app_icon
     resd = os.path.join(work, "res")
     app_icon.write_res(resd)
-    # launcher shortcut (long-press the icon): "Saves" opens Builder's saves screen (export / import)
+    # launcher shortcuts (long-press the icon): "Saves" opens Builder's saves screen (export / import), "Change disc"
+    # its disc screen (another release = another language)
     os.makedirs(os.path.join(resd, "xml"))
     os.makedirs(os.path.join(resd, "values"))
     with open(os.path.join(resd, "values", "strings.xml"), "w", encoding="utf-8") as f:
         f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="saves_short">Saves</string>\n'
-                '  <string name="saves_long">Export or import saves</string>\n</resources>\n')
+                '  <string name="saves_long">Export or import saves</string>\n'
+                '  <string name="disc_short">Change disc</string>\n'
+                '  <string name="disc_long">Build from another disc</string>\n</resources>\n')
     with open(os.path.join(resd, "xml", "shortcuts.xml"), "w", encoding="utf-8") as f:
         f.write(f"""<?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
   <shortcut android:shortcutId="saves" android:enabled="true" android:icon="@mipmap/ic_launcher"
       android:shortcutShortLabel="@string/saves_short" android:shortcutLongLabel="@string/saves_long">
     <intent android:action="recomp.rugrats.SAVES" android:targetPackage="{build.APK_PACKAGE}"
+        android:targetClass="recomp.rugrats.Builder"/>
+  </shortcut>
+  <shortcut android:shortcutId="disc" android:enabled="true" android:icon="@mipmap/ic_launcher"
+      android:shortcutShortLabel="@string/disc_short" android:shortcutLongLabel="@string/disc_long">
+    <intent android:action="recomp.rugrats.DISC" android:targetPackage="{build.APK_PACKAGE}"
         android:targetClass="recomp.rugrats.Builder"/>
   </shortcut>
 </shortcuts>
