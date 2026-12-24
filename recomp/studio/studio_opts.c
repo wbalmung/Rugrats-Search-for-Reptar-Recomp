@@ -87,6 +87,13 @@ static void analog_pad(void) {
     const uint32_t b = PADBUF;
     /* 0x73 = our own rewrite, still there when the decoder runs again before libpad's next vblank */
     if (mem_r8(b) != 0 || (mem_r8(b + 1) != 0x41 && mem_r8(b + 1) != 0x73)) return;
+    /* Not before the game has accepted the pad: when libpad reports it ready, 8001ac60 sets the port's state +0x1a to
+       1 (use it) for ID 0x41 only; any other ID gets 3 (still identifying), where the decoder drops all input, and our
+       digital pad never leaves that. (Reptar's 8001abd4 takes 0x73 there too.) Seen from boot: no input at all. */
+    if (mem_r8(b + 0x1a) != 1) {
+        if (mem_r8(b + 1) == 0x73) mem_w8(b + 1, 0x41);
+        return;
+    }
     float x = 0, y = 0;
     if (!hooks_freecam_engaged()) host_lstick(&x, &y);   /* x right, y up */
     const float m = sqrtf(x * x + y * y);
