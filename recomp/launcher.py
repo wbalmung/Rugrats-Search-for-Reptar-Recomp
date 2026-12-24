@@ -383,13 +383,13 @@ SETTINGS = [
      "wreath hangs on the inside of the front door, garlands frame the doorways and a mistletoe hangs between the front "
      "room and the living room (our own models, drawn by the game like its other furniture). "
      "The tree applies when the house loads."),
-    ("Enhancements", "Egg Hunt Fixes", "game", "egg_fixes", 1, BOOL, ["Original", "Fixed"],
-     "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, "
-     "the kitchen's lamp and wall cupboards hang as high as in the house, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. "
-     "Applies when Egg Hunt starts. Original: as on the disc."),
-    ("Enhancements", "Angelica in Egg Hunt", "game", "egg_angelica", 1, BOOL, OFF_ON,
-     "On: Egg Hunt is a contest. Angelica runs around the house and takes eggs too; her count is at the top right. The round "
-     "ends when all eggs are taken or the time is up, and you win if you have more than she has. Off: original, find all 35."),
+    ("Enhancements", "Egg Hunt Enhancements", "game", "egg_angelica", 1, BOOL, OFF_ON,
+     "On: Egg Hunt is a race against Angelica with no clock. Drop your eggs off at the basket by the living room TV: the first with "
+     "18 of the 35 eggs in it wins. She steals eggs you still carry, and shoves you aside if you stand in her way. The counters read "
+     "7(2): 7 in the basket, 2 still carried. In first person you see your basket fill up. "
+     "Also fixes the level: the bulbs over the bathroom mirror get their texture instead of showing as green squares, the kitchen's lamp "
+     "and wall cupboards hang as high as in the house, and toys (and the alphabet block) can be picked up. "
+     "The fixes apply when Egg Hunt starts. Off: original, find all 35 in time."),
     ("Enhancements", "Minigolf Fixes", "game", "golf_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group cheers); "
      "Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is rolling). "

@@ -249,6 +249,7 @@ int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     bath_ceiling(lba, out);
     db22_start(lba, out);
     ltbl_golf(lba, out);
+    if (lba == disc_lba(128017u)) { void eggrival_brief(uint8_t *d); eggrival_brief(out + 24); }   /* HINT26.TXT, Egg Hunt's briefing */
     return 1;
 }
 

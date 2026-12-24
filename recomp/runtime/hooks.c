@@ -3436,7 +3436,7 @@ void f_80072bf0(void);
 void f_80049eec(void);
 static int lbl_inside, lbl_redraw, lbl_nfired;
 static uint32_t lbl_fired[16];
-/* ---- Egg Hunt Toys (part of Egg Hunt Fixes, opt.egg_fixes; 2026-11-26) -------------------------------------------------------------------
+/* ---- Egg Hunt Toys (part of Egg Hunt Enhancements, opt.egg_angelica; 2026-11-26) -------------------------------------------------------------------
    Egg Hunt (db 18) has the hub's living-room toys in the same places, but without the "can be picked up" bit. The
    spawner sets it from the object's definition (table *(0x800C4300), 56 bytes per id, u16 +40 != 0; 80046ae8), then
    takes it off every object again in db 18 and 21 (80045e40, which also clears obj+84). The idle handler (8005d3b4, Circle) lifts the faced object (finder 800631d8 -> player+244) only when
@@ -3459,7 +3459,7 @@ static int egg_done;   /* list version applied this visit, 0 = none */
 static int egg_toys_on(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_EGGTOYS"); env = e ? atoi(e) != 0 : -1; }
-    return env >= 0 ? env : opt.egg_fixes;
+    return env >= 0 ? env : opt.egg_angelica;
 }
 static void egg_toys_frame(void) {
     if (mem_r32(0x800C5678u) != 18) { egg_done = 0; return; }
@@ -3499,8 +3499,24 @@ void hooks_egg_state(StateIO *s) { ST(s, egg_done); }
    the failing levels the ticks are given back before the original runs, so the clock stands still (and is still
    drawn). A timer of 1 tick is the game's "end now" (the pickup code 80051bfc sets it once enough is collected), so
    1 still runs out and the round ends as normal. RUGRATS_NOTIMERS=0/1 overrides the option. */
+void f_8008ff24(void);
 int rt_hook_8007f5a8(void) {
     static int env = -2;
+    if (mem_r32(0x800C5678u) == 18) { int eggrival_untimed(void);   /* the race against Angelica has no clock: not counted, its picture (0x800C464C, made again when needed) gone */
+        if (eggrival_untimed()) {
+            const uint32_t pic = mem_r32(0x800C464Cu);
+            if (pic) {
+                uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
+                memcpy(save, cpu.r, sizeof save);
+                cpu.r[4] = pic; cpu.r[31] = 0x80078e1cu;
+                f_8008ff24();
+                memcpy(cpu.r, save, sizeof save);
+                cpu.hi = hi; cpu.lo = lo;
+                mem_w32(0x800C464Cu, 0);
+            }
+            return 1;
+        }
+    }
     if (env == -2) { const char *e = getenv("RUGRATS_NOTIMERS"); env = e ? atoi(e) != 0 : -1; }
     if (!(env >= 0 ? env : opt.no_timers)) return 0;
     const uint32_t db = mem_r32(0x800C5678u);
@@ -3998,7 +4014,7 @@ static void egg_lamp_frame(void);
 int rt_hook_80072bf0(void) {
     if (!lbl_inside) { tv_frame(); bonus_frame(); }   /* TV to Final Level, bonus entrances: once per game frame */
     if (!lbl_inside) egg_toys_frame();   /* Egg Hunt Toys */
-    if (!lbl_inside) egg_lamp_frame();   /* Egg Hunt Fixes: kitchen lamp, wall cupboards */
+    if (!lbl_inside) egg_lamp_frame();   /* Egg Hunt Enhancements: kitchen lamp, wall cupboards */
     if (!lbl_inside) { void eggrival_frame(void); eggrival_frame(); }   /* Angelica in Egg Hunt (eggrival.c) */
     if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
     if (!lbl_inside) { void hooks_gate_frame(void); hooks_gate_frame(); }   /* Hub World Enhancements: baby gate */
@@ -4463,8 +4479,12 @@ static void vm_top_draw(void (*fn)(void)) {
     else { mem_w32(OT_TAB, first); mem_w32(OT_BITS, bits[0] | 0x80000000u); }
     mem_w32(OT_TAB + 4u, last);
 }
+static int eb_in;
+static void eb_world(uint32_t o);
 int rt_hook_80031b84(void) {
     static int in;
+    if (eb_in) return 0;                         /* the first-person basket: as it is */
+    if (!in && !vm_draw && mem_r16(cpu.r[4] + 0x96) == 794 && mem_r32(0x800C5678u) == 18) eb_world(cpu.r[4]);   /* the eggs in Egg Hunt's basket */
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
     if (!in) { void hooks_banister_obj(uint32_t obj); hooks_banister_obj(cpu.r[4]); }   /* Minor Fixes: banister gap */
@@ -4848,11 +4868,7 @@ int rt_hook_80010174(void) { static int in; if (in || !(near_pass || pair_model 
    sprites: their draw 800324a0 calls 8008afc4(+0xb0, position, &size +0xb4, &colour +0xb8, [sp+16] picture +0xac).
    The same call with the taken egg's values (kept by eggrival.c) and her hands' position. */
 void f_8008afc4(void);
-static void er_draw(uint32_t o) {
-    int eggrival_egg(uint32_t obj, double pos[3], uint32_t spr[6]);
-    double p[3];
-    uint32_t spr[6];
-    if (vm_draw || !eggrival_egg(o, p, spr)) return;
+static void egg_sprite(const double p[3], const uint32_t spr[6]) {
     uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
     memcpy(save, cpu.r, sizeof save);
     const uint32_t sp = cpu.r[29] = save[29] - 80;
@@ -4865,15 +4881,200 @@ static void er_draw(uint32_t o) {
     memcpy(cpu.r, save, sizeof save);
     cpu.hi = hi; cpu.lo = lo;
 }
+static void er_draw(uint32_t o) {
+    int eggrival_egg(uint32_t obj, double pos[3], uint32_t spr[6]);
+    double p[3];
+    uint32_t spr[6];
+    if (!vm_draw && eggrival_egg(o, p, spr)) egg_sprite(p, spr);
+}
+/* The egg basket (2026-12-24, a player's idea). Egg Hunt has one by the TV (object / model 794, only decoration on the
+   disc), and the ending's full one (796, parked under the floor of room 0 during the round, user's find): the same basket
+   with a mound of eggs, which starts at the rim, but no inside. EB_HEAP = a copy of that model without its basket (the
+   faces with 794's texture), made in the RAM extension at every draw, so nothing to save. In 794's basket the mound sinks
+   with fewer eggs, narrower toward the bottom, and is at its own height with EB_N.
+   - In the house (eb_world): for the eggs brought to it.
+   - First person (eb_fp): held in the view's lower left corner, for the eggs the player has on him; it dips when one goes
+     in. Drawn like the corner toy (fp_vm_draw) over everything. RUGRATS_FPBASKET=0 = off. */
+#define EB_ID     794u
+#define EB_FULL   796u
+#define EB_OBJ    0x807F0000u                           /* object record; free RAM extension (decor[] below, ltbl_oven.c above) */
+#define EB_HEAP   0x807F0200u
+#define EB_BOWL   0x807F3200u                           /* 794 with a darker inside, for first person */
+#define EB_MAX    0x3000u                               /* room for it (796 is 0xed8 bytes) */
+#define EB_N      18
+static int eb_in;                                       /* 1 = one of these draws is running */
+static uint32_t eb_model(uint32_t id) {
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), nr = mem_r32(0x800C4A9Cu);
+    for (uint32_t r = 0; tbl && r < nr && r < 128; r++) {
+        int g = 0;
+        for (uint32_t nd = mem_r32(tbl + r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+            const uint32_t e = mem_r32(nd + 8);
+            if (e && mem_r16(e + 150) == id) return mem_r32(e + 0x88);
+        }
+    }
+    return 0;
+}
+/* model record: +8 radius, +0x10 vertices | colours << 16, +0x14 vertices (8 bytes), +0x18 colours, +0x1c faces: groups
+   {type, count} + count x 12 or 24 (textured: +0xe clut) bytes, up to type 0xff. Copy src's to dst without the
+   faces that use palette clut; 0 = not a model as expected */
+static int eb_split(uint32_t src, uint32_t dst, uint16_t clut) {
+    const uint32_t w = mem_r32(src + 0x10), nv = w & 0xffff, nc = w >> 16, vo = mem_r32(src + 0x14), co = mem_r32(src + 0x18);
+    uint32_t f = mem_r32(src + 0x1c), d = dst + 0x40;
+    if ((vo >> 24) != 0x80 || (f >> 24) != 0x80 || !nv || nv > 256 || nc > 1024) return 0;
+    for (uint32_t i = 0; i < 0x24; i += 4) mem_w32(dst + i, mem_r32(src + i));
+    mem_w32(dst + 0xc, dst + 0x24);
+    for (uint32_t i = 0; i < 0xc; i += 4) mem_w32(dst + 0x24 + i, mem_r32(mem_r32(src + 0xc) + i));
+    mem_w32(dst + 0x14, d);
+    for (uint32_t i = 0; i < nv * 8; i += 4, d += 4) mem_w32(d, mem_r32(vo + i));
+    mem_w32(dst + 0x18, d);
+    for (uint32_t i = 0; i < nc * 4; i += 4, d += 4) mem_w32(d, mem_r32(co + i));
+    mem_w32(dst + 0x1c, d);
+    for (int g = 0; g < 32; g++) {
+        const uint32_t type = mem_r16(f), n = mem_r16(f + 2), head = d;
+        if (type == 0xff || !n) { mem_w32(d, mem_r32(f)); mem_w32(d + 4, 0); return 1; }
+        if (type < 0x20 || type > 0x3c || type & 3) return 0;
+        const uint32_t sz = type & 4 ? 24 : 12;
+        uint32_t kept = 0;
+        f += 4; d += 4;
+        for (uint32_t i = 0; i < n; i++, f += sz) {
+            if (sz == 24 && mem_r16(f + 0xe) == clut) continue;
+            if (d + sz + 16 > dst + EB_MAX) return 0;
+            for (uint32_t k = 0; k < sz; k += 4) mem_w32(d + k, mem_r32(f + k));
+            d += sz; kept++;
+        }
+        if (kept) mem_w32(head, type | kept << 16); else d = head;
+    }
+    return 0;
+}
+static uint16_t eb_clut(uint32_t model) {               /* the wicker's palette: the first textured face of 794 */
+    const uint32_t f = mem_r32(model + 0x1c);
+    return (f >> 24) == 0x80 && mem_r16(f) & 4 ? mem_r16(f + 4 + 0xe) : 0;
+}
+/* 794's faces show the same picture on both sides, so from above its inside looks like a flat shield (user: the inside
+   can't be seen). Copy with one-sided faces: the outside as it is, and the bowl once more turned inward and darker, the
+   more so the deeper (tint at +8, 0x80 = as the picture; +4..6 corners, their picture points at +0xc, +0x10, +0x14) */
+static int eb_bowl(uint32_t src) {
+    if (!eb_split(src, EB_BOWL, 0)) return 0;
+    const uint32_t vo = mem_r32(EB_BOWL + 0x14), f = mem_r32(EB_BOWL + 0x1c), n = mem_r16(f + 2);
+    uint32_t d = f + 4 + n * 24;
+    if (mem_r16(f) != 0x24 || mem_r16(d) != 0xff || d + n * 24 + 16 > EB_BOWL + EB_MAX) return 0;
+    uint32_t in = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t a = f + 4 + i * 24;
+        int y[3], up = 0;
+        for (uint32_t k = 0; k < 3; k++) { y[k] = (int16_t)mem_r16(vo + 8u * mem_r8(a + 4 + k) + 2); up |= y[k] < -20; }
+        if (up) continue;                               /* the handle */
+        mem_w32(a, mem_r32(a) & ~1u);
+        for (uint32_t k = 0; k < 24; k += 4) mem_w32(d + k, mem_r32(a + k));
+        mem_w8(d + 5, mem_r8(a + 6)); mem_w8(d + 6, mem_r8(a + 5));
+        mem_w16(d + 0x10, mem_r16(a + 0x14)); mem_w16(d + 0x14, mem_r16(a + 0x10));
+        const int c = 0x5c - (y[0] + y[1] + y[2]) * 0x2c / (3 * 367);
+        for (uint32_t k = 0; k < 3; k++) mem_w8(d + 8 + k, (uint8_t)c);
+        d += 24; in++;
+    }
+    mem_w16(f + 2, (uint16_t)(n + in));
+    mem_w32(d, 0x100ffu); mem_w32(d + 4, 0);
+    return 1;
+}
+static int eb_heap(uint32_t full, uint32_t model, double n) {   /* the mound for n eggs in the basket `model` */
+    if (!eb_split(full, EB_HEAP, eb_clut(model))) return 0;
+    int lo[2] = { 32767, 32767 }, hi[2] = { -32768, -32768 };   /* 794's rim is not centred on its origin */
+    const uint32_t mv = mem_r32(model + 0x10) & 0xffff, mo = mem_r32(model + 0x14);
+    for (uint32_t i = 0; i < mv && i < 256; i++) for (int a = 0; a < 2; a++) {
+        const int v = (int16_t)mem_r16(mo + 8 * i + (a ? 4u : 0u));
+        if (v < lo[a]) lo[a] = v;
+        if (v > hi[a]) hi[a] = v;
+    }
+    const double cx = (lo[0] + hi[0]) / 2.0, cz = (lo[1] + hi[1]) / 2.0;
+    const double down = n >= EB_N ? 0 : 260 * (EB_N - n) / (EB_N - 1), s = 1 - 0.5 * down / 336;
+    const uint32_t nv = mem_r32(EB_HEAP + 0x10) & 0xffff, vo = mem_r32(EB_HEAP + 0x14);
+    for (uint32_t i = 0; i < nv; i++) {
+        const uint32_t v = vo + 8 * i;
+        mem_w16(v, (uint16_t)(int)lround((int16_t)mem_r16(v) * s + cx));
+        mem_w16(v + 2, (uint16_t)(int)lround((int16_t)mem_r16(v + 2) + down));
+        mem_w16(v + 4, (uint16_t)(int)lround((int16_t)mem_r16(v + 4) * s + cz));
+    }
+    return 1;
+}
+static void eb_obj(uint32_t model, uint8_t room, const double pos[3], const double M[9]) {
+    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(EB_OBJ + i, 0);
+    mem_w32(EB_OBJ + 0x40, 0x80031b84u); mem_w32(EB_OBJ + 0x88, model); mem_w16(EB_OBJ + 0x96, EB_ID);
+    mem_w8(EB_OBJ + 0x3b, room);
+    mem_w32(EB_OBJ + 0x60, mem_r32(0x800C3F24u) - 1u);
+    vm_put(EB_OBJ, pos, M);
+}
+int eggrival_fill(int fp);
+static void eb_world(uint32_t o) {                      /* before the basket's own draw, same arguments */
+    const int n = eggrival_fill(0);
+    const uint32_t full = n > 0 ? eb_model(EB_FULL) : 0, model = mem_r32(o + 0x88);
+    if (!full || !model || !eb_heap(full, model, n)) return;
+    double p[3], M[9];
+    for (int a = 0; a < 3; a++) p[a] = (int32_t)mem_r32(o + 0x18 + 4u * (uint32_t)a);
+    for (int k = 0; k < 9; k++) M[k] = (int16_t)mem_r16(o + 4 + 2u * (uint32_t)k) / 4096.0;
+    eb_obj(EB_HEAP, mem_r8(o + 0x3b), p, M);
+    uint32_t save[32], hi = cpu.hi, l = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    cpu.r[4] = EB_OBJ; cpu.r[31] = 0x800323ecu;
+    eb_in = 1; f_80031b84(); eb_in = 0;
+    memcpy(cpu.r, save, sizeof save);
+    cpu.hi = hi; cpu.lo = l;
+}
+static double eb_fill; static uint32_t eb_a1, eb_a2;
+static void eb_draw(void) {
+    f_80031b84();
+    if (eb_fill <= 0) return;
+    mem_w32(EB_OBJ + 0x88, EB_HEAP); mem_w32(EB_OBJ + 0x60, mem_r32(0x800C3F24u) - 1u);
+    cpu.r[4] = EB_OBJ; cpu.r[5] = eb_a1; cpu.r[6] = eb_a2; cpu.r[31] = 0x800323ecu;
+    f_80031b84();
+}
+static void eb_fp(uint32_t a1, uint32_t a2) {
+    static int on = -1, last; static uint32_t t0;
+    { int eggrival_contest(void); if (!fp_run || vm_draw || !eggrival_contest()) return; }   /* Egg Hunt Enhancements on, in Egg Hunt */
+    if (on < 0) { const char *e = getenv("RUGRATS_FPBASKET"); on = e ? atoi(e) != 0 : 1; }
+    if (!on) return;
+    const uint32_t full = eb_model(EB_FULL), empty = eb_model(EB_ID);
+    if (!full || !empty) return;
+    const int n = eggrival_fill(1);
+    if (n > last) t0 = hooks_frame();
+    last = n;
+    eb_fill = n <= 0 || eb_fill <= 0 ? n : fabs(n - eb_fill) < 0.05 ? n : eb_fill + (n - eb_fill) * 0.15;   /* the mound rises softly */
+    if (eb_fill > 0 && !eb_heap(full, empty, eb_fill)) return;
+    const double dt = (hooks_frame() - t0) / 60.0, dip = t0 && dt < 0.35 ? 9 * sin(dt / 0.35 * 3.141592653589793) : 0;
+    double ox, oy, H, ww;
+    gte_proj_params(&ox, &oy, &H, &ww);
+    static double sx = -108, sy = 74, pix = 66, spin = 14, tilt = 44; static int init;
+    if (!init) { init = 1; const char *e = getenv("RUGRATS_FPBASKETPOS"); if (e) sscanf(e, "%lf,%lf,%lf,%lf,%lf", &sx, &sy, &pix, &spin, &tilt); }   /* debug */
+    double rad = mem_r16(empty + 8);
+    if (rad < 60) rad = 60;
+    const double cp = cos(fp_pitch);
+    const double tg[3] = { fp_eye[0] + cp * cos(fp_yaw) * 4096, fp_eye[1] - sin(fp_pitch) * 4096, fp_eye[2] + cp * sin(fp_yaw) * 4096 };
+    double C[9];
+    cam_rows(fp_eye, tg, C);
+    const double z = H * rad / pix, cx = sx * z / (H * ww), cy = (sy + dip) * z / H, sp = spin * 3.141592653589793 / 180, tl = tilt * 3.141592653589793 / 180;
+    const double L[9] = { cos(sp), 0, sin(sp), sin(tl) * sin(sp), cos(tl), -sin(tl) * cos(sp), -cos(tl) * sin(sp), sin(tl), cos(tl) * cos(sp) };   /* Rx(tl) Ry(sp) */
+    double p[3], M[9];
+    for (int a = 0; a < 3; a++) p[a] = fp_eye[a] + cx * C[a] + cy * C[3 + a] + z * C[6 + a];
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { double s = 0; for (int k = 0; k < 3; k++) s += C[k * 3 + j] * L[k * 3 + i]; M[i * 3 + j] = s; }   /* as fp_vm_draw */
+    eb_obj(eb_bowl(empty) ? EB_BOWL : empty, mem_r8(RCAM_PLAYER + 0x3b), p, M);
+    uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    cpu.r[4] = EB_OBJ; cpu.r[5] = a1; cpu.r[6] = a2; cpu.r[31] = 0x800323ecu;
+    const int prev = gte_dcls;
+    gte_dcls = DCLS_NONE; eb_in = 1; eb_a1 = a1; eb_a2 = a2;
+    vm_top_draw(eb_draw);
+    gte_dcls = prev; eb_in = 0;
+    memcpy(cpu.r, save, sizeof save);
+    cpu.hi = hi; cpu.lo = lo;
+}
 /* The contest's rules (eggrival.c): */
-int eggrival_contest(void); int eggrival_count(void); void eggrival_round(void);
+int eggrival_contest(void); int eggrival_count(void); int eggrival_mine(void); void eggrival_round(void);
 void f_800797ec(void);
 int rt_hook_80079670(void) { if (mem_r32(0x800C5678u) == 18) eggrival_round(); return 0; }   /* a round begins */
 int rt_hook_800797ec(void) {   /* the round is over: lost if player+425 < the goal 0x800E2744 */
     static int in;
     if (in || !eggrival_contest()) return 0;
     const uint32_t goal = mem_r32(0x800E2744u);
-    const int mine = mem_r8(0x800E2B48u + 425), hers = eggrival_count();
+    const int mine = eggrival_mine(), hers = eggrival_count();
     mem_w32(0x800E2744u, mine > hers ? 0 : 1000);
     in = 1; f_800797ec(); in = 0;
     mem_w32(0x800E2744u, goal);
@@ -4883,7 +5084,7 @@ int rt_hook_800797ec(void) {   /* the round is over: lost if player+425 < the go
 int rt_hook_80090214(void) {   /* set a counter's text (a0 = text object, a1 = string): the player's eggs count up */
     if (cpu.r[4] && cpu.r[4] == mem_r32(0x800E2B48u + 544) && eggrival_contest()) {
         char s[8];
-        snprintf(s, sizeof s, "%d", mem_r8(0x800E2B48u + 425));
+        snprintf(s, sizeof s, "%d", eggrival_mine());
         for (int i = 0; i < 4; i++) { mem_w8(cpu.r[5] + (uint32_t)i, (uint8_t)s[i]); if (!s[i]) break; }
     }
     return 0;
@@ -4919,7 +5120,7 @@ int rt_hook_8003205c(void) {
     fp_hand_restore();
     fp_hide_mesh = fp_skip_mesh = 0; fp_body = 0;
     hooks_stu_stretch(o, 0);
-    if (o == RCAM_PLAYER) fp_vm_draw(a1, a2);   /* first person: the held toy in the corner */
+    if (o == RCAM_PLAYER) { eb_fp(a1, a2); fp_vm_draw(a1, a2); }   /* first person: Egg Hunt's basket, the held toy in the corner */
     else er_draw(o);                            /* Angelica in Egg Hunt: the egg in her hands */
     kb_draw(o, a1, a2, &in);                    /* Hub World Enhancements: Susie, drawn with Chuckie's object */
     return 1;
@@ -5091,8 +5292,8 @@ static int golf_frame(int32_t dt);   /* Golf Reactions (below) */
 static void circus_frame(int32_t dt); /* Circus target line (below) */
 static int golf_mute;                /* 1 while the held hole finish runs: its own voice requests are skipped */
 /* Timed chatter (part of Restored Lines, user 2026-11-17) for levels with no chatter function (0x800B9618[db] = 0)
-   whose restored lines would stay unheard: hub (db 1: 29 196 200 225, Tommy; 159 193 are the game's own, 800601e4), Egg Hunt (db 18: 686 687
-   688); none of them used by those levels' triggers / hint objects (RAM scan of in-level states, 2026-11-17).
+   whose restored lines would stay unheard: hub (db 1: 29 196 200 225, Tommy; 159 193 are the game's own, 800601e4), Egg Hunt (db 18: 686 687;
+   688 is Angelica's shove line, eggrival.c); none of them used by those levels' triggers / hint objects (RAM scan of in-level states, 2026-11-17).
    Not The Return of Mr. Friend (db 14): it runs with the HUB's voice bank loaded (gp+0x77c ISF and the 34-line
    table = db 1's), its own bank with 1135 never loads; 1135 is also in The Mysterious Mr. Friend's bank (db 9,
    has chatter; there it only stands in for a chase line, RS_CHASE). After a gap of game time (timed_chatter_gap;
@@ -5222,8 +5423,9 @@ static const struct { uint8_t db; uint8_t who; uint16_t id; } restore_speaker[] 
        swapped in only for a request of one of those 10 lines. (The Return of Mr. Friend, db 14, runs with the hub's
        voice bank: none of Mr. Friend's lines are loaded there, the game's own included.) */
     {9, RS_CHASE, 1135},
-    /* Taken out by ear (user, 2026-11-24): 1052 in 7 Voyages of Cynthia, 1118 in Chuckie's Glasses, 686 in Gold Rush. */
-    {4, RS_SKIP, 1052}, {10, RS_SKIP, 1118}, {17, RS_SKIP, 686},
+    /* Taken out by ear (user, 2026-11-24): 1052 in 7 Voyages of Cynthia, 1118 in Chuckie's Glasses, 686 in Gold Rush.
+       688 in Egg Hunt: Angelica's shove line now (user, 2026-12-24; eggrival.c), not chatter. */
+    {4, RS_SKIP, 1052}, {10, RS_SKIP, 1118}, {17, RS_SKIP, 686}, {18, RS_SKIP, 688},
     /* Incident on Aisle 7: its chatter 80080330 (timer gp+0xe40), while the pie gallery runs (level word 0x800C56A8
        & 8), picks rand & 7 of the deli clerks' list 0x800B92DC [1067 1074 1075 1078 1081 1082 1085 1086], gap 2000
        ticks (6.7 s); outside it Tommy's lines. 1073 1080 1083 1084 are the clerks' other clips (sorted by ear by the
@@ -8526,7 +8728,7 @@ void hooks_flowers(void) {
     }
 }
 
-/* ---- Kitchen lamp and wall cupboards in Egg Hunt (part of Egg Hunt Fixes, opt.egg_fixes, 2026-12-22, user) ---------------------------
+/* ---- Kitchen lamp and wall cupboards in Egg Hunt (part of Egg Hunt Enhancements, opt.egg_angelica, 2026-12-22, user) ---------------------------
    The lamp hanging over the kitchen table is prop 219 (obj+150, room 20). Egg Hunt (db 18) places the same model at the
    same x / z as the house (db 1), 17931 / 13696, but at y -2459 instead of -3473: 1014 lower (negative y is up). On: the
    house's height; off: the disc's. Matched by id + either height, so stateless (save states too).
@@ -8540,7 +8742,7 @@ static void egg_lamp_frame(void) {
     const uint32_t tbl = mem_r32(0x800C4A8Cu);
     const int nrooms = (int)mem_r32(0x800C4A9Cu);
     if ((tbl >> 24) != 0x80u || nrooms <= 0 || nrooms > 128) return;
-    const int want = env >= 0 ? env : opt.egg_fixes != 0;
+    const int want = env >= 0 ? env : opt.egg_angelica != 0;
     static const struct { int id; int32_t egg, house; } fix[] = { { 219, -2459, -3473 }, { 222, -2336, -2871 }, { 223, -2328, -2862 } };
     for (int r = 0; r < nrooms; r++) {
         int g = 0;

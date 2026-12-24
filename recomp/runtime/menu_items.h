@@ -237,12 +237,9 @@ static MenuItem menu_items[] = {
       "On: a Christmas tree with presents underneath stands in the house's living room (from the next time the house "
       "loads: enter and leave a level), stockings on its fireplace, lights on the stair banister, a wreath on the "
       "front door, garlands around the doorways and a mistletoe. Off: no decorations.", T_ENH },
-    { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
-      "Fixed: the bathroom mirror's bulbs get their texture (no green squares), the kitchen lamp and cupboards hang as "
-      "in the house, and its toys and alphabet block can be picked up. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
-    { "Angelica in Egg Hunt", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
-      "On: Egg Hunt is a contest. Angelica runs around and takes eggs too (her count: top right). When all are "
-      "gone or time is up, you win with more eggs than she has. Off: original, find all 35.", T_ENH },
+    { "Egg Hunt Enhancements", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
+      "On: a race with Angelica, no clock: the first to drop off 18 eggs at the basket by the TV wins. She steals eggs you "
+      "carry, and shoves. 7(2) = 7 in it, 2 carried. Also mirror, lamp and cupboard fixes, and toys to pick up. Off: original.", T_ENH },
     { "Minigolf Fixes", MI_CHOICE, &opt.golf_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "golf_fixes", NULL,
       "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group "
       "cheers); Cross jumps in the golf holes when standing or walking (not while lining up, hitting, or the ball is "

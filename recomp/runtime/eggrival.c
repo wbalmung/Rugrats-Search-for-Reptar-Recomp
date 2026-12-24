@@ -1,4 +1,4 @@
-/* Angelica in Egg Hunt (2026-12-15, a player's idea: the stage is a contest against her, yet she is only in the
+/* Egg Hunt Enhancements (2026-12-15, a player's idea: the stage is a contest against her, yet she is only in the
    cutscenes). Option opt.egg_angelica (F1 Enhancements, ini [game] egg_angelica, RUGRATS_EGGANGELICA=0/1).
 
    Egg Hunt (db 18) already has Angelica loaded for its cutscenes (script id 0x258, parked in room 255). During the round
@@ -24,8 +24,22 @@
    with the arms of 0xd's third frame (both hands in front of her). Her object's position is the hip joint (the draw
    ignores the root part's own offset), so walking / idle keep it ER_HIP over the floor and only the bending lowers it.
 
+   The race (2026-12-24, a player's suggestions, via the user):
+   - No clock: the stage timer is neither counted nor drawn while she plays (eggrival_untimed, hooks.c rt_hook_8007f5a8).
+     The round ends as soon as one side has more than half of all eggs (18 of 35), or when none are left.
+   - High eggs: she jumps for them (M_JUMP), from the stops ER_HIGH0.. .
+   - The player in her way: she stops, and after ER_PATIENCE (1.5 s) she shoves him aside (M_SHOVE):
+     he bonks (the game's own player state 9), slides out of her way (er_push: each step is checked with the game's
+     movement probe 80064a34, so never through a wall) and loses one egg to her. Touching her while he has eggs = the
+     same at once. ER_STEALCD between two thefts; after a shove she walks past him (er.ghost).
+   - Clearly ahead (15 to under 10) she stops once and gloats (M_TAUNT). Her voice: er_say.
+   - Egg Basket: eggs only count once they are
+     in the basket by the TV (the level's own object 794, only decoration on the disc). Counters: "in the basket(carried)".
+     She carries up to ER_CARRY. With no eggs left in the house she goes after the ones the player still carries.
+   - The basket shows the eggs in it; in first person it is also carried in the view's corner (hooks.c eb_*).
+
    Route: er_node[] = a graph over the floor (made offline from the level's floors, walls and furniture, 384 units of
-   clearance): the first ER_NSTOP nodes are where she stands to take an egg; which egg is read from the loaded
+   clearance): the first ER_NSTOP nodes, and the six from ER_HIGH0 on for the high eggs, are where she stands to take an egg; which egg is read from the loaded
    level (er_egg: the one this stop is the nearest to); see[] = the nodes in a straight clear line. Shortest path over it, avoiding the player where possible.
    The ending's cutscene gets her back as the game left her (eggrival_release). RUGRATS_EGGANGLOG=1 logs,
    RUGRATS_EGGANGSTART=<stop> = where she starts, taking that egg at once (tests). */
@@ -38,7 +52,9 @@
 #include "savestate.h"
 
 #define ER_NSTOP 60
-#define ER_NNODE 85
+#define ER_HIGH0 85              /* 85..90: stops for the high eggs */
+#define ER_BASKET 91             /* in front of the basket */
+#define ER_NNODE 92              /* links of 85.. are only listed on their side (er_link) */
 static const struct { int32_t x, z; uint64_t see[2]; } er_node[ER_NNODE] = {
     { 8896, 3520, { 0x20000000001d0800ull, 0x0000000000000002ull } },
     { 7488, 12608, { 0x0000000000190c80ull, 0x0000000000000818ull } },
@@ -125,12 +141,22 @@ static const struct { int32_t x, z; uint64_t see[2]; } er_node[ER_NNODE] = {
     { 36032, 2624, { 0x0000000300000000ull, 0x0000000000024040ull } },
     { 48832, 18496, { 0x00f4000000000000ull, 0x0000000000001004ull } },
     { 41408, -4800, { 0x08000000c0000000ull, 0x0000000000008000ull } },
+    { 3904, 7744, { 0x0000000000005408ull, 0x0000000000000018ull } },
+    { 38208, -5696, { 0x08000000e0000000ull, 0x0000000000000001ull } },
+    { 16960, -8128, { 0x1000000000000000ull, 0x0000000000000100ull } },
+    { 50112, 8640, { 0x0670000000000000ull, 0x0000000000001404ull } },
+    { 21056, 14656, { 0x4009f40000000000ull, 0x0000000000002200ull } },
+    { 36032, -4160, { 0x0800000030000000ull, 0x0000000000000001ull } },
+    { 1600, -3264, { 0x2000000001500000ull, 0x0000000000000002ull } },
 };
+static int er_link(int u, int v) { return (er_node[u].see[v >> 6] >> (v & 63) | er_node[v].see[u >> 6] >> (u & 63)) & 1; }
+static int er_isstop(int s) { return s >= 0 && (s < ER_NSTOP || (s >= ER_HIGH0 && s < ER_BASKET)); }
 
 int hooks_cutscene_running(void);
 uint32_t hooks_frame(void);
 extern const unsigned char game_exe[];
 void f_800461f4(void); void f_8004a218(void); void f_8002b240(void);
+void f_80064a34(void); void f_8006f644(void); void f_8008da4c(void);
 void f_800514b0(void); void f_8008f8f4(void); void f_80090004(void); void f_8008ff24(void);
 
 #define ER_DB      18u
@@ -140,7 +166,17 @@ void f_800514b0(void); void f_8008f8f4(void); void f_80090004(void); void f_8008
 #define ER_REST    230         /* ticks she stands after an egg, at least (+ up to 200): her pace. With this about 5 s an
                                   egg on average; the original needs 4.9 s (35 in 170 s) */
 #define ER_LOW     600.0       /* eggs on the floor are below this (y goes down), those on low furniture above */
-#define ER_HIGH    0.0         /* eggs above this are out of her reach */
+#define ER_HIGH    0.0         /* eggs above this: she has to jump */
+#define ER_JUMP    560.0       /* how high */
+#define ER_JUMPT   150.0       /* ticks in the air */
+#define ER_PATIENCE 450.0      /* ticks (1.5 s) the player can hold her up before she shoves him */
+#define ER_STEALCD 3000.0      /* ticks (10 s) between two thefts */
+#define ER_PUSHLEN 1100.0      /* how far he slides */
+#define ER_CARRY   5           /* Egg Basket: she goes to the basket with this many */
+#define ER_DROPR   1500.0      /* Egg Basket: the player's eggs go in from this near */
+#define BASKET_ID  794u
+#define ER_SFX_IN  0x71u       /* eggs into the basket: the sound of picking one up (80051c08) */
+#define PLAYER_Y   779         /* the player's height, standing on the ground floor */
 #define ER_REACH   500.0       /* farthest an egg can be from its stop */
 #define ER_SPEED   17.0        /* units per tick (1/300 s): her own walking speed (obj+0x184) */
 #define ER_TURN    (4096 / 150.0)  /* yaw per tick (4096 = 360 degrees): a full turn in 0.5 s */
@@ -155,8 +191,8 @@ void f_800514b0(void); void f_8008f8f4(void); void f_80090004(void); void f_8008
 #define PI         3.14159265358979
 
 /* ---- animations from the disc --------------------------------------------------------------------------------- */
-enum { AN_IDLE, AN_WALK1, AN_WALK2, AN_PICK, AN_N };
-static const uint8_t an_id[AN_N] = { 0, 3, 4, 0xd };
+enum { AN_IDLE, AN_WALK1, AN_WALK2, AN_PICK, AN_HOP, AN_AIR, AN_PUSH, AN_GLOAT, AN_N };
+static const uint8_t an_id[AN_N] = { 0, 3, 4, 0xd, 5, 8, 0x16, 0x17 };   /* 5 crouch + take off, 8 arms up, then landing */
 typedef struct { double at, dur; uint32_t has; float q[ER_NBONE][4]; } ErFrame;   /* at = start, ticks */
 typedef struct { int n; double len; ErFrame f[12]; } ErTrack;
 static ErTrack er_an[AN_N][4];
@@ -220,7 +256,8 @@ static int er_load(void) {
 }
 
 /* ---- state (in save states) ------------------------------------------------------------------------------------- */
-enum { M_OFF, M_WALK, M_TURN, M_PICK, M_SHOW, M_LOOK };
+enum { M_OFF, M_WALK, M_TURN, M_PICK, M_SHOW, M_LOOK, M_JUMP, M_SHOVE, M_TAUNT, M_DROP };
+enum { G_NONE, G_EGG, G_BASKET, G_PLAYER };      /* er.pn: what is at the end of her way */
 static struct {
     int32_t mode, stop, npath, ipath, pn, shown;
     int32_t path[ER_NNODE], past[12];
@@ -231,7 +268,11 @@ static struct {
     int32_t count, taken, left;      /* her eggs; the one of this stop is taken; the player's counter shows the count */
     uint32_t hud, spr[6];            /* her counter (text object); the egg in her hands: +0xac picture .. */
     double efrom[3], eggt;           /* where it was, ticks since she took it */
-} er;                                /* saved as "eggrival.contest" (the first version's "er" had another layout) */
+    int32_t basket, bank, carry;     /* 1 (0 = a save from before the basket); the player's eggs in it; hers not in it yet */
+    int32_t over, taunted, hit;
+    double annoy, ghost, stealcd, lift;
+    double pushx, pushz, push;       /* the player's slide: direction, units left */
+} er;                                /* saved as "eggrival.race" ("er", "contest": older versions' layouts) */
 static uint32_t er_obj;             /* placed this frame (0 = none) */
 static double er_hand[3];           /* between her hands, world */
 
@@ -248,6 +289,51 @@ static int er_on(void) {
         er_lg = getenv("RUGRATS_EGGANGLOG") != NULL;
     }
     return env >= 0 ? env : opt.egg_angelica;
+}
+/* The level's briefing (DATA/HINTS/HINT26.TXT, as cdrom.c reads its sector) tells the race's rules: the disc's text speaks
+   of the time running out. Here are only our own words; the sentences that stay are taken from the disc's text itself:
+   "@lssnn" = nn characters of its line l from ss on. The file keeps its size and number of lines (CR LF after each; what
+   follows the last one, "~" or empty lines, stays); lines are filled up with spaces on both sides, as they are centred.
+   Told by a checksum (FNV-1a over those lines); any other text is left alone. In the disc's own character set (Latin-1). */
+static void er_brief(uint8_t *d, uint32_t sum, int n, const char *const *line) {
+    const uint8_t *at[8], *p = d;
+    int size[8], old = 0, len = 0, fill[8] = { 0 };
+    for (int i = 0; i < n; i++) {
+        const uint8_t *e = memchr(p, '\r', 80);
+        if (!e || e[1] != '\n') return;
+        at[i] = p; size[i] = (int)(e - p); old += size[i]; p = e + 2;
+    }
+    uint32_t h = 0x811C9DC5u;
+    for (const uint8_t *q = d; q < p; q++) h = (h ^ *q) * 0x01000193u;
+    if (h != sum) return;
+    char s[8][64], out[512];
+    for (int i = 0; i < n; i++) {
+        int k = 0;
+        for (const char *c = line[i]; *c && k < 63; ) {
+            if (*c != '@') { s[i][k++] = *c++; continue; }
+            const int l = c[1] - '0', from = (c[2] - '0') * 10 + c[3] - '0', m = (c[4] - '0') * 10 + c[5] - '0';
+            if (l >= n || from + m > size[l] || k + m > 63) return;
+            memcpy(s[i] + k, at[l] + from, (size_t)m); k += m; c += 6;
+        }
+        s[i][k] = 0; len += k;
+    }
+    if (len > old || (size_t)(p - d) >= sizeof out) return;
+    for (int k = 0, i = 0; k < old - len; i = (i + 1) % n) if (*s[i]) { fill[i]++; k++; }
+    int o = 0;
+    for (int i = 0; i < n; i++)
+        o += snprintf(out + o, sizeof out - (size_t)o, "%*s%s%*s\r\n", fill[i] / 2, "", s[i], fill[i] - fill[i] / 2, "");
+    if (o == p - d) memcpy(d, out, (size_t)o);
+}
+void eggrival_brief(uint8_t *d) {
+    static const struct { uint32_t sum; int n; const char *line[8]; } text[] = {
+        { 0xE9132A65u, 6, { "@00032", "@10025 Drop your", "eggs off at the basket by the TV,",      /* USA, Europe */
+            "or she'll steal them! The first to", "drop off 18 wins.", "Look out@50722" } },
+        { 0x8E3938EDu, 7, { "@00037", "@10020 Bring Deine", "in den Korb beim Fernseher, sonst",     /* Germany */
+            "klaut sie sie Dir! Wer zuerst 18", "Eier im Korb hat, gewinnt.", "@50034", "@60009" } },
+        { 0x950F9FC8u, 7, { "@00034", "@10030 Lleva", "los tuyos a la cesta junto a la tele",        /* Spain */
+            "o te los robar\xe1. Gana el primero que", "meta 18 huevos. @51116", "@52805 @60017", "" } } };
+    if (!er_on()) return;
+    for (int i = 0; i < 3; i++) er_brief(d, text[i].sum, text[i].n, text[i].line);
 }
 static uint32_t er_find(void) {
     const uint32_t o = er_call(f_800461f4, 0x80073c68u, ER_ID, 0, 0, 0);
@@ -274,7 +360,7 @@ static void er_dijkstra(int src, double *d, int *prev) {
         if (u < 0) return;
         done[u] = 1;
         for (int v = 0; v < ER_NNODE; v++) {
-            if (!(er_node[u].see[v >> 6] >> (v & 63) & 1)) continue;
+            if (!er_link(u, v)) continue;
             double w = er_dist(er_node[u].x, er_node[u].z, er_node[v].x, er_node[v].z);
             if (er_segdist(er_node[u].x, er_node[u].z, er_node[v].x, er_node[v].z, px, pz) < 700) w += 20000;
             if (d[u] + w < d[v]) { d[v] = d[u] + w; prev[v] = u; }
@@ -282,12 +368,12 @@ static void er_dijkstra(int src, double *d, int *prev) {
     }
 }
 /* ---- eggs ------------------------------------------------------------------------------------------------------- */
-/* where she stands for this egg: the nearest stop (-1 = out of her reach: on high furniture, or no stop near it) */
+/* where she stands for this egg: the nearest stop (-1 = no stop near it) */
 static int er_stop_of(uint32_t egg) {
     const double x = (int32_t)mem_r32(egg + 0x18), z = (int32_t)mem_r32(egg + 0x20);
     int best = -1; double bd = ER_REACH;
-    if ((int32_t)mem_r32(egg + 0x1c) < ER_HIGH) return -1;
-    for (int s = 0; s < ER_NSTOP; s++) {
+    const int high = (int32_t)mem_r32(egg + 0x1c) < ER_HIGH;
+    for (int s = high ? ER_HIGH0 : 0; s < (high ? ER_BASKET : ER_NSTOP); s++) {
         const double d = er_dist(er_node[s].x, er_node[s].z, x, z);
         if (d < bd) { bd = d; best = s; }
     }
@@ -312,6 +398,45 @@ static uint32_t er_egg(int s, int *n) {
     }
     return hit;
 }
+/* ---- the score --------------------------------------------------------------------------------------------------- */
+static int er_mine(void) { return er.basket ? er.bank : mem_r8(P_COUNT); }                 /* the player's eggs that count */
+static int er_pcarry(void) { const int n = mem_r8(P_COUNT) - (er.basket ? er.bank : 0); return n < 0 ? 0 : n; }   /* she can steal */
+static int er_need(void) { return (int)mem_r32(GOAL) / 2 + 1; }   /* more than half: 18 of 35 */
+static void er_basket_mode(void) {                      /* a save from before the basket was part of the race: nobody loses eggs */
+    if (er.basket) return;
+    er.bank = mem_r8(P_COUNT); er.basket = 1;
+}
+static uint32_t er_basket_obj(void) {
+    const uint32_t tbl = mem_r32(0x800C4A8Cu);
+    const int nrooms = (int)mem_r32(0x800C4A9Cu);
+    for (int r = 0; tbl && r < nrooms && r < 128; r++) {
+        int g = 0;
+        for (uint32_t nd = mem_r32(tbl + (uint32_t)r * 0x70 + 0x48); nd && g < 512; nd = mem_r32(nd + 4), g++) {
+            const uint32_t e = mem_r32(nd + 8);
+            if (e && mem_r16(e + 150) == BASKET_ID) return e;
+        }
+    }
+    return 0;
+}
+static void er_sfx(uint32_t id, uint32_t pos) { cpu.r[29] -= 64; er_call(f_8006f644, 0x80051c10u, id, pos, 0, 0); cpu.r[29] += 64; }
+/* one of her lines, if nobody is talking (the level's voice bank has three: 688 for the shove, user's pick; 686 or 687 for
+   the gloating, which are also this level's Restored Lines chatter). A line that has played has bit 0 of its flag byte set
+   and the game refuses it: cleared first */
+#define SAY_SHOVE 688u
+#define SAY_GLOAT (686u + er_rand() % 2)
+static void er_say(unsigned id) {
+    const uint32_t gp = cpu.r[28], ids = mem_r32(gp + 0x76c), played = mem_r32(gp + 0x778);
+    const int16_t st = (int16_t)mem_r16(gp + 0x758);
+    const int n = (int16_t)mem_r16(gp + 0x76a);
+    if (er_lg) rt_logf("eggrival: says %u (voice state %d)\n", id, st);
+    if ((st != 0 && st != 9) || !ids || !played || n <= 0 || n > 1024) return;
+    for (int i = 0; i < n; i++)
+        if ((mem_r16(ids + 2u * (uint32_t)i) & 0xfffu) == id) {
+            mem_w8(played + (uint32_t)i, (uint8_t)(mem_r8(played + (uint32_t)i) & ~1u));
+            cpu.r[29] -= 64; er_call(f_8008da4c, 0x80080a20u, id, 0, 0, 0); cpu.r[29] += 64;
+            return;
+        }
+}
 static void er_take(uint32_t egg) {
     if (!mem_r32(CLOCK)) return;                        /* the round is over (fading out) */
     for (int k = 0; k < 3; k++) er.efrom[k] = (int32_t)mem_r32(egg + 0x18 + k * 4);
@@ -322,21 +447,33 @@ static void er_take(uint32_t egg) {
     er_call(f_800514b0, 0x80048aa0u, egg, 0, 0, 0);
     cpu.r[29] += 64;
     mem_w8(egg + 169, type);
-    er.taken = 1; er.eggt = 0; er.count++;
-    if (er_lg) rt_logf("eggrival: took egg %d (player %d) at %.0f %.0f %.0f, hands %.0f %.0f %.0f\n", er.count, mem_r8(P_COUNT),
+    er.taken = 1; er.eggt = 0;
+    if (er.basket) er.carry++; else er.count++;
+    if (er_lg) rt_logf("eggrival: took egg %d+%d (player %d) at %.0f %.0f %.0f, hands %.0f %.0f %.0f\n", er.count, er.carry, mem_r8(P_COUNT),
         er.efrom[0], er.efrom[1], er.efrom[2], er_hand[0], er_hand[1], er_hand[2]);
 }
 
 /* from node `src` (she is on it, or walks back to it first) to the next egg: a near one, with some luck. None left that
-   she can reach: around the house, to a place she hasn't been to lately */
+   she can reach: around the house, to a place she hasn't been to lately. Egg Basket: to the basket when she carries enough,
+   and with no eggs left in the house after the player who still carries some */
 static void er_plan(int src) {
     double d[ER_NNODE]; int prev[ER_NNODE];
     er_dijkstra(src, d, prev);
-    int best = -1, hunt = 0; double bs = 1e18;
-    for (int s = 0; s < ER_NSTOP; s++) {
-        if (d[s] > 1e17 || !er_egg(s, NULL)) continue;
+    int best = -1, hunt = G_NONE, left = 0; double bs = 1e18;
+    er_egg(-1, &left);
+    if (er.carry > 0 && (er.carry >= ER_CARRY || !left || er.count + er.carry >= er_need())) { best = ER_BASKET; hunt = G_BASKET; }
+    for (int s = 0; s < ER_BASKET && !hunt; s++) {
+        if (!er_isstop(s) || d[s] > 1e17 || !er_egg(s, NULL)) continue;
         const double score = d[s] + er_rand() % 3000;
-        if (score < bs) { bs = score; best = s; hunt = 1; }
+        if (score < bs) { bs = score; best = s; }
+    }
+    if (!hunt && best >= 0) hunt = G_EGG;
+    if (!hunt && er_pcarry() > 0) {
+        const double px = (int32_t)mem_r32(PLAYER + 0x18), pz = (int32_t)mem_r32(PLAYER + 0x20);
+        for (int s = 0; s < ER_NNODE; s++) {
+            const double q = er_dist(er_node[s].x, er_node[s].z, px, pz);
+            if (s != src && d[s] < 1e17 && q < bs) { bs = q; best = s; hunt = G_PLAYER; }
+        }
     }
     for (int s = 0; s < ER_NSTOP && !hunt; s++) {
         if (s == src || d[s] > 1e17) continue;
@@ -344,16 +481,16 @@ static void er_plan(int src) {
         for (int k = 0; k < 12; k++) if (er.past[k] == s + 1) score += 30000 - 2000 * k;
         if (score < bs) { bs = score; best = s; }
     }
-    if (best < 0) best = src < ER_NSTOP ? src : 0;
+    if (best < 0) best = er_isstop(src) ? src : 0;
     er.stop = best; er.npath = 0; er.taken = 0;
     int rev[ER_NNODE], n = 0;
     for (int v = best; v >= 0 && n < ER_NNODE; v = prev[v]) rev[n++] = v;
     while (n) er.path[er.npath++] = rev[--n];
     er.ipath = 0;
-    er.pn = hunt;                                       /* 1 = there is an egg at the end */
+    er.pn = hunt;
     memmove(er.past + 1, er.past, sizeof er.past - sizeof er.past[0]);
     er.past[0] = best + 1;
-    if (er_lg) rt_logf("eggrival: from node %d to stop %d (%d %d)%s, %d nodes, %.0f units\n", src, best, er_node[best].x, er_node[best].z, hunt ? "" : " no egg", er.npath, d[best]);
+    if (er_lg) rt_logf("eggrival: from node %d to stop %d (%d %d)%s, %d nodes, %.0f units\n", src, best, er_node[best].x, er_node[best].z, hunt == G_EGG ? "" : hunt == G_BASKET ? " basket" : hunt == G_PLAYER ? " the player" : " no egg", er.npath, d[best]);
 }
 /* on her way and the egg is gone (the player took it): another one, from the nearer end of this stretch */
 static void er_replan(void) {
@@ -441,7 +578,7 @@ static void er_place(uint32_t obj) {
     }
     if (low < -1e8) low = ER_HIP;
     low = low * er.crouch + ER_HIP * (1 - er.crouch);   /* bending: feet stay on the floor; else the hips' height */
-    const double y = ER_FLOOR - low, a = er.yaw * 2 * PI / 4096;
+    const double y = ER_FLOOR - low - er.lift, a = er.yaw * 2 * PI / 4096;
     const double h[3] = { (hand[0][0] + hand[1][0]) / 2, (hand[0][1] + hand[1][1]) / 2, (hand[0][2] + hand[1][2]) / 2 };
     er_hand[0] = er.x + h[0] * cos(a) + h[2] * sin(a);
     er_hand[1] = y + h[1];
@@ -464,9 +601,12 @@ static double er_face(int s) {                          /* yaw toward the egg at
 static void er_start(uint32_t obj) {
     const uint32_t skel = mem_r32(obj + 0x154);
     const int n = er_nparts(skel);
-    const int32_t count = er.count, left = er.left; const uint32_t hud = er.hud;   /* same round: keep the score */
+    const int32_t count = er.count, left = er.left, basket = er.basket, bank = er.bank, carry = er.carry, over = er.over, taunted = er.taunted;
+    const uint32_t hud = er.hud;                        /* same round: keep the score */
     memset(&er, 0, sizeof er);
     er.count = count; er.left = left; er.hud = hud;
+    er.basket = basket; er.bank = bank; er.carry = carry; er.over = over; er.taunted = taunted;
+    if (!hud) { er.basket = 1; er.bank = mem_r8(P_COUNT); }   /* new round, or a save without her */
     for (int k = 0; k < 3; k++) { er.opos[k] = (int32_t)mem_r32(obj + 0x18 + k * 4); er.orot[k] = mem_r16(obj + 0x24 + k * 2); }
     for (int s = 0; s < n; s++) for (int k = 0; k < 4; k++) er.oq[s][k] = (int32_t)mem_r32(skel + 0x38 + (uint32_t)s * 40 + k * 4);
     er.rng = (hooks_frame() * 2654435761u) ^ 0x9E3779B9u;
@@ -476,12 +616,12 @@ static void er_start(uint32_t obj) {
         const double d = fmin(er_dist(er_node[s].x, er_node[s].z, px, pz), 24000) + er_rand() % 4000;
         if (d > bd) { bd = d; at = s; }
     }
-    { const char *e = getenv("RUGRATS_EGGANGSTART"); test = e && atoi(e) >= 0 && atoi(e) < ER_NSTOP; if (test) at = atoi(e); }
+    { const char *e = getenv("RUGRATS_EGGANGSTART"); test = e && er_isstop(atoi(e)); if (test) at = atoi(e); }
     er.x = er_node[at].x; er.z = er_node[at].z; er.yaw = er_wrap(er_face(at));
     er_sample(AN_IDLE, 0, AN_IDLE, er.cur);
     er.past[0] = at + 1;
     er_plan(at);
-    if (test) er.stop = at, er.pn = 1;            /* tests: she searches right there */
+    if (test) er.stop = at, er.pn = G_EGG;            /* tests: she searches right there */
     er_mode(test ? M_TURN : M_WALK);
     if (er_lg) {
         const uint32_t tbl = mem_r32(0x800C4A8Cu);
@@ -495,13 +635,74 @@ static void er_start(uint32_t obj) {
     }
     if (er_lg) rt_logf("eggrival: start at stop %d, obj %08x, was at %d %d %d\n", at, obj, er.opos[0], er.opos[1], er.opos[2]);
 }
+/* may the player slide `len` units this way? The game's movement probe for his walk, with our direction and speed (it looks
+   ahead by his size + speed +0x184 x the frame's ticks); everything it notes in him is put back */
+static int er_clear(double dx, double dz, double len) {
+    const uint32_t ft = mem_r32(0x800C3F1Cu);
+    uint32_t keep[(0x18c - 0xf4) / 4];
+    if (!ft) return 0;
+    for (uint32_t i = 0; i < sizeof keep / 4; i++) keep[i] = mem_r32(PLAYER + 0xf4 + 4 * i);
+    const uint8_t st = mem_r8(PLAYER + 0x18c);
+    mem_w32(PLAYER + 0x178, (uint32_t)(int32_t)lround(dx * 4096)); mem_w32(PLAYER + 0x17c, 0);
+    mem_w32(PLAYER + 0x180, (uint32_t)(int32_t)lround(dz * 4096));
+    mem_w32(PLAYER + 0x184, (uint32_t)ceil(len / ft));
+    cpu.r[29] -= 64;
+    const uint32_t hit = er_call(f_80064a34, 0x80064a34u, PLAYER, 1, 0, 0);
+    cpu.r[29] += 64;
+    for (uint32_t i = 0; i < sizeof keep / 4; i++) mem_w32(PLAYER + 0xf4 + 4 * i, keep[i]);
+    mem_w8(PLAYER + 0x18c, st);
+    return hit == 0;
+}
+static void er_push(double ticks) {                     /* the player slides out of her way */
+    if (er.push <= 0) return;
+    const double len = fmin(er.push, (2 + er.push * 0.012) * ticks);
+    if (abs((int32_t)mem_r32(PLAYER + 0x1c) - PLAYER_Y) > 120 || !er_clear(er.pushx, er.pushz, len)) { er.push = 0; return; }
+    mem_w32(PLAYER + 0x18, (uint32_t)((int32_t)mem_r32(PLAYER + 0x18) + (int32_t)lround(er.pushx * len)));
+    mem_w32(PLAYER + 0x20, (uint32_t)((int32_t)mem_r32(PLAYER + 0x20) + (int32_t)lround(er.pushz * len)));
+    er_call(f_8004a218, 0x80074030u, PLAYER, 0, 0, 0);
+    er.push -= len;
+}
+static int er_standing(void) {                          /* the player stands or walks on the ground floor */
+    const uint8_t st = mem_r8(PLAYER + 0x18d);
+    return (st == 0 || st == 2) && abs((int32_t)mem_r32(PLAYER + 0x1c) - PLAYER_Y) < 120;
+}
+static void er_shoved(void) {                           /* her hands reach him */
+    const double px = (int32_t)mem_r32(PLAYER + 0x18), pz = (int32_t)mem_r32(PLAYER + 0x20), h = atan2(px - er.x, pz - er.z);
+    /* to the side her way does not go first, then wider, then straight on */
+    static const double turn[7] = { 50, -50, 90, -90, 20, -20, 140 };
+    double side = 1;
+    if (er.ipath < er.npath) {
+        const double q = er_wrap((atan2(er_node[er.path[er.ipath]].x - er.x, er_node[er.path[er.ipath]].z - er.z) - h) * 4096 / (2 * PI));
+        if (q > 0) side = -1;
+    }
+    er.push = 0;
+    for (int k = 0; k < 7; k++) {
+        const double a = h + side * turn[k] * PI / 180;
+        if (!er_clear(sin(a), cos(a), 300)) continue;
+        er.pushx = sin(a); er.pushz = cos(a); er.push = ER_PUSHLEN;
+        break;
+    }
+    mem_w8(PLAYER + 0x18c, 9);                          /* the game's own bump: animation, sound, no control for 0.4 s */
+    const int stole = er.stealcd <= 0 && er_pcarry() > 0 && !er.over;
+    if (stole) {
+        mem_w8(P_COUNT, (uint8_t)(mem_r8(P_COUNT) - 1));
+        if (er.basket) er.carry++; else er.count++;
+        er.stealcd = ER_STEALCD;
+    }
+    er_say(SAY_SHOVE);
+    if (er_lg) rt_logf("eggrival: shoved the player at %.0f %.0f, slides %.0f to %.2f %.2f%s: Angelica %d+%d, player %d\n", px, pz, er.push, er.pushx, er.pushz,
+        stole ? ", stole an egg" : "", er.count, er.carry, mem_r8(P_COUNT));
+}
 static void er_step(double ticks) {
     float want[ER_NBONE][4];
     memcpy(want, er.cur, sizeof want);
     er.t += ticks; er.eggt += ticks;
+    er.ghost = fmax(0, er.ghost - ticks); er.stealcd = fmax(0, er.stealcd - ticks);
+    if (er.mode != M_JUMP) er.lift = 0;
     switch (er.mode) {
     case M_WALK: {
-        if (er.pn && !er_egg(er.stop, NULL)) { er_replan(); break; }
+        if (er.pn == G_EGG && !er_egg(er.stop, NULL)) { er_replan(); break; }
+        if (er.pn == G_PLAYER && !er_pcarry()) { er_replan(); break; }
         const double px = (int32_t)mem_r32(PLAYER + 0x18), pz = (int32_t)mem_r32(PLAYER + 0x20);
         const double tx = er_node[er.path[er.ipath]].x, tz = er_node[er.path[er.ipath]].z, d = er_dist(er.x, er.z, tx, tz);
         const int lastn = er.ipath >= er.npath - 1;
@@ -510,24 +711,26 @@ static void er_step(double ticks) {
         const double left = er_turn(head, ticks);
         if (left > 700) v = 0; else if (left > 200) v *= 1 - (left - 200) / 500 * 0.8;
         if (lastn && d < 900) v = fmin(v, 5 + 12 * d / 900);
-        /* the player right in front of her: stop, then take another way */
+        /* the player right in front of her: stop, then shove him */
         const double pd = er_dist(er.x, er.z, px, pz);
         const double pa = fabs(er_wrap(atan2(px - er.x, pz - er.z) * 4096 / (2 * PI) - er.yaw));
-        int blocked = pd < 750 && pa < 600 && abs((int32_t)mem_r32(PLAYER + 0x1c) - 779) < 900;
+        int blocked = er.ghost <= 0 && pd < 750 && pa < 600 && abs((int32_t)mem_r32(PLAYER + 0x1c) - PLAYER_Y) < 900;
+        /* he holds her up again and again, or runs into her with eggs: out of the way */
+        er.annoy = fmax(0, er.annoy + (blocked ? ticks : -ticks / 4));
+        if (!er.over && er.ghost <= 0 && er_standing() &&
+            ((blocked && er.annoy > (er.pn == G_PLAYER ? 30 : ER_PATIENCE)) || (pd < 620 && pa < 1100 && er.stealcd <= 0 && er_pcarry() > 0))) {
+            er.speed = 0; er.hit = 0; er_mode(M_SHOVE); break;
+        }
+        if (!er.taunted && !er.over && er.count >= 15 && er_mine() < 10) { er.taunted = 1; er.speed = 0; er_say(SAY_GLOAT); er_mode(M_TAUNT); break; }
         if (blocked && er.wait < 600) {
-            v = 0; er.speed = 0;
-            const double w0 = er.wait;
-            er.wait += ticks;
-            if (w0 < 200 && er.wait >= 200 && er.ipath > 0) {   /* back to the last node, from there around */
-                er_plan(er.path[er.ipath - 1]);
-                break;
-            }
+            v = 0; er.speed = 0; er.wait += ticks;      /* 2 s at most, also where she can't shove him: then through him */
         } else if (!blocked) er.wait = 0;
         er.speed += (v > er.speed ? 1 : -1) * fmin(fabs(v - er.speed), 0.35 * ticks);
         const double go = fmin(er.speed * ticks, d);
         if (d > 0) { er.x += (tx - er.x) / d * go; er.z += (tz - er.z) / d * go; }
         if (d - go < (lastn ? 8 : 120)) {
-            if (lastn) { er.speed = 0; er_mode(er.pn ? M_TURN : M_LOOK); break; }
+            if (er.pn == G_PLAYER) { er_plan(er.path[er.ipath]); break; }   /* he moves: look again at every node */
+            if (lastn) { er.speed = 0; er_mode(er.pn == G_EGG ? M_TURN : er.pn == G_BASKET ? M_DROP : M_LOOK); break; }
             er.ipath++;
         }
         if (er.speed < 2) { er.anim = 0; er_sample(AN_IDLE, 0, AN_IDLE, want); break; }
@@ -541,7 +744,48 @@ static void er_step(double ticks) {
         const uint32_t egg = er_egg(er.stop, NULL);
         if (!egg) { er_plan(er.stop); er_mode(M_WALK); break; }
         if (er_turn(er_face(er.stop), ticks) < 1 && er.t > 30)
-            er_mode((int32_t)mem_r32(egg + 0x1c) > ER_LOW ? M_PICK : M_SHOW);   /* on furniture: she takes it standing */
+            er_mode((int32_t)mem_r32(egg + 0x1c) > ER_LOW ? M_PICK : (int32_t)mem_r32(egg + 0x1c) < ER_HIGH ? M_JUMP : M_SHOW);   /* on low furniture: standing */
+        break;
+    }
+    case M_JUMP: {                                      /* crouch, up with both arms, take it at the top, land */
+        const double l0 = er_an[AN_HOP][0].len, u = (er.t - l0) / ER_JUMPT;
+        if (u < 0) { er_sample(AN_HOP, er.t, AN_AIR, want); break; }
+        er_sample(AN_AIR, u * er_an[AN_AIR][0].len, AN_IDLE, want);
+        er.lift = u < 1 ? ER_JUMP * 4 * u * (1 - u) : 0;
+        if (!er.taken && u >= 0.45 && u < 1) { const uint32_t egg = er_egg(er.stop, NULL); if (egg) er_take(egg); }
+        if (u >= 1) er_mode(er.taken ? M_SHOW : M_LOOK);
+        break;
+    }
+    case M_SHOVE: {
+        const double px = (int32_t)mem_r32(PLAYER + 0x18), pz = (int32_t)mem_r32(PLAYER + 0x20), len = er_an[AN_PUSH][0].len;
+        if (!er.hit) er_turn(atan2(px - er.x, pz - er.z) * 4096 / (2 * PI), ticks * 1.5);
+        er_sample(AN_PUSH, er.t, AN_IDLE, want);
+        if (!er.hit && er.t >= er_an[AN_PUSH][0].f[2].at - 15) {
+            er.hit = 1;
+            if (er_dist(er.x, er.z, px, pz) < 1100 && (er_standing() || mem_r8(PLAYER + 0x18d) == 9)) er_shoved();   /* 9 = just bumped into a wall */
+        }
+        if (er.t >= len) { er.ghost = 900; er.annoy = 0; er_mode(M_WALK); }
+        break;
+    }
+    case M_TAUNT: {
+        const double len = er_an[AN_GLOAT][0].len;
+        er_turn(atan2((int32_t)mem_r32(PLAYER + 0x18) - er.x, (int32_t)mem_r32(PLAYER + 0x20) - er.z) * 4096 / (2 * PI), ticks);
+        er_sample(AN_GLOAT, fmod(er.t, len), AN_GLOAT, want);
+        if (er.t >= 2 * len) er_mode(M_WALK);
+        break;
+    }
+    case M_DROP: {                                      /* at the basket: her eggs go in */
+        const uint32_t b = er_basket_obj();
+        const double len = er_an[AN_PICK][0].len;
+        if (b && er_turn(atan2((int32_t)mem_r32(b + 0x18) - er.x, (int32_t)mem_r32(b + 0x20) - er.z) * 4096 / (2 * PI), ticks) >= 1) { er_sample(AN_IDLE, 0, AN_IDLE, want); break; }
+        er.anim = fmin(er.anim + ticks * 0.6, len);
+        er_sample(AN_PICK, er.anim, -1, want);
+        if (er.carry && er.anim >= er_an[AN_PICK][0].f[6].at) {
+            er.count += er.carry; er.carry = 0;
+            if (b) er_sfx(ER_SFX_IN, b + 0x18);
+            if (er_lg) rt_logf("eggrival: basket, Angelica %d, player %d of %d\n", er.count, er.bank, mem_r8(P_COUNT));
+        }
+        if (er.anim >= len) er_mode(M_LOOK);
         break;
     }
     case M_PICK: {
@@ -565,24 +809,30 @@ static void er_step(double ticks) {
             const uint32_t egg = er_egg(er.stop, NULL);
             if (egg) er_take(egg); else { er_mode(M_LOOK); break; }
         }
-        if (er.t > 330) { er.shown++; er.taken = 0; er_mode(M_LOOK); }
+        if (er.t > 330) { er.shown++; er.taken = 0; er.stop = er.path[er.npath - 1]; er_mode(M_LOOK); }
         break;
     case M_LOOK:
         er.anim = fmod(er.anim + ticks, er_an[AN_IDLE][0].len);
         er_sample(AN_IDLE, er.anim, AN_IDLE, want);
-        if (er.t > ER_REST + er.stop * 37 % 200) {         /* looks where to go next */ er_plan(er.stop); er_mode(M_WALK); }
+        if (er.t > ER_REST + er.stop * 37 % 200) {         /* looks where to go next */
+            er_plan(er.stop); er_mode(M_WALK);
+        }
         break;
     }
     er.blend = fmin(1, er.blend + ticks / (er.mode == M_SHOW ? 100 : 45));   /* 0.15 s between animations, 0.33 s standing up */
-    if (er.mode == M_PICK) er.crouch = fmin(1, er.crouch + ticks / 45);
+    if (er.mode == M_PICK || (er.mode == M_DROP && er.anim > 0) || (er.mode == M_JUMP && er.lift <= 0)) er.crouch = fmin(1, er.crouch + ticks / 45);
     else er.crouch = fmax(0, er.crouch - ticks / (er.mode == M_SHOW ? 100 : 45));
     for (int b = 0; b < ER_NBONE; b++) q_lerp(er.from[b], want[b], er.blend, er.cur[b]);
 }
 
 /* ---- counters ---------------------------------------------------------------------------------------------------- */
-static void er_text(uint32_t o, int centre, int n) {    /* a counter's number, centred */
+static int er_label(char s[8], int n, int more) {       /* "7", with eggs not in the basket yet "7(2)" (the font has no plus) */
+    n = n < 0 ? 0 : n > 99 ? 99 : n; more = more > 99 ? 99 : more;
+    return more > 0 ? snprintf(s, 8, "%d(%d)", n, more) : snprintf(s, 8, "%d", n);
+}
+static void er_text(uint32_t o, int centre, int n, int more) {   /* a counter's number, centred */
     char s[8];
-    const int len = snprintf(s, sizeof s, "%d", n < 0 ? 0 : n > 99 ? 99 : n);
+    const int len = er_label(s, n, more);
     int w = len - 1;                                    /* 1 pixel between; widths of font 1 as in 8002e144 */
     for (int i = 0; i < len; i++) w += mem_r8(0x800B78C8u + (uint32_t)(s[i] - 32 + 91) * 4 + 2);
     for (int i = 0; i <= len; i++) mem_w8(o + 8 + (uint32_t)i, (uint8_t)s[i]);
@@ -607,18 +857,26 @@ static void er_hud(int on) {
     const uint32_t left = mem_r32(P_HUD);
     if (on && left) {
         if (!er.hud) er_hud_make();
-        if (er.hud) er_text(er.hud, HUD_X, er.count);
-        er_text(left, -HUD_X, mem_r8(P_COUNT));
+        if (er.hud) er_text(er.hud, HUD_X, er.count, er.carry);
+        er_text(left, -HUD_X, er_mine(), er.basket ? er_pcarry() : 0);
         er.left = 1;
         return;
     }
     if (er.hud) { er_call(f_8008ff24, 0x80079698u, er.hud, 0, 0, 0); er.hud = 0; }
-    if (er.left && left) er_text(left, -HUD_X, (int)mem_r32(GOAL) - mem_r8(P_COUNT));
+    if (er.left && left) er_text(left, -HUD_X, (int)mem_r32(GOAL) - mem_r8(P_COUNT), 0);
     er.left = 0;
 }
 /* the contest's rules apply (Egg Hunt, option on, or switched off too late) */
 int eggrival_contest(void) { return mem_r32(0x800C5678u) == ER_DB && er_ok > 0 && (er_on() || er.count > 0); }
 int eggrival_count(void) { return er.count; }
+int eggrival_mine(void) { return er_mine(); }
+/* no clock in this frame (hooks.c rt_hook_8007f5a8): the race is on and not decided */
+int eggrival_untimed(void) { return eggrival_contest() && er.mode != M_OFF && !er.over; }
+/* eggs to show in the basket: fp = the one carried in first person (what the player has on him), else the level's */
+int eggrival_fill(int fp) {
+    if (mem_r32(0x800C5678u) != ER_DB) return 0;
+    return fp ? er_pcarry() : er.basket ? er.bank + er.count : 0;
+}
 void eggrival_round(void) {                             /* a new round begins (rt_hook_80079670) */
     const uint32_t hud = er.hud;
     memset(&er, 0, sizeof er);
@@ -663,16 +921,32 @@ void eggrival_frame(void) {
         double ticks = mem_r32(0x800C3F1Cu);
         if (ticks > 40) ticks = 40;
         if (er.mode == M_OFF) er_start(obj);
+        er_basket_mode();
+        if (ticks > 0) er_push(ticks);
         while (ticks > 0) { const double s = fmin(ticks, 10); er_step(s); ticks -= s; }
         er_place(obj);
         er_obj = obj;
         er_hud(1);
+        {   /* tests: RUGRATS_EGGSCORE=<player>,<Angelica> once, when she starts */
+            static int done; const char *e = done ? NULL : getenv("RUGRATS_EGGSCORE"); int a, b;
+            done = 1;
+            if (e && sscanf(e, "%d,%d", &a, &b) == 2) { mem_w8(P_COUNT, (uint8_t)a); er.count = b; if (er.basket) er.bank = 0; }
+        }
+        const uint32_t bk = er.basket && er_pcarry() > 0 && !er.over ? er_basket_obj() : 0;
+        if (bk && er_standing() && er_dist((int32_t)mem_r32(bk + 0x18), (int32_t)mem_r32(bk + 0x20),
+                                           (int32_t)mem_r32(PLAYER + 0x18), (int32_t)mem_r32(PLAYER + 0x20)) < ER_DROPR) {
+            er.bank = mem_r8(P_COUNT);                  /* the player's eggs go in */
+            er_sfx(ER_SFX_IN, bk + 0x18);
+            if (er_lg) rt_logf("eggrival: basket, player %d, Angelica %d+%d\n", er.bank, er.count, er.carry);
+        }
         int left = 0;
         er_egg(-1, &left);
-        const int got = er.count + mem_r8(P_COUNT);
-        if (got > 0 && (!left || got >= (int)mem_r32(GOAL)) && (int32_t)mem_r32(CLOCK) > 1) {   /* all eggs taken: end now */
+        const int need = er_need(), mine = er_mine();
+        if (!er.over && (int32_t)mem_r32(CLOCK) > 0 && need > 1 &&
+            (mine >= need || er.count >= need || (!left && !er.carry && !er_pcarry()) || (!left && !er.basket))) {   /* decided: end now */
+            er.over = 1;
             mem_w32(CLOCK, 1);
-            if (er_lg) rt_logf("eggrival: all taken, Angelica %d, player %d\n", er.count, mem_r8(P_COUNT));
+            if (er_lg) rt_logf("eggrival: decided, Angelica %d+%d, player %d of %d, %d left\n", er.count, er.carry, mine, mem_r8(P_COUNT), left);
         }
         if (er_lg) {
             static uint32_t last;
@@ -686,7 +960,7 @@ void eggrival_frame(void) {
 /* her object is being drawn: is there an egg in her hands, where, and which picture? (hooks.c er_draw)
    spr = the egg's +0xac picture, +0xb0, +0xb4 size, +0xb8 colour */
 int eggrival_egg(uint32_t obj, double pos[3], uint32_t spr[6]) {
-    if (!er_obj || obj != er_obj || !er.taken || (er.mode != M_PICK && er.mode != M_SHOW) || hooks_cutscene_running()) return 0;
+    if (!er_obj || obj != er_obj || !er.taken || (er.mode != M_PICK && er.mode != M_SHOW && er.mode != M_JUMP) || hooks_cutscene_running()) return 0;
     const double u = fmin(1, er.eggt / 60);             /* from its place into her hands in 0.2 s */
     for (int k = 0; k < 3; k++) pos[k] = er.efrom[k] + (er_hand[k] - er.efrom[k]) * u;
     memcpy(spr, er.spr, sizeof er.spr);
@@ -694,6 +968,6 @@ int eggrival_egg(uint32_t obj, double pos[3], uint32_t spr[6]) {
 }
 void eggrival_state(StateIO *s) {
     if (st_loading(s)) memset(&er, 0, sizeof er);   /* a state without her: she starts anew, with no eggs */
-    ST_N(s, "contest", &er, sizeof er);
+    ST_N(s, "race", &er, sizeof er);
     if (st_loading(s)) { er_obj = 0; if (er.mode) er_load(); }
 }

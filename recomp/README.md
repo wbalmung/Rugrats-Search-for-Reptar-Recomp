@@ -1019,7 +1019,7 @@ whoever is playing, so its restored lines do too; only 360 is left out (misplace
 baby in a level that otherwise sorts by speaker. The level comes
 from `0x800C5678` as 800818e0 reads it. `RUGRATS_VOXLOG=1` also logs each change of the playing character. Levels without a
 chatter function have none of their own. Restored Lines adds a timed one (`hub_chatter` in hooks.c) to the hub
-(db 1, its 6 Tommy lines) and Egg Hunt (db 18: 686 687 688): after a gap of game time it plays one of that
+(db 1, its 6 Tommy lines) and Egg Hunt (db 18: 686 687): after a gap of game time it plays one of that
 level's restored lines (unheard first, then repeats; no other line). Gap: hub 60..120 s; Egg Hunt the game's own
 level chatter gap, 6.0..19.6 s (x2 / x4 with Chatter Frequency Less / Rare). Off with Restored Lines Off or Chatter
 Frequency Off; the hub's also with Unused Hub Lines Off (Audio page, ini `[audio] voice_hub`, default 1 = On;
@@ -1627,9 +1627,9 @@ stands still (it is still shown). The game's own "end now" (timer set to 1 tick 
 ends the round. Aisle 7's pie gallery, Circus Angelicus and the Training Level use the clock to trigger level events,
 not to fail you, so they are left alone.
 
-Egg Hunt Fixes (Enhancements page, ini `[game] egg_fixes`: 1 Fixed = default, 0 Original; `RUGRATS_EGGFIX`; `runtime/crbath.c`): on the disc, the mirror over Egg Hunt's (db 18) bathroom sink (object 571, model bank 895) has six placeholder faces (palette 0xffff, page 0x0020; its three bulbs), so they draw from the frame buffer as green squares, on a real PS1 too. With the option on, Egg Hunt is served a DB18MOD.BIN with the hub's bank 895 (same size) and a DB18A.RAW with the bulb picture and palette the sheet lacks copied into empty cells, the same way as Cookie Race Fixes. Applies when Egg Hunt loads. It also makes Egg Hunt's toys pickable (next paragraph) and hangs the lamp over the kitchen table (prop 219) at the house's height: the disc places it at y -2459 in Egg Hunt and -3473 in the house, 1014 lower, with the same model and x / z and raises the two wall cupboards beside the kitchen sink (props 222 / 223, 535 / 534 lower on the disc) the same way (`runtime/hooks.c` `egg_lamp_frame`; takes effect at once, also in save states; debug `RUGRATS_EGGLAMP=0/1` alone).
+Egg Hunt level fixes (part of Egg Hunt Enhancements below, until 2026-12-24 their own option Egg Hunt Fixes, whose ini key `[game] egg_fixes` is no longer read; `RUGRATS_EGGFIX=0/1` overrides this part; `runtime/crbath.c`): on the disc, the mirror over Egg Hunt's (db 18) bathroom sink (object 571, model bank 895) has six placeholder faces (palette 0xffff, page 0x0020; its three bulbs), so they draw from the frame buffer as green squares, on a real PS1 too. With the option on, Egg Hunt is served a DB18MOD.BIN with the hub's bank 895 (same size) and a DB18A.RAW with the bulb picture and palette the sheet lacks copied into empty cells, the same way as Cookie Race Fixes. Applies when Egg Hunt loads. It also makes Egg Hunt's toys pickable (next paragraph) and hangs the lamp over the kitchen table (prop 219) at the house's height: the disc places it at y -2459 in Egg Hunt and -3473 in the house, 1014 lower, with the same model and x / z and raises the two wall cupboards beside the kitchen sink (props 222 / 223, 535 / 534 lower on the disc) the same way (`runtime/hooks.c` `egg_lamp_frame`; takes effect at once, also in save states; debug `RUGRATS_EGGLAMP=0/1` alone).
 
-Egg Hunt toys (part of Egg Hunt Fixes; the old ini key `[game] egg_toys` is no longer read; `RUGRATS_EGGTOYS=0/1` overrides this part).
+Egg Hunt toys (part of Egg Hunt Enhancements; the old ini key `[game] egg_toys` is no longer read; `RUGRATS_EGGTOYS=0/1` overrides this part).
 Egg Hunt has the house's living-room toys in the same places, but the spawner takes the "can be picked up" bit off
 every object there (`80045e40`, levels 18 and 21; object flag word bit 0x10000, tested by the idle handler `8005d3b4` before it lifts the
 faced object). On: the first gameplay frame of each Egg Hunt visit adds the bit to the objects with the same ids as
@@ -1639,21 +1639,34 @@ stick and bone (678 679 680; Egg Hunt's glass doors stay shut, so these can't be
 them up and puts them down as in the house. Nothing else about them changes. Debug:
 `RUGRATS_EGGTOYSLOG=1`.
 
-Angelica in Egg Hunt (Enhancements page, ini `[game] egg_angelica`: 1 On = default, 0 Off = original;
+Egg Hunt Enhancements (Enhancements page, ini `[game] egg_angelica`: 1 On = default, 0 Off = original;
 `RUGRATS_EGGANGELICA=0/1`; `runtime/eggrival.c`). The stage is about beating her, but on the disc she is only in its
-cutscenes and the goal is to find all 35 eggs in 170 s. On: a real contest. She runs around the ground floor, bends down
-and takes the eggs. Two counters count up from 0: yours top left, hers top right. The round ends when every egg is taken
-or the time is up; you win with more eggs than she has (a tie is lost). Six of the 66 possible egg places are on high
-furniture and only you can get those (and the gold bonus egg). She needs about 5 s an egg (`ER_REST` = her pause after each
-one). She has no collision; with the player in front of her she stops, takes another way, and after 2 seconds walks on.
+cutscenes and the goal is to find all 35 eggs in 170 s. On: a race with no clock (a player's suggestions, 2026-12-24). She
+runs around the ground floor, bends down for the eggs and jumps for the six places on high furniture; only the gold bonus egg
+is yours alone. Two counters count up from 0: yours top left, hers top right. The first with more than half of the eggs (18 of
+35) in the basket wins and the round ends there. She needs about 5 s an egg (`ER_REST` = her pause after each one).
+In her way: she stops, and after 1.5 s (`ER_PATIENCE`) shoves you aside; you slide away from her, never through a wall (the
+game's own movement probe checks each step). If you have eggs she steals one, at most one every 10 s (`ER_STEALCD`); running into
+her with eggs has the same result at once. If you can't be shoved (on furniture, for example) she walks on through you after 2 s.
+At 15 eggs, with you under 10, she stops once and gloats. Voice clips: 688 for the shove (no longer part
+of the level's Restored Lines chatter), 686 or 687 for the gloat. The level's briefing text (HINT26.TXT) tells the new rules, also
+on the German and Spanish discs (`eggrival_brief`, swapped as its sector is read; the option Off = the disc's text).
 Switched off in a round where she already has eggs, the contest goes on until that round ends.
 How: the level keeps her cutscene object (script id 0x258) parked in room 255; each gameplay frame it is placed and posed, and
 put back exactly as it was before a cutscene starts. Egg Hunt has no walking animations for her, so they are read from the
 player's own disc (her level, db 5: DB05ANM / FRM / ROT.BIN; format in the file's header comment). She takes an egg through
 the game's pickup routine `800514b0` with the item type blanked, so nothing is counted for the player. Her counter is built
 with the game's HUD calls. The end check `800797ec` compares your count with the goal at 0x800E2744; the goal is swapped for
-that one call. Route: 60 places to stand at an egg and 25 way points in `er_node[]`. Tests: `RUGRATS_EGGANGLOG=1` logs,
-`RUGRATS_EGGANGSTART=<n>` starts her at egg place n.
+that one call. Route: 60 places to stand at an egg, 25 way points, 6 places under the high eggs and one at the basket in
+`er_node[]`. Tests: `RUGRATS_EGGANGLOG=1` logs, `RUGRATS_EGGANGSTART=<n>` starts her at egg place n,
+`RUGRATS_EGGSCORE=<you>,<Angelica>` sets the counts once.
+
+The basket (part of the option): eggs only count once they are in the basket beside the living room TV; walk up to it and yours
+go in. Angelica brings hers there five at a time, and can only steal eggs you still carry. A counter reads `7(2)`: 7 in the
+basket, 2 carried. With no eggs left in the house she comes after the ones you carry. The basket fills with a mound of eggs.
+First person shows your own basket in the lower left corner, filling with the eggs you have on you (`RUGRATS_FPBASKET=0` = off).
+The mound is the one of the ending's full basket (object 796, loaded all along), copied in
+memory without its basket and lowered into the level's own one (794); `runtime/hooks.c` `eb_*`.
 
 Final Level Behavior (Enhancements page, ini `[game] final_level`: 1 Enhanced = default, 0 Default = original;
 `RUGRATS_FINALLEVEL`). Enhanced = four parts, all on or all off: (1) stay in the level after the last piece, (2) a
@@ -1944,7 +1957,7 @@ How it works:
 one's description shows below (the library's list has no unlock dates, so none are shown). Badges for the list are downloaded the first time it opens
 and kept in memory only. On Android and Linux the menu font has no accents, so titles show them plain (`Deja vu`).
 
-Note: some enhancements change what the game does (Angelica in Egg Hunt, backyard friends, cut levels, mods with RAM
+Note: some enhancements change what the game does (Egg Hunt Enhancements, backyard friends, cut levels, mods with RAM
 codes). Achievements were made for the original game, so with those on some may unlock differently or not at all.
 
 Debug: `RUGRATS_RA=0/1` overrides `enabled`; `RUGRATS_RA_HOST=http://127.0.0.1:8765` sends every request (game and

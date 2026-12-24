@@ -38,7 +38,8 @@ static struct { uint32_t usa, nsec; const char *path; uint32_t lba, size; int st
     { 123602, 14, "DATA/DB19/DB19LP.BIN" },     { 123616, 171, "DATA/DB19/LEVEL19.BIN" },
     { 123787, 23, "DATA/DB19/LEVEL19.COL" },    { 123812, 3, "DATA/DB19/TEXPOS.DAT" },
     { 124904, 4, "DATA/DB22/DB22LP.BIN" },      { 125211, 3, "DATA/DB23/DB23HIE.BIN" },
-    { 125217, 54, "DATA/DB23/DB23MOD.BIN" },    { 128219, 1, "DATA/MENU/TIMS/GREYES.TIM" },
+    { 125217, 54, "DATA/DB23/DB23MOD.BIN" },    { 128017, 1, "DATA/HINTS/HINT26.TXT" },
+    { 128219, 1, "DATA/MENU/TIMS/GREYES.TIM" },
     { 175162, 2496, "DATA/SOUND/XA/DB01.ISF" }, { 227906, 3144, "DATA/SOUND/XA/DB17.ISF" },
 };
 static int find(uint32_t usa_lba) {

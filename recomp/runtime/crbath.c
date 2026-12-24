@@ -49,7 +49,7 @@ static const char *const fext[F_N] = { "LEVEL%02d.BIN", "LEVEL%02d.COL", "DB%02d
    bank 895) has the same 6 placeholder faces as Cookie Race's (its three bulbs, 0xffff / 0x0020), and Egg Hunt's
    sheet lacks the bulb picture and palette. Only the model and the sheet are served (the hub's bank 895, same size,
    pictures copied as above); its bathroom room, collision and objects are left as on the disc.
-   Option: Egg Hunt Fixes (opt.egg_fixes); RUGRATS_EGGFIX=0/1 overrides it. */
+   Option: Egg Hunt Enhancements (opt.egg_angelica); RUGRATS_EGGFIX=0/1 overrides it. */
 typedef struct { uint32_t lba, n, nsect; uint8_t *d; uint8_t sub[4]; } VFile;
 static int want_cr(void), want_egg(void), want_stairs(void);
 typedef struct {
@@ -775,7 +775,7 @@ static int want_cr(void) {
 static int want_egg(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_EGGFIX"); env = e ? atoi(e) != 0 : -1; }
-    return env >= 0 ? env : opt.egg_fixes;
+    return env >= 0 ? env : opt.egg_angelica;
 }
 static void apply(Set *S) {
     if (lg < 0) lg = getenv("RUGRATS_CRLOG") != NULL;
