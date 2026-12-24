@@ -23,7 +23,18 @@
 
    Placement: the living room floor (room 23, floor y 1024), against the wall (x 0) ahead of where the user's save (Test Build
    slot 1, 2026-12-18 18:41, Tommy at 2848,779,13902, camera looking along x -0.46, z +0.89) has Tommy, to the right of
-   the toy guitar (1874,958,16583). */
+   the toy guitar (1874,958,16583).
+
+   Wreath (2026-12-24, user: "a Christmas wreath on the inside of the front door"): the same kind of model, but not a
+   spawned object: the game would give it the props' round blocker (~1130) and Tommy could not walk up to the door.
+   hooks.c draws it after the front room like the family portrait (decor[] there).
+
+   Stockings on the fireplace mantel and string lights around the stair banister (2026-12-24, user): drawn the same
+   way. The lights are four models, one per rail piece, each in two versions: every other bulb lit / dim (hooks.c
+   swaps them, so they twinkle).
+
+   Garlands around the doorways and a mistletoe in the opening between the front room and the living room (2026-12-24,
+   user): the same way; three garland shapes (doorway, wide opening, kitchen arch), each used on several doorways. */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,6 +56,7 @@ static const double LX = 0.35, LY = -0.85, LZ = 0.40;   /* toward the light: fro
 
 #define TREE_SCALE    2.0    /* 2026-12-18 user: "make the tree bigger", then "bigger than that" (1.0 = 2455 tall with
                                 the star; 2.0 = 4910, the room is 5120 floor to ceiling) */
+#define WREATH_SCALE  1.2    /* 2026-12-24 user: "a bit bigger" (1.0 = 1250 across; 1.2 = 1500, the door is 2087) */
 #define PRESENT_SCALE 1.5    /* the presents with it (sizes and distances from the trunk) */
 static double vscale = 1;     /* every vertex is scaled by this (the tree's parts are laid out at size 1.0) */
 static int vtx(Mdl *m, double x, double y, double z) {
@@ -205,14 +217,260 @@ static void build_presents(Mdl *m) {
     }
 }
 
+/* Front door wreath: centre = origin, back at z 0 (the door), front toward +z. A ring of fir in three layers of
+   points (outer, inner, crest), loose sprigs on it, gold and red balls, a red bow at the bottom. No back faces: it
+   hangs flat on the door. */
+static void build_wreath(Mdl *m) {
+    static const uint8_t green[4][3] = { { 34, 124, 50 }, { 26, 100, 42 }, { 44, 142, 58 }, { 30, 112, 46 } };
+    static const uint8_t red[3] = { 214, 26, 34 }, dred[3] = { 176, 18, 28 }, gold[3] = { 250, 200, 48 };
+    enum { N = 32 };
+    int o[N], c[N], i[N];
+    for (int k = 0; k < N; k++) {
+        const double a = k * 2 * M_PI / N, t = k & 1 ? 1 : 0, w = 14 * sin(k * 2.4);
+        o[k] = vtx(m, (t ? 610 + w : 505) * cos(a), (t ? 610 + w : 505) * sin(a), t ? 26 : 12);
+        c[k] = vtx(m, (450 + w) * cos(a), (450 + w) * sin(a), t ? 96 : 124);
+        i[k] = vtx(m, (t ? 345 : 288 + w) * cos(a), (t ? 345 : 288 + w) * sin(a), t ? 12 : 26);
+    }
+    for (int k = 0; k < N; k++) {
+        const int n = (k + 1) % N;
+        const double a = (k + 0.5) * 2 * M_PI / N, in[3] = { 450 * cos(a), 450 * sin(a), -300 };
+        tri(m, o[k], o[n], c[k], in, green[k % 4], 0, 0);
+        tri(m, c[k], o[n], c[n], in, green[(k + 1) % 4], 0, 0);
+        tri(m, i[k], i[n], c[k], in, green[(k + 2) % 4], 0, 0);
+        tri(m, c[k], i[n], c[n], in, green[(k + 3) % 4], 0, 0);
+    }
+    /* sprigs: thin leaves lying along the ring, tips lifted off it, alternately outward and inward */
+    for (int k = 0; k < 20; k++) {
+        const double a = k * 2 * M_PI / 20 + 0.1, b = a + 0.30, r1 = k & 1 ? 560 : 350;
+        const int p0 = vtx(m, 490 * cos(a), 490 * sin(a), 108), p1 = vtx(m, 410 * cos(a), 410 * sin(a), 108);
+        const int p2 = vtx(m, r1 * cos(b), r1 * sin(b), 146);
+        const double in[3] = { 450 * cos(a), 450 * sin(a), -300 };
+        tri(m, p0, p1, p2, in, green[k & 1 ? 2 : 0], 1, 0);
+    }
+    /* balls, clear of the bow (the bottom is +y: angle 90 degrees) */
+    for (int k = 0; k < 7; k++) {
+        const double a = M_PI / 2 + (k + 1) * 2 * M_PI / 8;
+        octa(m, 455 * cos(a), 455 * sin(a), 140, 58, k & 1 ? gold : red);
+    }
+    /* bow: two loops (front fold and back fold), two tails, the knot */
+    for (int s = -1; s <= 1; s += 2) {
+        const double y = 450, in[3] = { s * 150, y, -300 };
+        const int k0 = vtx(m, s * 20, y - 34, 176), k1 = vtx(m, s * 20, y + 34, 176);
+        const int a0 = vtx(m, s * 265, y - 135, 200), a1 = vtx(m, s * 285, y + 85, 200);
+        const int b0 = vtx(m, s * 150, y - 10, 232);
+        tri(m, k0, a0, b0, in, red, 1, 0); tri(m, a0, a1, b0, in, dred, 1, 0);
+        tri(m, a1, k1, b0, in, red, 1, 0); tri(m, k1, k0, b0, in, dred, 1, 0);
+        const int t0 = vtx(m, s * 10, y + 20, 168), t1 = vtx(m, s * 60, y + 10, 168);
+        const int t2 = vtx(m, s * 120, y + 330, 120), t3 = vtx(m, s * 225, y + 290, 120);
+        quad(m, t0, t1, t3, t2, in, dred, 1, 0);
+    }
+    octa(m, 0, 450, 200, 62, red);
+}
+
+/* Four stockings (Tommy, Didi, Stu, Grandpa) on the mantel's front edge (fireplace object 815: shelf front x 1313, y
+   -1169..-1009, z 8063..11339; the stone below it x 1234, the opening's top y -282). Origin = the middle of that edge;
+   front toward +x, +z is to the right when looking at it. */
+static void build_stockings(Mdl *m) {
+    static const uint8_t white[3] = { 240, 240, 236 }, gold[3] = { 250, 200, 48 };
+    static const struct { uint8_t body[3], toe[3]; } st[4] = {
+        { {  60, 130, 226 }, { 245, 205,  60 } }, { { 206,  26,  36 }, {  38, 140,  62 } },
+        { {  38, 140,  62 }, { 206,  26,  36 } }, { { 146,  64, 190 }, { 240, 240, 236 } } };
+    /* outline (right, down), then the middle line that stands out */
+    static const int16_t ol[9][2] = { { -100, 90 }, { -98, 420 }, { -96, 600 }, { -10, 690 }, { 235, 688 }, { 318, 600 },
+                                      { 255, 500 }, { 115, 440 }, { 100, 90 } };
+    static const int16_t mid[4][2] = { { 0, 90 }, { 4, 440 }, { 60, 580 }, { 225, 592 } };
+    const double T = 1.12;
+    for (int k = 0; k < 4; k++) {
+        const double z0 = (k - 1.5) * 780 - 60;
+        int o[9], c[4], v[8];
+        for (int i = 0; i < 9; i++) o[i] = vtx(m, 14, ol[i][1] * T, z0 + ol[i][0] * T);
+        for (int i = 0; i < 4; i++) c[i] = vtx(m, i == 0 ? 90 : 118, mid[i][1] * T, z0 + mid[i][0] * T);
+        const double in[3] = { -500, 380 * T, z0 };
+        const uint8_t *b = st[k].body, *t = st[k].toe;
+        quad(m, o[0], o[1], c[1], c[0], in, b, 1, 0);
+        tri(m, o[1], o[2], c[1], in, b, 1, 0); tri(m, o[2], c[2], c[1], in, t, 1, 0);      /* heel */
+        tri(m, o[2], o[3], c[2], in, t, 1, 0); quad(m, o[3], o[4], c[3], c[2], in, b, 1, 0);
+        tri(m, o[4], o[5], c[3], in, t, 1, 0); tri(m, o[5], o[6], c[3], in, t, 1, 0);      /* toe */
+        quad(m, o[6], o[7], c[2], c[3], in, b, 1, 0); tri(m, o[7], c[1], c[2], in, b, 1, 0);
+        quad(m, o[7], o[8], c[0], c[1], in, b, 1, 0);
+        /* cuff: a box, wider than the leg */
+        for (int i = 0; i < 8; i++) v[i] = vtx(m, i & 4 ? 136 : 8, (i & 2 ? 145 : -10) * T, z0 + (i & 1 ? 138 : -138) * T);
+        const double cc[3] = { 60, 70 * T, z0 };
+        quad(m, v[4], v[5], v[7], v[6], cc, white, 0, 1); quad(m, v[0], v[1], v[5], v[4], cc, white, 0, 1);
+        quad(m, v[2], v[3], v[7], v[6], cc, white, 0, 1); quad(m, v[0], v[2], v[6], v[4], cc, white, 0, 1);
+        quad(m, v[1], v[3], v[7], v[5], cc, white, 0, 1);
+        octa(m, 34, -40, z0, 34, gold);                 /* the hook it hangs from */
+    }
+}
+
+/* String lights: one wire wound around the banister's rail from the landing to the foot of the stairs, a bulb at every
+   corner it turns. The rail (world): four pieces, objects 865 / 574 / 573 / 129, z 34..284, about 100 thick; its top
+   line below. Node j is at x = 13580 + 120 j, at corner j % 4. Origins: hooks.c decor[]. */
+static double rail_top(double x) {
+    static const int16_t p[][2] = { { 13564, -6839 }, { 14807, -6209 }, { 15698, -5771 }, { 16677, -5267 }, { 17918, -4635 },
+        { 18809, -4197 }, { 19788, -3693 }, { 21033, -3067 }, { 21853, -2651 }, { 22832, -2150 }, { 24077, -1464 }, { 25306, -982 } };
+    const int n = sizeof p / sizeof p[0];
+    int i = 0;
+    while (i < n - 2 && x > p[i + 1][0]) i++;
+    return p[i][1] + (x - p[i][0]) * (p[i + 1][1] - p[i][1]) / (double)(p[i + 1][0] - p[i][0]);
+}
+static void build_lights(Mdl *m, int piece, int phase) {
+    static const int from[5] = { 0, 26, 52, 77, 97 };
+    static const int16_t org[4][3] = { { 15189, -5954, 161 }, { 18308, -4423, 161 }, { 21119, -2875, 161 }, { 24130, -1312, 161 } };
+    static const uint8_t wire[3] = { 14, 52, 26 };
+    static const uint8_t col[5][3] = { { 255, 48, 40 }, { 255, 214, 60 }, { 70, 130, 255 }, { 70, 235, 90 }, { 255, 110, 220 } };
+    int pr[3] = { 0, 0, 0 };
+    double px = 0, py = 0, pz = 0;
+    for (int j = from[piece]; j <= from[piece + 1]; j++) {
+        const int side = j & 3, up = side == 1 || side == 2, back = side >= 2;    /* front low, front top, back top, back low */
+        const double wx = 13580 + 120.0 * j, x = wx - org[piece][0], z = (back ? 302 : 16) - org[piece][2];
+        const double y = rail_top(wx) + (up ? -18 : 118) - org[piece][1];
+        const int q[3] = { vtx(m, x + 9, y - 13, z), vtx(m, x - 9, y + 7, z + 13), vtx(m, x - 5, y + 7, z - 13) };
+        if (j > from[piece]) {
+            const double in[3] = { (x + px) / 2, (y + py) / 2, (z + pz) / 2 };
+            for (int k = 0; k < 3; k++) quad(m, pr[k], pr[(k + 1) % 3], q[(k + 1) % 3], q[k], in, wire, 1, 0);
+        }
+        memcpy(pr, q, sizeof pr); px = x; py = y; pz = z;
+        if (j == from[piece + 1] && piece < 3) break;                              /* the next piece has this bulb */
+        const uint8_t *c = col[j % 5], dim[3] = { (uint8_t)(c[0] * 0.5), (uint8_t)(c[1] * 0.5), (uint8_t)(c[2] * 0.5) };
+        octa(m, x, y + (up ? -40 : 36), z + (back ? 32 : -32), 60, (j & 1) == phase ? c : dim);
+    }
+}
+
+/* Garland around an opening: up one side, over the top, down the other. Origin = the middle of the opening's top edge
+   (for the arch: of the line where its curve starts), back at z 0 (the wall), front toward +z, y down.
+   shape 0 = the house's doorways, 2048 wide and 4096 high; 1 = 3072 wide; 2 = the kitchen's arches (objects 205 / 416:
+   2090 wide, curve from y -3085 up to -3715). */
+#define GAR_OFF  130.0      /* its middle line is this far outside the opening's edge */
+#define GAR_DOWN 3740.0     /* down to here (the floor is at 4096) */
+static void build_garland(Mdl *m, int shape) {
+    static const uint8_t green[4][3] = { { 34, 124, 50 }, { 26, 100, 42 }, { 44, 142, 58 }, { 30, 112, 46 } };
+    static const uint8_t red[3] = { 214, 26, 34 }, dred[3] = { 176, 18, 28 }, gold[3] = { 250, 200, 48 };
+    enum { N = 35, P = 64 };
+    double px[P], py[P], len[P];
+    int np = 0;
+    const double hw = (shape == 1 ? 1536 : shape == 2 ? 1045 : 1024) + GAR_OFF;
+    px[np] = -hw; py[np++] = GAR_DOWN;
+    if (shape == 2) {
+        static const int16_t arch[7][2] = { { -1175, 40 }, { -1130, -150 }, { -740, -580 }, { 0, -765 }, { 740, -580 }, { 1130, -150 }, { 1175, 40 } };
+        for (int k = 0; k < 7; k++) { px[np] = arch[k][0]; py[np++] = arch[k][1]; }
+    } else                                                  /* two swags, high at the corners and the middle */
+        for (int k = 0; k <= 24; k++) { px[np] = -hw + 2 * hw * k / 24; py[np++] = -GAR_OFF - 130 * fabs(cos(k * M_PI / 12)); }
+    px[np] = hw; py[np++] = GAR_DOWN;
+    len[0] = 0;
+    for (int k = 1; k < np; k++) len[k] = len[k - 1] + hypot(px[k] - px[k - 1], py[k] - py[k - 1]);
+    double nx[N], ny[N], ox[N], oy[N];                      /* nodes at even distances; (ox, oy) = away from the opening */
+    int o[N], c[N], i[N];
+    for (int k = 0, a = 0; k < N; k++) {
+        const double at = len[np - 1] * k / (N - 1);
+        while (a < np - 2 && at > len[a + 1]) a++;
+        const double sl = len[a + 1] - len[a], t = (at - len[a]) / sl;
+        nx[k] = px[a] + t * (px[a + 1] - px[a]); ny[k] = py[a] + t * (py[a + 1] - py[a]);
+    }
+    for (int k = 0; k < N; k++) {                           /* from the neighbours, so the corners are mitred */
+        const int p0 = k ? k - 1 : 0, p1 = k < N - 1 ? k + 1 : k;
+        const double dx = nx[p1] - nx[p0], dy = ny[p1] - ny[p0], l = hypot(dx, dy);
+        ox[k] = dy / l; oy[k] = -dx / l;
+    }
+    for (int k = 0; k < N; k++) {
+        const int e = k & 1;
+        const double end = k == 0 || k == N - 1 ? 0.25 : 1, w = 18 * sin(k * 2.4);
+        const double a = (e ? 170 + w : 92) * end, b = (e ? 78 : 112 + w) * end;
+        o[k] = vtx(m, nx[k] + ox[k] * a, ny[k] + oy[k] * a, e ? 24 : 10);
+        c[k] = vtx(m, nx[k] + ox[k] * w * 0.6, ny[k] + oy[k] * w * 0.6, (e ? 88 : 116) * end);
+        i[k] = vtx(m, nx[k] - ox[k] * b, ny[k] - oy[k] * b, e ? 10 : 24);
+    }
+    for (int k = 0; k + 1 < N; k++) {
+        const double in[3] = { (nx[k] + nx[k + 1]) / 2, (ny[k] + ny[k + 1]) / 2, -300 };
+        tri(m, o[k], o[k + 1], c[k], in, green[k % 4], 0, 0);
+        tri(m, c[k], o[k + 1], c[k + 1], in, green[(k + 1) % 4], 0, 0);
+        tri(m, i[k], i[k + 1], c[k], in, green[(k + 2) % 4], 0, 0);
+        tri(m, c[k], i[k + 1], c[k + 1], in, green[(k + 3) % 4], 0, 0);
+    }
+    /* sprigs, alternately outward and inward (only the bow is double sided, the user's wish: from behind,
+       through the opening, single sprigs and balls would float at the edges) */
+    for (int j = 0; j < 20; j++) {
+        const int k = 1 + j * (N - 3) / 19, sd = j & 1 ? 1 : -1;
+        const double dx = nx[k + 1] - nx[k], dy = ny[k + 1] - ny[k], in[3] = { nx[k], ny[k], -300 };
+        const int p0 = vtx(m, nx[k] + ox[k] * 34, ny[k] + oy[k] * 34, 100), p1 = vtx(m, nx[k] - ox[k] * 34, ny[k] - oy[k] * 34, 100);
+        const double r = sd > 0 ? 165 : 105;
+        const int p2 = vtx(m, nx[k] + dx * 0.75 + ox[k] * r * sd, ny[k] + dy * 0.75 + oy[k] * r * sd, 138);
+        tri(m, p0, p1, p2, in, green[j & 1 ? 2 : 0], 0, 0);
+    }
+    for (int j = 0; j < 8; j++) {                           /* balls: four on each half, clear of the bow */
+        const int k = j < 4 ? 2 + j * 4 : N - 3 - (j - 4) * 4;
+        const int f0 = m->nf;
+        octa(m, nx[k], ny[k], 128, 60, j & 1 ? gold : red);
+        int n = f0;                                         /* only their front halves */
+        for (int f = f0; f < m->nf; f++) {
+            const uint8_t *v = m->f[f].i;
+            if (m->v[v[0]][2] + m->v[v[1]][2] + m->v[v[2]][2] > 3 * 128) m->f[n++] = m->f[f];
+        }
+        m->nf = n;
+    }
+    const double y = ny[N / 2];                             /* bow on the middle of the top */
+    for (int s = -1; s <= 1; s += 2) {
+        const double in[3] = { s * 150, y, -300 };
+        const int k0 = vtx(m, s * 20, y - 34, 156), k1 = vtx(m, s * 20, y + 34, 156);
+        const int a0 = vtx(m, s * 265, y - 125, 180), a1 = vtx(m, s * 285, y + 85, 180), b0 = vtx(m, s * 150, y - 10, 212);
+        tri(m, k0, a0, b0, in, red, 1, 0); tri(m, a0, a1, b0, in, dred, 1, 0);
+        tri(m, a1, k1, b0, in, red, 1, 0); tri(m, k1, k0, b0, in, dred, 1, 0);
+        const int t0 = vtx(m, s * 10, y + 20, 148), t1 = vtx(m, s * 60, y + 10, 148);
+        const int t2 = vtx(m, s * 110, y + 300, 120), t3 = vtx(m, s * 205, y + 262, 120);
+        quad(m, t0, t1, t3, t2, in, dred, 1, 0);
+    }
+    octa(m, 0, y, 180, 60, red);
+}
+
+/* Mistletoe: a bunch hanging on a ribbon from the origin (the top of the opening), seen from both sides (along x):
+   pale leaves drooping all around, white berries, a red bow (in the y-z plane) where they are tied. */
+static void build_mistletoe(Mdl *m) {
+    static const uint8_t leaf[3][3] = { { 118, 170, 76 }, { 96, 150, 64 }, { 138, 188, 92 } };
+    static const uint8_t white[3] = { 248, 248, 236 }, red[3] = { 214, 26, 34 }, dred[3] = { 176, 18, 28 };
+    const double Y = 230;                                   /* where the bunch is tied */
+    {
+        const int a = vtx(m, 0, 0, -16), b = vtx(m, 0, 0, 16), c = vtx(m, 0, Y, 16), d = vtx(m, 0, Y, -16);
+        const double in[3] = { -300, Y / 2, 0 };
+        quad(m, a, b, c, d, in, dred, 1, 0);
+    }
+    for (int k = 0; k < 14; k++) {                          /* leaves: base, two edges, tip; folded along the middle */
+        const int low = k >= 8;
+        const double a = low ? (k - 8) * 2 * M_PI / 6 + 0.35 : k * 2 * M_PI / 8, ca = cos(a), sa = sin(a);
+        const double r = low ? 170 : 330, d = low ? 480 : 330, w = low ? 62 : 74;
+        const int p0 = vtx(m, 14 * ca, Y + 10, 14 * sa), p3 = vtx(m, r * ca, Y + d, r * sa);
+        const int p1 = vtx(m, r * 0.62 * ca - w * sa, Y + d * 0.60, r * 0.62 * sa + w * ca);
+        const int p2 = vtx(m, r * 0.62 * ca + w * sa, Y + d * 0.60, r * 0.62 * sa - w * ca);
+        const int pm = vtx(m, r * 0.70 * ca, Y + d * 0.48, r * 0.70 * sa);
+        const double in[3] = { 0, Y + 600, 0 };
+        const uint8_t *g = leaf[k % 3];
+        tri(m, p0, p1, pm, in, g, 1, 0); tri(m, p0, pm, p2, in, g, 1, 0);
+        tri(m, p1, p3, pm, in, g, 1, 0); tri(m, pm, p3, p2, in, g, 1, 0);
+    }
+    static const int16_t be[8][3] = { { 95, 150, 30 }, { -90, 165, 45 }, { 60, 235, -80 }, { -70, 240, -60 }, { 20, 300, 60 },
+                                      { 120, 260, 70 }, { -120, 290, 20 }, { 0, 190, 110 } };
+    for (int k = 0; k < 8; k++) octa(m, be[k][0], Y + be[k][1], be[k][2], 44, white);
+    for (int s = -1; s <= 1; s += 2) {                      /* bow */
+        const double in[3] = { -300, Y, s * 100 };
+        const int k0 = vtx(m, 0, Y - 24, s * 14), k1 = vtx(m, 0, Y + 24, s * 14);
+        const int a0 = vtx(m, 26, Y - 95, s * 190), a1 = vtx(m, -26, Y + 60, s * 205);
+        quad(m, k0, a0, a1, k1, in, red, 1, 0);
+        const int t0 = vtx(m, 30, Y + 10, s * 10), t1 = vtx(m, 30, Y + 4, s * 44), t2 = vtx(m, 60, Y + 190, s * 90), t3 = vtx(m, 60, Y + 165, s * 150);
+        quad(m, t0, t1, t3, t2, in, dred, 1, 0);
+    }
+    octa(m, 0, Y, 0, 46, red);
+}
+
 static void w16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
-/* which: 0 = tree, 1 = presents. Returns a malloc'd model record, NULL on failure. */
+/* which: 0 = tree, 1 = presents, 2 = front door wreath, 3 = stockings, 4..7 = string lights by
+   rail piece (+ 8: the other bulbs lit), 16..18 = garland by shape, 19 = mistletoe. Returns a malloc'd model record, NULL on failure. */
 uint8_t *seasonal_model(int which, uint32_t *len) {
     Mdl *m = calloc(1, sizeof *m);
     if (!m) return NULL;
-    vscale = which == 0 ? TREE_SCALE : PRESENT_SCALE;
-    if (which == 0) build_tree(m); else build_presents(m);
+    vscale = which == 0 ? TREE_SCALE : which == 1 ? PRESENT_SCALE : which == 2 ? WREATH_SCALE : 1;
+    if (which == 0) build_tree(m); else if (which == 1) build_presents(m); else if (which == 2) build_wreath(m);
+    else if (which == 19) build_mistletoe(m); else if (which >= 16) build_garland(m, which - 16);
+    else if (which == 3) build_stockings(m); else build_lights(m, which & 3, which >> 3);
     vscale = 1;
     if (m->nv >= MAXV || m->nf >= MAXF) { rt_logf("seasonal: model %d too big (%d vertices, %d faces)\n", which, m->nv, m->nf); free(m); return NULL; }
     int mn[3] = { 32767, 32767, 32767 }, mx[3] = { -32768, -32768, -32768 };
@@ -257,7 +515,7 @@ uint8_t *seasonal_model(int which, uint32_t *len) {
     }
     w16(a, 0xff); w16(a + 2, 1);
     *len = n;
-    rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which ? "presents" : "tree",
+    rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which == 19 ? "mistletoe" : which >= 16 ? "garland" : which >= 4 ? "lights" : which == 3 ? "stockings" : which == 2 ? "wreath" : which ? "presents" : "tree",
             m->nv, nt, nq, R, n);
     free(m);
     return r;

@@ -1357,6 +1357,16 @@ the disc's own spawn list and model bank. The game gives the two objects its usu
 so Tommy walks around the tree and presents. Applies the next time the house loads (a quick save made in the house
 before keeps its house as it was until you enter and leave a level). Debug: `RUGRATS_SEASPOS=x,y,z,yaw` (place /
 turn them), `RUGRATS_SEASONLY=0` tree only / `1` presents only.
+Wall decorations (2026-12-24; models in `runtime/seasonal.c`, drawn by `runtime/hooks.c` `decor[]`): a wreath (fir
+ring, gold and red balls, a red bow) on the inside of the front door, the arched one in the front room (object 121);
+four stockings on the living room fireplace's mantel (object 815); string lights wound around the whole stair banister
+(four models, one per rail piece), every other bulb dim, swapped about every 0.8 s; garlands
+around the doorways (16 faces of 11 openings, three shapes: doorway, wide opening, kitchen arch; not on the side an open
+door leans against); a mistletoe in the wide opening between the front room and the living room. They are not spawned objects, which
+would get the round blocker (and keep Tommy away from the door): each is drawn after the room it is in, like the family
+portrait, so they have no collision and follow the option at once, also in older quick saves. The CPU renderer has only
+the game's own back-to-front face order, where e.g. the door's big panels covered parts of the wreath; there they are
+drawn up to 100..900 units nearer the eye and smaller by the same factor (same pixels, sorted before what they hang on).
 
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game

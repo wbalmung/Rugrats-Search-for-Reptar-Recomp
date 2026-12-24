@@ -1580,7 +1580,7 @@
     {
       "id": "game_seasonal",
       "label": "Seasonal Decorations",
-      "help": "On: a Christmas tree with a few presents underneath stands in the house's living room (our own models, drawn by the game like its other furniture). Applies when the house loads.",
+      "help": "On: a Christmas tree with a few presents underneath stands in the house's living room, four stockings hang on its fireplace, string lights are wound around the stair banister, a wreath hangs on the inside of the front door, garlands frame the doorways and a mistletoe hangs between the front room and the living room (our own models, drawn by the game like its other furniture). The tree applies when the house loads.",
       "group": "Enhancements",
       "choices": [
         {

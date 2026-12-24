@@ -8258,21 +8258,162 @@ static int port_want(uint32_t room) {
     return 1;
 }
 
+/* ---- Wall decorations in the hub (Seasonal Decorations, 2026-12-24, user) ------------------------------------------
+   Our own models (seasonal.c), each drawn after the room it is in, like the portrait above: no collision (a spawned
+   object gets the props' round blocker), and they show / go at once with the option, also in older quick saves.
+   - Wreath: inside of the front door, object 121 at 20519,-1048,-10013, model bank 427, turned 180 degrees: its carved
+     panel (local z -154) faces the front room at world z -9859, x 19484..21571, up to the fan window's lower edge at
+     about y -2155; the knob plate is at x 21330..21493, y -830..-267.
+   - Stockings: the living room fireplace's mantel (object 815).
+   - String lights: around the stair banister, one model per rail piece, drawn with the piece's room (865 / 574 the
+     stairwell upstairs, 573 / 129 the hall). Every other bulb is dim, swapped every 50 vblanks.
+   - Garlands: around the doorways (the 1024-deep passages between rooms), on the faces no open door leans against (that
+     is the hall's side of most), and around the kitchen's two arches (objects 205 / 416).
+   - Mistletoe: under the middle of the wide opening between the front room and the living room (room 29). */
+#define DECOR_RAM  0x807D8000u       /* 0x100 per object, from + 0x2000 the models, 0x2000 each (up to 0x807EE000). Free:
+                                        mods.c glyphs end at 0x8079CA80, 0x807F0000 up is taken */
+#define DECOR_MAX  0x1ff0u
+#define DECOR_N    ((int)(sizeof decor / sizeof decor[0]))
+uint8_t *seasonal_model(int which, uint32_t *len);
+int seasonal_on(void);
+static const uint8_t decor_model[] = { 2, 3, 4, 5, 6, 7, 16, 17, 18, 19 };        /* seasonal_model's number per slot */
+#define DECOR_M ((int)sizeof decor_model)
+enum { DM_WREATH, DM_STOCK, DM_LIGHT, DM_DOOR = 6, DM_WIDE, DM_ARCH, DM_MISTLE };
+enum { FACE_PZ, FACE_PX, FACE_NZ, FACE_NX };                                      /* where the model's front (+z) points */
+#define R_FRONT { 13312, -10240, 28672, -1024 }
+#define R_LIVE1 {     0, -10240, 12288, -2048 }
+#define R_LIVE2 {     0,  -2048, 12288, 14336 }
+#define R_HALL  { 13312,  -1024, 32768,  5120 }
+#define R_HALL2 { 32768,  -1024, 39936,  3072 }
+#define R_KITCH { 33792,  14336, 39936, 20480 }
+#define R_STAIR { 13312,      0, 25600,  3072 }
+#define R_UP1   { 13312,   5120, 40960,  9216 }
+#define R_UP2   {  8192,      0, 13312,  9216 }
+/* model slot, facing, its room's box (min x, min z, max x, max z), place, near = see decor_place */
+static const struct { uint8_t m, face; int32_t box[4], pos[3]; double near; } decor[] = {
+    { DM_WREATH,    FACE_PZ, R_FRONT, { 20524, -1310, -9855 }, 900 },
+    { DM_STOCK,     FACE_PZ, R_LIVE2, {  1313, -1090,  9701 }, 900 },
+    { DM_LIGHT,     FACE_PZ, R_STAIR, { 15189, -5954,   161 }, 100 },
+    { DM_LIGHT + 1, FACE_PZ, R_STAIR, { 18308, -4423,   161 }, 100 },
+    { DM_LIGHT + 2, FACE_PZ, R_HALL,  { 21119, -2875,   161 }, 100 },
+    { DM_LIGHT + 3, FACE_PZ, R_HALL,  { 24130, -1312,   161 }, 100 },
+    /* upstairs hall */
+    { DM_DOOR,   FACE_NZ, R_UP1,   { 16384, -9216,  9212 }, 100 },
+    { DM_DOOR,   FACE_NZ, R_UP1,   { 36864, -9216,  9212 }, 100 },
+    { DM_DOOR,   FACE_PZ, R_UP1,   { 33792, -9216,  5124 }, 100 },
+    { DM_DOOR,   FACE_PZ, R_UP2,   { 10240, -9216,     4 }, 100 },
+    { DM_DOOR,   FACE_NZ, R_UP2,   { 10240, -9216,  9212 }, 100 },
+    /* downstairs: hall <-> bathroom, hall <-> family room, kitchen -> garage */
+    { DM_DOOR,   FACE_NZ, R_HALL2, { 36864, -3072,  3068 }, 100 },
+    { DM_DOOR,   FACE_PZ, { 33792, 5120, 39936, 13312 }, { 36864, -3072, 5124 }, 100 },
+    { DM_DOOR,   FACE_PZ, R_HALL2, { 34816, -3072, -1020 }, 100 },
+    { DM_DOOR,   FACE_NZ, { 31744, -10240, 41984, -2048 }, { 34816, -3072, -2052 }, 100 },
+    { DM_DOOR,   FACE_NX, R_KITCH, { 39932, -3072, 17408 }, 100 },
+    /* front room <-> living room */
+    { DM_WIDE,   FACE_PX, R_FRONT, { 13316, -3072, -6656 }, 100 },
+    { DM_WIDE,   FACE_NX, R_LIVE1, { 12284, -3072, -6656 }, 100 },
+    { DM_MISTLE, FACE_PZ, { 12288, -8192, 13312, -5120 }, { 12800, -3072, -6656 }, 100 },
+    /* the kitchen's arches */
+    { DM_ARCH,   FACE_NZ, R_HALL,  { 29706, -3085,  3068 }, 100 },
+    { DM_ARCH,   FACE_PZ, { 27648, 5120, 31744, 6144 }, { 29706, -3085, 5130 }, 100 },
+    { DM_ARCH,   FACE_NX, { 21504, 6144, 32768, 20480 }, { 32764, -3085, 17404 }, 100 },
+    { DM_ARCH,   FACE_PX, R_KITCH, { 33816, -3085, 17404 }, 100 },
+};
+#define DECOR_MESH(m) (DECOR_RAM + 0x2000u + (uint32_t)(m) * 0x2000u)
+#define DECOR_OBJ(k) (DECOR_RAM + (uint32_t)(k) * 0x100u)
+static int decor_room(int k, uint32_t room) {   /* is this room number decor k's room? by its box, as port_room */
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu), r = tbl + room * 0x70u;
+    if ((tbl >> 24) != 0x80u || room >= n || n > 128) return 0;
+    static const uint8_t at[4] = { 0x10, 0x18, 0x20, 0x28 };
+    for (int i = 0; i < 4; i++) if ((int32_t)mem_r32(r + at[i]) != decor[k].box[i]) return 0;
+    return 1;
+}
+/* Place it for this view. With the GPU renderer: where it hangs. The CPU renderer has only the game's own order (faces
+   sorted by distance): e.g. the door's big panels came out in front of parts of the wreath. There it is drawn up to
+   `near` units nearer the eye (cam +0x14) and smaller by the same factor: the same pixels, sorted before what it
+   hangs on. */
+static void decor_place(int k, uint32_t cam) {
+    const uint32_t o = DECOR_OBJ(k);
+    double e[3], d = 0, s = 1;
+    for (uint32_t i = 0; i < 3; i++) { e[i] = (int32_t)mem_r32(cam + 0x14 + 4 * i); d += (decor[k].pos[i] - e[i]) * (decor[k].pos[i] - e[i]); }
+    d = sqrt(d);
+    if (!gpu_hw_on() && d > 1) { s = 1 - decor[k].near / d; if (s < 0.5) s = 0.5; }
+    for (uint32_t i = 0; i < 3; i++) {
+        mem_w32(o + 0x18 + 4 * i, (uint32_t)(int32_t)lround(e[i] + s * (decor[k].pos[i] - e[i])));
+        mem_w16(o + 4 + 8 * i, 0);
+    }
+    /* matrix (3 x 3 halfwords from +4, rows): turned about y so the front points along `face` */
+    const uint16_t one = (uint16_t)lround(4096 * s), neg = (uint16_t)-one;
+    const int f = decor[k].face;
+    mem_w16(o + 0x0c, one);
+    if (f == FACE_PZ || f == FACE_NZ) { mem_w16(o + 0x04, f == FACE_PZ ? one : neg); mem_w16(o + 0x14, f == FACE_PZ ? one : neg); }
+    else { mem_w16(o + 0x08, f == FACE_PX ? neg : one); mem_w16(o + 0x10, f == FACE_PX ? one : neg); }
+}
+static int decor_want(int k, uint32_t room) {
+    static struct { uint8_t *rec; uint32_t len, sum; int state; } md[sizeof decor_model][2];   /* state 0 = not built yet, 1 = built, -1 = failed */
+    if (!decor_room(k, room)) return 0;
+    const int s = decor[k].m, ph = s >= DM_LIGHT && s < DM_LIGHT + 4 && hooks_frame() / 50 % 2;
+    const uint32_t obj = DECOR_OBJ(k), mesh = DECOR_MESH(s);
+    if (md[s][ph].state < 0) return 0;
+    if (!md[s][ph].state) {
+        uint8_t *rec; uint32_t len;
+        md[s][ph].state = -1;
+        if (!(rec = seasonal_model(decor_model[s] + 8 * ph, &len))) return 0;
+        if (len > DECOR_MAX) { rt_logf("seasonal: model %d too big (%u bytes)\n", decor_model[s], len); free(rec); return 0; }
+        uint32_t w = 1; memcpy(rec, &w, 4);
+        w = 0; memcpy(rec + 4, &w, 4);
+        for (int i = 0xc; i <= 0x1c; i += 4) {       /* offsets -> addresses (+0x10 holds the counts) */
+            if (i == 0x10) continue;
+            w = mesh + arch_rd32(rec + i); memcpy(rec + i, &w, 4);
+        }
+        uint32_t sum = 2166136261u;
+        for (uint32_t i = 0; i < len; i++) sum = (sum ^ rec[i]) * 16777619u;
+        md[s][ph].rec = rec; md[s][ph].len = len; md[s][ph].sum = sum; md[s][ph].state = 1;
+    }
+    /* (re)write what the extension does not hold: the model, its sum in the slot's last word (first draw, the other
+       bulbs' turn, a state from before or from another build), and the object */
+    if (mem_r32(mesh + 0x1ffc) != md[s][ph].sum || mem_r32(mesh) != 1) {
+        for (uint32_t i = 0; i < md[s][ph].len; i++) mem_w8(mesh + i, md[s][ph].rec[i]);
+        mem_w32(mesh + 0x1ffc, md[s][ph].sum);
+    }
+    if (mem_r32(obj + 0x88) != mesh || mem_r32(obj + 0x40) != 0x80031b84u || mem_r32(obj + 0xfc) != 0x53454153u) {
+        for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(obj + i, 0);
+        mem_w32(obj + 0x40, 0x80031b84u);
+        mem_w32(obj + 0x88, mesh);
+        mem_w16(obj + 0x96, 569);                    /* a wall object's number, as the portrait's */
+        mem_w32(obj + 0xfc, 0x53454153u);            /* ours ("SEAS") */
+    }
+    return 1;
+}
+
 void f_80033818(void);
 void f_80031b84(void);
 int rt_hook_80033818(void) {
     static int in, lg = -1, run[ARCH_N] = { -1, -1 }, ok[ARCH_N], draws[ARCH_N];
     if (in) return 0;
-    if (port_want(cpu.r[4])) {
+    const int portrait = port_want(cpu.r[4]);
+    uint32_t dec = 0;                                    /* the decorations in this room, one bit each */
+    if ((int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on())
+        for (int k = 0; k < DECOR_N; k++) if (decor_want(k, cpu.r[4])) dec |= 1u << k;
+    if (portrait || dec) {
         static int pdraws;
-        const uint32_t cam = cpu.r[5], rect = cpu.r[6];
-        mem_w8(PORT_OBJ + 0x3b, (uint8_t)cpu.r[4]);      /* its room */
+        const uint32_t cam = cpu.r[5], rect = cpu.r[6], room = cpu.r[4];
+        if (portrait) mem_w8(PORT_OBJ + 0x3b, (uint8_t)room);          /* its room */
         in = 1;
-        f_80033818();                                    /* the front room as the game draws it */
-        cpu.r[4] = PORT_OBJ; cpu.r[5] = cam; cpu.r[6] = rect;
-        f_80031b84();                                    /* + the portrait, like one of the room's objects */
+        f_80033818();                                    /* the room as the game draws it */
+        if (portrait) {
+            cpu.r[4] = PORT_OBJ; cpu.r[5] = cam; cpu.r[6] = rect;
+            f_80031b84();                                /* + the portrait, like one of the room's objects */
+        }
+        for (int k = 0; k < DECOR_N; k++) {
+            if (!(dec >> k & 1)) continue;
+            mem_w8(DECOR_OBJ(k) + 0x3b, (uint8_t)room);
+            decor_place(k, cam);
+            cpu.r[4] = DECOR_OBJ(k); cpu.r[5] = cam; cpu.r[6] = rect;
+            f_80031b84();
+        }
         in = 0;
-        if (port_lg && pdraws < 3) { pdraws++; rt_logf("portrait: drawn with the front room (frame stamp %08x)\n", mem_r32(PORT_OBJ + 0x60)); }
+        if (portrait && port_lg && pdraws < 3) { pdraws++; rt_logf("portrait: drawn with the front room (frame stamp %08x)\n", mem_r32(PORT_OBJ + 0x60)); }
         return 1;
     }
     int n = 0;

@@ -378,8 +378,11 @@ SETTINGS = [
      "an alphabet block is back on the living room floor, the kitchen has Egg Hunt's third dining chair and high chair, the laundry room has its second shelf, and the playpen gate there opens and shuts. "
      "Applies when the house loads."),
     ("Enhancements", "Seasonal Decorations", "game", "seasonal", 1, BOOL, OFF_ON,
-     "On: a Christmas tree with a few presents underneath stands in the house's living room (our own models, "
-     "drawn by the game like its other furniture). Applies when the house loads."),
+     "On: a Christmas tree with a few presents underneath stands in the house's living room, "
+     "four stockings hang on its fireplace, string lights are wound around the stair banister, a "
+     "wreath hangs on the inside of the front door, garlands frame the doorways and a mistletoe hangs between the front "
+     "room and the living room (our own models, drawn by the game like its other furniture). "
+     "The tree applies when the house loads."),
     ("Enhancements", "Egg Hunt Fixes", "game", "egg_fixes", 1, BOOL, ["Original", "Fixed"],
      "Fixed: the three bulbs over Egg Hunt's bathroom mirror get their texture instead of showing as green squares, "
      "the kitchen's lamp and wall cupboards hang as high as in the house, and the toys that can be picked up in the house (and the alphabet block) can be picked up too. "

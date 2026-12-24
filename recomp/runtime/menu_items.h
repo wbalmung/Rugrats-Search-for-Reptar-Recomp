@@ -234,8 +234,9 @@ static MenuItem menu_items[] = {
       "Susie kick a ball; replay bonus stages; alphabet block back; playpen gate works. Applies on house load. Off: original.",
       T_ENH },
     { "Seasonal Decorations", MI_CHOICE, &opt.seasonal, v_bool, 2, off_on, NULL, NULL, "game", "seasonal", NULL,
-      "On: a Christmas tree with presents underneath stands in the house's living room. Applies when the house "
-      "loads (enter and leave a level). Off: no decorations.", T_ENH },
+      "On: a Christmas tree with presents underneath stands in the house's living room (from the next time the house "
+      "loads: enter and leave a level), stockings on its fireplace, lights on the stair banister, a wreath on the "
+      "front door, garlands around the doorways and a mistletoe. Off: no decorations.", T_ENH },
     { "Egg Hunt Fixes", MI_CHOICE, &opt.egg_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "egg_fixes", NULL,
       "Fixed: the bathroom mirror's bulbs get their texture (no green squares), the kitchen lamp and cupboards hang as "
       "in the house, and its toys and alphabet block can be picked up. Applies when Egg Hunt starts. Original: as on the disc.", T_ENH },
