@@ -44,7 +44,7 @@ static void query_hz(void);
 /* ---- audio ---------------------------------------------------------- */
 /* The sound card is fed by its own thread with small buffers, out of the queue in audio_out.c, so it never waits for the
    picture. */
-enum { NBUF = 4, BUF_FRAMES = 441 };
+enum { NBUF = 8, BUF_FRAMES = 441 };   /* 80 ms: with 40 ms some sound cards ran dry 20 times a second */
 static HWAVEOUT wo;
 static WAVEHDR whdr[NBUF];
 static int16_t wbuf[NBUF][BUF_FRAMES * 2];

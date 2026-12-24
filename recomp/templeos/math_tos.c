@@ -40,6 +40,7 @@ double log2(double x) { long double r; __asm__("fyl2x" : "=t"(r) : "0"((long dou
 double exp(double x) { long double r = (long double)x * 1.4426950408889634073599246810019L, i, f;
     __asm__("frndint" : "=t"(i) : "0"(r)); f = r - i; __asm__("f2xm1" : "=t"(f) : "0"(f));
     __asm__("fscale" : "=t"(r) : "0"(f + 1), "u"(i)); return (double)r; }
+double tanh(double x) { const double a = fabs(x), e = a > 20 ? 0 : exp(-2 * a); return __builtin_copysign((1 - e) / (1 + e), x); }
 double atan2(double y, double x) { long double r; __asm__("fpatan" : "=t"(r) : "0"((long double)x), "u"((long double)y) : "st(1)"); return (double)r; }
 double pow(double x, double y) {
     if (y == 0 || x == 1) return 1;

@@ -7,7 +7,7 @@
 #define isinf(x) __builtin_isinf(x)
 #define isfinite(x) __builtin_isfinite(x)
 double fabs(double), sqrt(double), sin(double), cos(double), tan(double), atan(double), atan2(double, double), acos(double);
-double fmod(double, double), pow(double, double), exp(double), log2(double);
+double fmod(double, double), pow(double, double), exp(double), log2(double), tanh(double);
 double fmin(double, double), fmax(double, double), copysign(double, double);
 double trunc(double), floor(double), ceil(double), round(double), rint(double);
 float fabsf(float), sqrtf(float), sinf(float), cosf(float), tanf(float), atan2f(float, float), powf(float, float);

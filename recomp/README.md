@@ -247,7 +247,7 @@ that object still steps at the packet rate and leads the blended picture by ~1 f
 ## Audio and auto frame rate
 
 - Output (`audio_out.c`, shared by the Windows and SDL hosts): the SPU pushes a block per vblank into a queue of ~45 ms
-  and the sound card pulls 10 ms pieces from its own thread, so a late picture doesn't stop the sound. The queue is
+  and the sound card pulls 10 ms pieces from its own thread, so a late picture doesn't stop the sound. Windows holds 8 of those (80 ms): with 4, some cards ran dry ~20 times a second. The queue is
   held by playing up to ±0.5% faster or slower (the game's sample clock and the sound card never match exactly). When
   the game runs late the last few ms are repeated at the point where the wave matches best, cross-faded; it fades to
   silence only after ~150 ms with nothing new. Before, every late block was a hard 33 ms hole (a pop).
