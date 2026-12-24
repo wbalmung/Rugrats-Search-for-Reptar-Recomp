@@ -173,10 +173,16 @@ static MenuItem menu_items[] = {
       "Background music.", T_AUDIO },
     { "Sound effects", MI_CHOICE, &opt.vol_sfx, v_vol, 11, NULL, "%d%%", NULL, "audio", "sfx", NULL,
       "Effects and ambient sounds.", T_AUDIO },
+#ifndef GAME_STUDIO
     { "Dialogue", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
       "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.", T_AUDIO },
+#else   /* Studio Tour: the CD holds music as well as voices */
+    { "CD audio", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
+      "Sound from the CD: in this game both spoken lines and much of the music. Movies follow only the master volume.", T_AUDIO },
+#endif
     { "Clean Sound", MI_CHOICE, &opt.clean, v_bool, 2, off_on, NULL, NULL, "audio", "clean", NULL,
       "On: music and effects keep their treble and loud moments don't distort. Off: muffled, as the PS1 plays them.", T_AUDIO },
+#ifndef GAME_STUDIO   /* Reptar-only rows (its hooks.c); Studio Tour's build leaves them out */
     { "Chatter Frequency", MI_CHOICE, &opt.chatter, v_chatter, 4, chatter_names, NULL, NULL, "audio", "chatter", NULL,
       "How often the babies say random lines while you play. Cutscenes are not affected.", T_AUDIO,
       "Fixes/Enhancements" },
@@ -188,23 +194,33 @@ static MenuItem menu_items[] = {
       "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original.", T_AUDIO },
     { "Reptar Bar Sound", MI_CHOICE, &opt.bar_roar, v_barsnd, 3, barsnd_names, NULL, NULL, "audio", "bar_roar", NULL,
       "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.", T_AUDIO },
+#endif
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
       "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
+#ifndef GAME_STUDIO
     { "Cutscene Music", MI_CHOICE, &opt.cine_music, v_bool, 2, shotwalk_names, NULL, NULL, "audio", "cine_music", NULL,
       "Fixed: when one cutscene follows another (end of Chuckie's Glasses), the level music stops as it should; "
       "a hint text no longer silences music that is just changing (7 Voyages of Cynthia's sewer exit). Original: as on the disc.", T_AUDIO },
     { "Extended View Distance", MI_CHOICE, &opt.view_ext, v_chatter, 4, viewext_names, NULL, NULL, "video", "view_ext", NULL,
       "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; "
       "far parts can then be missing. Off: original.", T_ENH },
+#endif
     { "Smooth Cutscenes", MI_CHOICE, &opt.cut_smooth, v_bool, 2, off_on, NULL, NULL, "video", "cut_smooth", NULL,
       "On: in-engine cutscenes run at your frame rate (motion blended between the disc's 18.75 steps per second; the picture is ~1/20 s behind the sound). Off: original 18.75 fps.", T_ENH },
+#ifndef GAME_STUDIO
     { "First Person Camera", MI_CHOICE, &opt.first_person, v_bool, 2, off_on, NULL, NULL, "input", "first_person", NULL,
       "On: the camera sits at the player's eye level; the right stick (J L I K) looks around and turns the player, "
       "so a throw goes where you look; a held toy shows in the corner; looking down shows the body. Cutscenes and the game's fixed cameras keep "
       "the normal view.", T_ENH },
+#else   /* Studio Tour (studio_opts.c fp_*) */
+    { "First Person Camera", MI_CHOICE, &opt.first_person, v_bool, 2, off_on, NULL, NULL, "input", "first_person", NULL,
+      "On: the camera sits at the player's eye level; the right stick (J L I K) looks around and turns the player. "
+      "One player, on foot. Karts, lining up and hitting a golf ball, and cutscenes keep the normal view.", T_ENH },
+#endif
     { "First Person Limbs", MI_CHOICE, &opt.fp_limbs, v_bool, 2, fplimbs_names, NULL, NULL, "input", "fp_limbs", NULL,
       "First Person Camera only. Hidden: looking down shows the torso and diaper, no arms or legs. "
       "Shown: the arms and legs are drawn too (the head always stays hidden). Cutscenes always show the whole body.", T_ENH },
+#ifndef GAME_STUDIO
     { "Override Camera", MI_CHOICE, &opt.rcam_override, v_bool, 2, off_on, NULL, NULL, "input", "rcam_override", NULL,
       "On: the right-stick camera also works in levels where it is normally off (Touchdown Tommy).", T_ENH },
     { "Wall Bonk", MI_CHOICE, &opt.wall_bonk, v_bool, 2, off_on, NULL, NULL, "game", "wall_bonk", NULL,
@@ -235,7 +251,7 @@ static MenuItem menu_items[] = {
       T_ENH },
     { "Seasonal Decorations", MI_CHOICE, &opt.seasonal, v_bool, 2, off_on, NULL, NULL, "game", "seasonal", NULL,
       "On: a Christmas tree with presents underneath stands in the house's living room (from the next time the house "
-      "loads: enter and leave a level), stockings on its fireplace, lights on the stair banister, a wreath on the "
+      "loads: enter and leave a level), a fire and stockings at its fireplace, lights on the stair banister, a wreath on the "
       "front door, garlands around the doorways and a mistletoe. Off: no decorations.", T_ENH },
     { "Egg Hunt Enhancements", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
       "On: a race with Angelica, no clock: the first to drop off 18 eggs at the basket by the TV wins. She steals eggs you "
@@ -247,9 +263,16 @@ static MenuItem menu_items[] = {
     { "Disable Stage Timers", MI_CHOICE, &opt.no_timers, v_bool, 2, off_on, NULL, NULL, "game", "no_timers", NULL,
       "On: the countdown in Grandpa's Teeth, 7 Voyages of Cynthia, Mirrorland, Gold Rush and Egg Hunt stands still, "
       "so it never runs out; collecting everything still ends the round. Off: original.", T_ENH },
+#else   /* Studio Tour (studio_opts.c rt_load_80090254) */
+    { "Disable Stage Timers", MI_CHOICE, &opt.no_timers, v_bool, 2, off_on, NULL, NULL, "game", "no_timers", NULL,
+      "On: with one player, a stage's countdown stands still, so it never runs out. It still runs in two player "
+      "games and in stages where time running out is part of the game. Off: original.", T_ENH },
+#endif
+#ifndef GAME_STUDIO
     { "Final Level Behavior", MI_CHOICE, &opt.final_level, v_bool, 2, finallevel_names, NULL, NULL, "game", "final_level", NULL,
       "Enhanced: after the last puzzle piece you stay in the level; the TV in the house (Triangle) starts Reptar 2010; "
       "after the credits you keep your pieces and bars. Default: straight on to the final level.", T_ENH },
+#endif
     { "Real-time game step", MI_CHOICE, &opt.fixed_timestep, v_bool, 2, off_on, NULL, NULL, "video",
       "realtime_step", NULL, "Game time follows real time. Needed for correct speed above 60 fps.", T_GAME, "Game" },
     { "CPU overclock", MI_CHOICE, &opt.overclock, v_oc, 6, NULL, "%dx", NULL, "video", "overclock", NULL,
@@ -261,7 +284,7 @@ static MenuItem menu_items[] = {
     { "Skip scenes with", MI_CHOICE, &opt.skip_scenes, v_bool, 2, skip_names, NULL, NULL, "game", "skip_scenes", NULL,
       "The buttons that end a story scene. The original only takes Triangle.",
       T_GAME },
-#ifndef MENU_NO_DISCORD
+#if !defined MENU_NO_DISCORD && !defined GAME_STUDIO   /* Studio Tour: no Discord application yet */
     { "Discord status", MI_CHOICE, &opt.discord, v_bool, 2, off_on, NULL, NULL, "discord", "enabled", NULL,
       "Shows the game and the current level in your Discord profile (Discord desktop app must be running).", T_GAME },
 #endif
@@ -270,9 +293,11 @@ static MenuItem menu_items[] = {
     { "Dump textures", MI_CHOICE, &opt.tex_dump, v_bool, 2, off_on, NULL, NULL, "textures", "dump", ap_texdump,
       "For texture pack makers: every texture the game draws is saved once as a PNG named for packs, in "
       "textures_dump next to the game (GPU renderer). See MODDING.md.", T_GAME },
+#ifndef GAME_STUDIO
     { "Mods...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_mods,  /* last of the Game section */
       "Turn installed mods on or off (cheats and RAM patches take effect right away). Add mods with the launcher.", T_GAME },
-#ifdef RA_ENABLED   /* both hosts define RA_LOGIN_PAGE and ac_ra (SDL: a menu page, Windows: a small window) */
+#endif
+#if defined RA_ENABLED && !defined GAME_STUDIO   /* both hosts define RA_LOGIN_PAGE and ac_ra (SDL: a menu page, Windows: a small window); Studio Tour: no set yet */
     { "RetroAchievements", MI_CHOICE, &opt.ra, v_bool, 2, NULL, NULL, show_ra, "retroachievements", "enabled", ra_apply,
       "Earn the RetroAchievements set (casual mode only). Shows your name and unlocked / total. Log in or out with "
       "RetroAchievements login below.", T_GAME, "RetroAchievements" },
@@ -287,17 +312,20 @@ static MenuItem menu_items[] = {
       "On: the left stick moves in any direction, and a light push walks slower. Off: the left stick acts as the "
       "d-pad (8 directions, original).", T_GAME, "Input" },
     { "Right-stick camera", MI_CHOICE, &opt.rcam, v_rcam, 3, rcam_names, NULL, NULL, "input", "rstick_camera", NULL,
-      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME },
+      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released.", T_GAME,
+      NULL },
     { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
       "Normal: stick up looks up. Inverted: stick up looks down.", T_GAME },
     { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
       "Choose the keyboard key and controller button for each PS1 button.", T_GAME },
+#ifndef GAME_STUDIO
     { "Puzzle pieces", MI_CHOICE, &dbg_pieces, v_pieces, 13, NULL, NULL, show_pieces, NULL, NULL, ap_pieces,
       "Pieces you have earned. Fewer: unplaced pieces go first. More: new pieces wait in the puzzle screen. 12 opens the "
       "final level. Changes your progress (saved with the next memory card save).", T_DEBUG },
     { "Reptar bars", MI_CHOICE, &dbg_bars, v_bars, 100, NULL, NULL, show_bars, NULL, NULL, ap_bars,
       "Bars you are holding. No bar disappears from a level. At 15 or more the next bar you pick up earns a puzzle "
       "piece (under 12 pieces).", T_DEBUG },
+#endif
     { "Freecam", MI_CHOICE, &hooks_freecam, v_bool, 2, off_on, NULL, NULL, NULL, NULL, NULL,
       "Detach the camera and fly through the level (the player stands still). Move: d-pad / left stick, look: right "
       "stick or J L I K, up / down: R1 / L1, hold Cross: fast, Square: slow. Gameplay only.", T_DEBUG },
@@ -312,6 +340,33 @@ static MenuItem menu_items[] = {
 };
 
 /* Level Select (Debug page): every database the game can load, in menu order */
+#ifdef GAME_STUDIO
+/* Studio Tour (studio_hooks.c, 2026-12-24): every level number that loads, named from what it shows (the game's own
+   names are known only for the stage menu's backstage walks). 58, 62, 64, 65: not on the disc (empty / stale slots). */
+static const struct { int db; const char *name; } lvl_list[] = {
+    { 0, "Dressing Room (stage menu)" },
+    { 47, "Captain Cookies (backstage)" }, { 48, "Lazy Saddles (backstage)" }, { 49, "Diapies of Thunder (backstage)" },
+    { 50, "Space backstage" },
+    { 1, "Mini golf, pirate course: hole 1" }, { 2, "Mini golf, pirate course: hole 2" }, { 3, "Mini golf, pirate course: hole 3" },
+    { 4, "Mini golf, pirate course: hole 4" }, { 5, "Mini golf, pirate course: hole 5" }, { 6, "Mini golf, pirate course: hole 6" },
+    { 7, "Mini golf, pirate course: hole 7" }, { 8, "Mini golf, pirate course: hole 8" }, { 9, "Mini golf, pirate course: hole 9" },
+    { 10, "Mini golf, western course: hole 1" }, { 11, "Mini golf, western course: hole 2" }, { 12, "Mini golf, western course: hole 3" },
+    { 13, "Mini golf, western course: hole 4" }, { 14, "Mini golf, western course: hole 5" }, { 15, "Mini golf, western course: hole 6" },
+    { 16, "Mini golf, western course: hole 7" }, { 17, "Mini golf, western course: hole 8" }, { 18, "Mini golf, western course: hole 9" },
+    { 19, "Kart race 1" }, { 20, "Kart race 2" }, { 21, "Kart race 3" }, { 61, "Kart race 4 (indoor)" },
+    { 36, "Boat race 1" }, { 37, "Boat race 2" },
+    { 22, "Cliffs (Angelica)" }, { 23, "Seaside (Tommy)" }, { 24, "Cliffs (Chuckie)" }, { 25, "Hideout with crates" },
+    { 30, "Waterfall (Angelica)" }, { 31, "Jungle (Chuckie)" }, { 32, "Dark cave" },
+    { 26, "Farm field" }, { 27, "Red barn" }, { 28, "Farm pasture" }, { 29, "Farm, stone wall" },
+    { 33, "Mine cart 1" }, { 34, "Mine cart 2" }, { 35, "Mine cart 3" },
+    { 38, "Bottle shooting" }, { 40, "Western target shooting" }, { 41, "Mine target shooting" },
+    { 39, "Memory game (wood)" }, { 46, "Torch-lit path" }, { 59, "Jungle temple path" },
+    { 42, "Space 1" }, { 43, "Space 2" }, { 44, "Space 3" }, { 45, "Space 4" }, { 51, "Space: round room" },
+    { 52, "Space 5" }, { 53, "Space target shooting" }, { 54, "Space memory game" }, { 55, "Space 6" },
+    { 56, "Space 7" }, { 57, "Space 8" },
+    { 60, "Scene: the security guard" }, { 63, "Scene: Angelica caught" },
+};
+#else
 static const struct { int db; const char *name; } lvl_list[] = {
     { 1, "Pickles' Home (hub)" }, { 2, "Grandpa's Teeth" }, { 3, "Incident on Aisle 7" }, { 4, "7 Voyages of Cynthia" },
     { 5, "Visitors from Outer Space" }, { 6, "Toy Palace" }, { 7, "Reptar 2010" },
@@ -327,4 +382,5 @@ static const struct { int db; const char *name; } lvl_list[] = {
     { 31, "Golf: hole 8" },
     { 0, "Animation Testing Database (test level)" },
 };
+#endif
 #define LVL_N ((int)(sizeof lvl_list / sizeof lvl_list[0]))

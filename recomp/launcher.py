@@ -1,5 +1,6 @@
-"""Babygames: Rugrats Recomps. Installer, launcher and settings editor for the native ports (today: Rugrats: Search
-for Reptar; each game has its own page, see GAMES).
+"""Babygames: Rugrats Recomps. Installer, launcher and settings editor for the native ports (Rugrats: Search for
+Reptar and Rugrats: Studio Tour; each game has its own page, see GAMES and GameInfo). The command-line options below
+are Reptar's.
 
 Run it with no arguments for the window:      python -I recomp/launcher.py
 Install without the window:                   python -I recomp/launcher.py --install <disc.bin|.cue|.chd> [--dir DIR] [--cc clang] [--copy-disc]
@@ -37,6 +38,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "tools"))
 import regions  # noqa: E402
+import games  # noqa: E402
 from brand import art, block, place, wordmark  # noqa: E402
 # The TempleOS Edition is a download of its own (make_bundle.py --templeos writes this file into it). Without the file,
 # in the normal download and in a source checkout, the launcher shows nothing of it.
@@ -283,7 +285,7 @@ SETTINGS = [
      "Soft shadows in corners and where things touch the floor or a wall. The original has none. GPU renderer, needs Renderer Fixes."),
     ("Video", "Dithering", "video", "dither", 1, [1, 0, 2], ["Original", "Off", "Off + full colour"],
      "Removes the PS1's checkered dither pattern. Full colour also removes colour banding (GPU renderer)."),
-    ("Video", "Sub-pixel 3D", "video", "subpixel", 1, [0, 1, 2], ["Off", "Near only", "On"],
+    ("Video", "Sub-pixel 3D", "video", "subpixel", 2, [0, 1, 2], ["Off", "Near only", "On"],
      "Smooth 3D (no wobble). Near only: far scenery stays on whole pixels, so its seams stay shut. Off: original."),
     ("Video", "Frame overlap", "video", "overlap", 0, BOOL, OFF_ON,
      "On: at 2x-4x each frame is shown one frame later so the render threads keep working. More fps, +1 frame lag."),
@@ -379,7 +381,7 @@ SETTINGS = [
      "Applies when the house loads."),
     ("Enhancements", "Seasonal Decorations", "game", "seasonal", 1, BOOL, OFF_ON,
      "On: a Christmas tree with a few presents underneath stands in the house's living room, "
-     "four stockings hang on its fireplace, string lights are wound around the stair banister, a "
+     "a fire burns in its fireplace with four stockings above it, string lights are wound around the stair banister, a "
      "wreath hangs on the inside of the front door, garlands frame the doorways and a mistletoe hangs between the front "
      "room and the living room (our own models, drawn by the game like its other furniture). "
      "The tree applies when the house loads."),
@@ -403,6 +405,108 @@ TABS = ["Display", "Video", "Audio", "Game/Input", "Enhancements"]
 # sub-heading drawn above a row, like the in-game menu's `section` field: label -> heading
 SECTIONS = {"Frame overlap": "Fixes", "Volume": "Audio", "Chatter Frequency": "Fixes/Enhancements",
             "Real-time game step": "Game", "Right-stick camera": "Input"}
+
+
+# ---- the games: what the launcher needs to know about each one (its page is game_page(), its rail row GAMES) -------
+class DiscInfo:
+    """A supported disc of a game outside regions.py (Reptar's seven are there): the same fields its code reads."""
+    def __init__(self, name, sha1, boot, size):
+        self.name, self.sha1, self.boot, self.size = name, sha1, boot, size
+
+
+class GameInfo:
+    """Names of a game's files, its install folder and launcher.json keys, its discs, and which parts of the page it
+    has. Reptar keeps every name the launcher had before Studio Tour came (rugrats.ini, "install_dir", ...)."""
+    def __init__(self, gid, app, title, exe, file, lnk, template, disc_text, disc_mb, discs=None, hidden=(),
+                 relabel=None, mods=False, ra=False, tos=False):
+        self.id, self.app, self.title, self.exe, self.file, self.lnk = gid, app, title, exe, file, lnk
+        self.ini = file + ".ini"
+        self.template, self.disc_text, self.disc_mb = template, disc_text, disc_mb
+        self.discs = discs          # None = Reptar's regions.py
+        self.mods, self.ra, self.tos = mods, ra, tos
+        rl = relabel or {}
+        self.settings = [(r[0], *rl[(r[2], r[3])][:1], *r[2:7], *rl[(r[2], r[3])][1:]) if (r[2], r[3]) in rl else r
+                         for r in SETTINGS if (r[2], r[3]) not in hidden]
+        self.tabs = [t for t in TABS if any(r[0] == t for r in self.settings)]
+
+    def cfg(self, key):
+        """its key in launcher.json: Reptar's are the old plain ones"""
+        return key if self.id == "reptar" else f"{self.id}_{key}"
+
+    def default_dir(self):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "RugratsRecomp", "game" if self.id == "reptar" else self.id)
+
+    def check_sha1(self, got, size):
+        d = next((d for d in self.discs if d.sha1 == got), None)
+        if d:
+            return d
+        raise InstallError(
+            "This is not a supported disc image.\n\n"
+            f"Needed: {self.app} as a single-track .bin (2352-byte sectors), or a CHD made from it, of this disc:\n"
+            + "\n".join(f"  {d.name}" for d in self.discs) + f"\n\nSHA1 of your file: {got}\n\n"
+            "Other revisions and converted images (PBP, ISO, ECM) won't work.")
+
+
+REPTAR_G = GameInfo("reptar", APP, "Search for Reptar", "Rugrats.exe", "rugrats", "Rugrats - Search for Reptar.lnk",
+                    INI_TEMPLATE, (
+                        "The game itself is not included. Pick your own disc image of Rugrats: Search for Reptar: the "
+                        "American, European, French, German, Italian, Dutch or Spanish one. The game is in the language "
+                        "of the disc. It is checked (SHA1), then the PC version is built from it. The disc image is only "
+                        "read, never changed."), 600, mods=True, ra=True, tos=True)
+# Studio Tour (games.py, recomp/studio/): its F1 menu leaves out the rows that need Reptar's game code (menu_items.h,
+# GAME_STUDIO); the launcher shows the same rows (--check compares both).
+STUDIO_HIDDEN = {("audio", "chatter"), ("audio", "voice_restore"), ("audio", "voice_hub"),
+                 ("audio", "voice_golf"), ("audio", "bar_roar"), ("audio", "cine_music"), ("video", "view_ext"),
+                 ("input", "rcam_override"),
+                 ("game", "wall_bonk"), ("game", "shot_walk"), ("game", "circus_jump"), ("game", "light_fixes"),
+                 ("game", "cookie_fixes"), ("game", "minor_fixes"), ("game", "hub_world"), ("game", "seasonal"),
+                 ("game", "egg_angelica"), ("game", "golf_fixes"),
+                 ("game", "final_level"),
+                 ("discord", "enabled")}
+STUDIO_INI = """[game]
+; Your Rugrats: Studio Tour disc image. Only read, never written.
+disc=
+
+[video]
+; Everything here can be changed in the launcher's Settings tab, or in game with F1.
+; 1 = 16:9 widescreen, 0 = original 4:3
+widescreen=1
+; window size = multiple of 320x240
+scale=3
+fullscreen=0
+; gameplay frame rate. 60/75/100/150 are perfectly even.
+fps=60
+vsync=1
+; internal resolution 1..9 (4 is about 1080p, 9 is 4K)
+internal=2
+; virtual PS1 CPU multiplier
+overclock=4
+; 1 = game time follows real time (needed above 60 fps)
+realtime_step=1
+
+[audio]
+volume=100
+
+[input]
+"""
+STUDIO_G = GameInfo("studio", games.STUDIO.name, "Studio Tour", games.STUDIO.exe, games.STUDIO.file,
+                    "Rugrats - Studio Tour.lnk", STUDIO_INI, (
+                        "The game itself is not included. Pick your own disc image of Rugrats: Studio Tour (the American "
+                        "disc). It is checked (SHA1), then the PC version is built from it. The disc image is only read, "
+                        "never changed."), 500,
+                    discs=[DiscInfo(n, h, games.STUDIO.boots[0], 0) for h, (n, _, _) in games.STUDIO.discs.items()],
+                    hidden=STUDIO_HIDDEN,
+                    relabel={("audio", "dialogue"): ("CD audio", "Sound from the CD: in this game both spoken lines "
+                                                     "and much of the music. Movies follow only the master volume."),
+                             ("input", "first_person"): (
+                                 "First Person Camera", "On: the camera sits at the player's eye level; the right stick "
+                                 "(J L I K) looks around and turns the player. One player, on foot. Karts, lining up "
+                                 "and hitting a golf ball, and cutscenes keep the normal view."),
+                             ("game", "no_timers"): (
+                                 "Disable Stage Timers", "On: with one player, a stage's countdown stands still, so it "
+                                 "never runs out. It still runs in two player games and in stages where time running "
+                                 "out is part of the game. Off: original.")})
 
 # ---- control bindings: mirrors bind_def[] / pb_* in runtime/host_win32.c ([bindings] in rugrats.ini) ------------
 # (label, ini name, default Windows VK code, default controller button)
@@ -487,14 +591,39 @@ def check_table():
     start = src.index("static MenuItem menu_items[]")
     body = src[start:src.index("\n};", start)]
     body = re.sub(r"#ifdef __ANDROID__\n.*?#(else|endif)", "", body, flags=re.S)   # phone-only rows: not on the PC
-    game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', body))
-    mine = {(r[2], r[3]) for r in SETTINGS}
-    for s, k in sorted(game - mine):
-        print(f"missing in launcher: [{s}] {k}")
-    for s, k in sorted(mine - game):
-        print(f"not in the game's menu: [{s}] {k}")
-    print("settings table matches" if game == mine else "settings table DIFFERS")
-    return game == mine
+    ok = True
+    raw = src[start:src.index("\n};", start)]
+    raw = re.sub(r"#ifdef __ANDROID__\n.*?#else\n(.*?)#endif\n", r"\1", raw, flags=re.S)   # the PC branch
+    for g, keep in ((REPTAR_G, body), (STUDIO_G, studio_rows(raw))):
+        game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', keep))
+        mine = {(r[2], r[3]) for r in g.settings}
+        for s, k in sorted(game - mine):
+            print(f"{g.title}: missing in launcher: [{s}] {k}")
+        for s, k in sorted(mine - game):
+            print(f"{g.title}: not in the game's menu: [{s}] {k}")
+        print(f"{g.title}: settings table " + ("matches" if game == mine else "DIFFERS"))
+        ok = ok and game == mine
+    return ok
+
+
+def studio_rows(body):
+    """menu_items[] as Studio Tour's build sees it: the branches of #ifdef / #ifndef / #if ... GAME_STUDIO it does not
+    compile are dropped (other conditions keep both branches, as for Reptar)."""
+    out, stack = [], []   # per open #if: (about GAME_STUDIO, this branch is dropped)
+    for line in body.split("\n"):
+        t = line.strip()
+        if t.startswith("#if"):
+            studio = "GAME_STUDIO" in t
+            stack.append((studio, studio and (t.startswith("#ifndef") or "!defined GAME_STUDIO" in t)))
+        elif t.startswith("#else"):
+            if stack and stack[-1][0]:
+                stack[-1] = (True, not stack[-1][1])
+        elif t.startswith("#endif"):
+            if stack:
+                stack.pop()
+        elif not any(drop for _, drop in stack):
+            out.append(line)
+    return "\n".join(out)
 
 
 # ---- install ----------------------------------------------------------------------------------------------------
@@ -521,11 +650,12 @@ def build_chd2bin(ccp, out_dir):
     return exe
 
 
-def unpack_chd(chd, dest, ccp, log=print, progress=None):
+def unpack_chd(chd, dest, ccp, log=print, progress=None, g=None):
     """Unpack the player's .chd into dest/disc/rugrats.bin and check its SHA1; returns that path. The .chd is only
     read. The unpacked copy goes to rugrats.bin.part first, so an older good copy stays until the new one checks out;
-    a .part that fails is our own file and is removed (the player's .chd is kept)."""
-    target = os.path.join(dest, "disc", "rugrats.bin")
+    a .part that fails is our own file and is removed (the player's .chd is kept). Another game (g): its own names."""
+    g = g or REPTAR_G
+    target = os.path.join(dest, "disc", g.file + ".bin")
     part = target + ".part"
     os.makedirs(os.path.dirname(target), exist_ok=True)
     free = shutil.disk_usage(os.path.dirname(target)).free
@@ -559,11 +689,11 @@ def unpack_chd(chd, dest, ccp, log=print, progress=None):
         reason = (err[7:] if err.startswith("error: ") else err or f"exit code {rc}").replace("this CHD is", "it is")
         if rc == 3:
             raise InstallError(f"This CHD can't be used: {reason}.\n\nThe supported disc is one data track: make the "
-                               "CHD from the Redump .cue of Rugrats: Search for Reptar, or pick the .bin / .cue.")
+                               f"CHD from the Redump .cue of {g.app}, or pick the .bin / .cue.")
         raise InstallError(f"Couldn't unpack the CHD: {reason}.")
     log("Checking the unpacked disc image (SHA1)...")
     try:
-        verify_disc(part, (lambda f: progress(0.5 + 0.5 * f)) if progress else None)
+        verify_disc(part, (lambda f: progress(0.5 + 0.5 * f)) if progress else None, g)
     except InstallError as e:
         os.remove(part)
         raise InstallError("Your CHD unpacks to a disc image that is not a supported one (the unpacked copy was "
@@ -589,8 +719,10 @@ def resolve_disc(path):
     return path
 
 
-def verify_disc(path, progress=None):
-    """The region (regions.py) of the disc image; raises InstallError unless it is one of the supported ones."""
+def verify_disc(path, progress=None, g=None):
+    """The region (regions.py) of the disc image; raises InstallError unless it is one of the supported ones.
+    Another game (g): its own disc list (games.py) instead."""
+    g = g or REPTAR_G
     size = os.path.getsize(path)
     h = hashlib.sha1()
     done = 0
@@ -607,6 +739,8 @@ def verify_disc(path, progress=None):
     except OSError as e:
         raise InstallError(f"Can't read the disc image: {e}")
     got = h.hexdigest()
+    if g.discs is not None:
+        return g.check_sha1(got, size)
     region = regions.by_sha1(got)
     if not region:
         same = next((r for r in regions.REGIONS if r.size == size), None)
@@ -620,14 +754,15 @@ def verify_disc(path, progress=None):
     return region
 
 
-def built_for(exe):
+def built_for(exe, g=None):
     """The region (regions.py) an installed game was built from: its boot program's name is in it (cdrom.c)."""
+    g = g or REPTAR_G
     try:
         with open(exe, "rb") as f:
             data = f.read()
     except OSError:
         return None
-    return next((r for r in regions.REGIONS if r.boot.encode() + b"\0" in data), None)
+    return next((r for r in (g.discs or regions.REGIONS) if r.boot.encode() + b"\0" in data), None)
 
 
 def find_cc(hint=""):
@@ -679,9 +814,12 @@ def disc_for_ini(disc):
     return p
 
 
-def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, remember=True, on_line=None):
+def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, remember=True, on_line=None, g=None):
     """Verify the disc, build the game from it, put Rugrats.exe + rugrats.ini in dest. Returns the exe path.
-    A .chd is unpacked into dest/disc/rugrats.bin first (copy_disc is then implied: the game reads the .bin)."""
+    A .chd is unpacked into dest/disc/rugrats.bin first (copy_disc is then implied: the game reads the .bin).
+    Another game (g, a GameInfo): its own names (StudioTour.exe, studiotour.ini, ...); build.py tells the games
+    apart by the disc."""
+    g = g or REPTAR_G
     disc = resolve_disc(disc)
     dest = os.path.abspath(dest)
     try:
@@ -699,11 +837,11 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, rememb
     log(f"Disc image: {disc}")
     os.makedirs(dest, exist_ok=True)
     if chd:
-        disc = unpack_chd(disc, dest, ccp, log, progress)
+        disc = unpack_chd(disc, dest, ccp, log, progress, g)
         copy_disc = True
     else:
         log("Checking the disc image (SHA1)...")
-        verify_disc(disc, progress)
+        verify_disc(disc, progress, g)
     log("Disc image is the right version.")
     log(f"Compiler: {ccp}")
     tmp = os.path.join(dest, "_build")
@@ -718,31 +856,32 @@ def install(disc, dest, cc="", copy_disc=False, log=print, progress=None, rememb
             log("  " + line.rstrip())
     if p.wait():
         raise InstallError("The build failed. See the log above.")
-    exe = os.path.join(dest, "Rugrats.exe")
+    exe = os.path.join(dest, g.exe)
     try:
-        shutil.copyfile(os.path.join(tmp, "Rugrats.exe"), exe)
+        shutil.copyfile(os.path.join(tmp, g.exe), exe)
     except OSError as e:
         raise InstallError(f"Can't write {exe} (is the game still running?): {e}")
     if copy_disc:
-        target = os.path.join(dest, "disc", "rugrats.bin")
+        target = os.path.join(dest, "disc", g.file + ".bin")
         if os.path.normcase(target) != os.path.normcase(disc):
             log("Copying the disc image into the install folder...")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copyfile(disc, target + ".part")   # a copy cut short never looks like the disc
             os.replace(target + ".part", target)
             disc = target
-    ini = os.path.join(dest, "rugrats.ini")
+    ini = os.path.join(dest, g.ini)
     if not os.path.exists(ini):
         with open(ini, "w") as f:
-            f.write(INI_TEMPLATE)
+            f.write(g.template)
     ini_set(ini, "game", "disc", disc_for_ini(disc))
-    copy_example_mods(dest, log)
+    if g.mods:
+        copy_example_mods(dest, log)
     shutil.rmtree(tmp, ignore_errors=True)
     if not remember:   # RecompLauncher keeps track of the game itself; nothing is written outside dest
         log(f"Installed: {exe}")
         return exe
     c = cfg_load()
-    c["install_dir"] = dest
+    c[g.cfg("install_dir")] = dest
     if cc:
         c["cc"] = cc
     cfg_save(c)
@@ -861,9 +1000,10 @@ def play(argv):
     return subprocess.call([exe] + rest, cwd=os.path.dirname(exe))
 
 
-def installed_dir():
-    d = cfg_load().get("install_dir", "")
-    return d if d and os.path.isfile(os.path.join(d, "Rugrats.exe")) else ""
+def installed_dir(g=None):
+    g = g or REPTAR_G
+    d = cfg_load().get(g.cfg("install_dir"), "")
+    return d if d and os.path.isfile(os.path.join(d, g.exe)) else ""
 
 
 # ---- the TempleOS version (recomp/templeos/README.md) ------------------------------------------------------------
@@ -1030,31 +1170,34 @@ def tos_uninstall(d, purge, log):
 LNK_NAME = "Rugrats - Search for Reptar.lnk"
 
 
-def shortcut_path():
+def shortcut_path(g=None):
+    g = g or REPTAR_G
     d = os.environ.get("RUGRATS_LAUNCHER_DESKTOP")  # testing: write the shortcut somewhere else
     if not d:
         buf = ctypes.create_unicode_buffer(520)
         ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf)  # CSIDL_DESKTOPDIRECTORY
         d = buf.value or os.path.join(os.path.expanduser("~"), "Desktop")
-    return os.path.normpath(os.path.join(d, LNK_NAME))
+    return os.path.normpath(os.path.join(d, g.lnk))
 
 
-def remember_shortcut(lnk):
+def remember_shortcut(lnk, g=None):
     """Shortcuts made somewhere other than the desktop are listed in launcher.json so uninstall can remove them."""
+    g = g or REPTAR_G
     c = cfg_load()
-    lst = [p for p in c.get("shortcuts", []) if os.path.normcase(p) != os.path.normcase(lnk)]
-    c["shortcuts"] = lst + [lnk]
+    lst = [p for p in c.get(g.cfg("shortcuts"), []) if os.path.normcase(p) != os.path.normcase(lnk)]
+    c[g.cfg("shortcuts")] = lst + [lnk]
     cfg_save(c)
 
 
-def make_shortcut(d, lnk=None):
+def make_shortcut(d, lnk=None, g=None):
     """Shortcut that starts the installed game (desktop when lnk is None). Returns the .lnk path."""
-    lnk = os.path.abspath(lnk) if lnk else shortcut_path()
+    g = g or REPTAR_G
+    lnk = os.path.abspath(lnk) if lnk else shortcut_path(g)
     if not lnk.lower().endswith(".lnk"):
         lnk += ".lnk"
     ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:RR_LNK);$s.TargetPath=$env:RR_EXE;"
-          "$s.WorkingDirectory=$env:RR_DIR;$s.Description='Rugrats: Search for Reptar (native PC port)';$s.Save()")
-    env = dict(os.environ, RR_LNK=lnk, RR_EXE=os.path.join(d, "Rugrats.exe"), RR_DIR=d)
+          "$s.WorkingDirectory=$env:RR_DIR;$s.Description=$env:RR_WHAT;$s.Save()")
+    env = dict(os.environ, RR_LNK=lnk, RR_EXE=os.path.join(d, g.exe), RR_DIR=d, RR_WHAT=g.app + " (native PC port)")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=env,
                            capture_output=True, text=True, errors="replace",
@@ -1063,7 +1206,7 @@ def make_shortcut(d, lnk=None):
         raise InstallError(f"Can't make the shortcut: {e}")
     if r.returncode or not os.path.isfile(lnk):
         raise InstallError("Can't make the shortcut.\n" + (r.stderr or r.stdout).strip()[:400])
-    remember_shortcut(lnk)
+    remember_shortcut(lnk, g)
     return lnk
 
 
@@ -1178,12 +1321,14 @@ def steam_appid(exe_quoted, name):
     return v - (1 << 32)
 
 
-def add_to_steam(d):
+def add_to_steam(d, g=None):
     """Add (or update) the installed game in Steam's library as a non-Steam game. Steam must not be running (it
     keeps its own copy and writes it back on exit). Returns (shortcuts.vdf path, "added" | "updated")."""
+    g = g or REPTAR_G
+    name = g.app   # Reptar: STEAM_NAME
     cdir = steam_config_dir()
     vdf = os.path.join(cdir, "shortcuts.vdf")
-    exe = os.path.join(os.path.abspath(d), "Rugrats.exe")
+    exe = os.path.join(os.path.abspath(d), g.exe)
     exe_q = f'"{exe}"'
     start = f'"{os.path.abspath(d)}"'
     if os.path.isfile(vdf):
@@ -1201,10 +1346,10 @@ def add_to_steam(d):
     hit = None
     for t, k, e in sc:
         if t == VDF_MAP and (os.path.normcase(_vdf_get(e, "Exe", "").strip('"')) == os.path.normcase(exe)
-                             or _vdf_get(e, "AppName", "") == STEAM_NAME):
+                             or _vdf_get(e, "AppName", "") == name):
             hit = e
             break
-    fields = [(VDF_INT, "appid", steam_appid(exe_q, STEAM_NAME)), (VDF_STR, "AppName", STEAM_NAME),
+    fields = [(VDF_INT, "appid", steam_appid(exe_q, name)), (VDF_STR, "AppName", name),
               (VDF_STR, "Exe", exe_q), (VDF_STR, "StartDir", start), (VDF_STR, "icon", exe),
               (VDF_STR, "ShortcutPath", ""), (VDF_STR, "LaunchOptions", ""), (VDF_INT, "IsHidden", 0),
               (VDF_INT, "AllowDesktopConfig", 1), (VDF_INT, "AllowOverlay", 1), (VDF_INT, "openvr", 0),
@@ -1239,12 +1384,15 @@ def add_to_steam(d):
     return vdf, how
 
 
-def uninstall(d, purge=False, log=print):
+def uninstall(d, purge=False, log=print, g=None):
     """Remove what install() and the game put in d. purge=False keeps rugrats.ini and saves/ (a reinstall into the
     same folder picks them up). Only known names are deleted; anything else in the folder is left alone."""
+    g = g or REPTAR_G
     d = os.path.abspath(d)
-    tos_uninstall(d, purge, log)
-    files = ["Rugrats.exe", "rugrats.log", "rugrats.1.log", "rugrats.2.log", os.path.join("disc", "rugrats.bin")] + (["rugrats.ini", RA_FILE] if purge else [])
+    if g.tos:
+        tos_uninstall(d, purge, log)
+    f = g.file
+    files = [g.exe, f + ".log", f + ".1.log", f + ".2.log", os.path.join("disc", f + ".bin")] + ([g.ini, RA_FILE] if purge else [])
     trees = ["_build", HD_TOOLS] + (["saves"] if purge else [])   # hdtools: the AI pack's PyTorch download
     for name in files:
         p = os.path.join(d, name)
@@ -1265,19 +1413,19 @@ def uninstall(d, purge=False, log=print):
         except OSError:
             pass
     c = cfg_load()
-    for lnk in [shortcut_path()] + c.get("shortcuts", []):
+    for lnk in [shortcut_path(g)] + c.get(g.cfg("shortcuts"), []):
         if lnk.lower().endswith(".lnk") and os.path.isfile(lnk):
             try:
                 os.remove(lnk)
                 log(f"Deleted {lnk}")
             except OSError:
                 pass
-    if c.pop("shortcuts", None) is not None:
+    if c.pop(g.cfg("shortcuts"), None) is not None:
         cfg_save(c)
     if purge:
         c = cfg_load()
-        if os.path.normcase(c.get("install_dir", "")) == os.path.normcase(d):
-            c.pop("install_dir")
+        if os.path.normcase(c.get(g.cfg("install_dir"), "")) == os.path.normcase(d):
+            c.pop(g.cfg("install_dir"))
             cfg_save(c)
     log("Uninstalled." if purge or not os.path.isdir(d) else f"Uninstalled. Settings and saves are kept in {d}")
 
@@ -2255,19 +2403,22 @@ def dark_titlebar(root):
         pass
 
 
-def reptar_page(ui, parent, hooks):
-    """The Search for Reptar page: title, Play / Settings / Mods. Fills hooks with what the window calls: "select"
-    (tab number, settings category number or None), "ra" (open the login), "leaving" (False = the player stays)."""
+def game_page(ui, parent, hooks, g):
+    """A game's page (g: GameInfo): title, Play / Settings / Mods (Reptar). Fills hooks with what the window calls:
+    "select" (tab number, settings category number or None), "ra" (open the login), "leaving" (False = the player
+    stays)."""
     from tkinter import filedialog, messagebox
+    APP = STEAM_NAME = g.app   # dialog titles and the Steam entry: this game's name
     tk, ttk, root, px = ui.tk, ui.ttk, ui.root, ui.px
     q = queue.Queue()
     busy = {"on": False}
 
     def ini_file():
-        d = installed_dir()
-        return os.path.join(d, "rugrats.ini") if d else ""
+        d = installed_dir(g)
+        return os.path.join(d, g.ini) if d else ""
 
-    ui.label(parent, "Search for Reptar" + (" - TempleOS Edition" if TOS_EDITION else ""), "Title.TLabel").pack(anchor="w")
+    tos_on = TOS_EDITION and g.tos
+    ui.label(parent, g.title + (" - TempleOS Edition" if tos_on else ""), "Title.TLabel").pack(anchor="w")
     tabrow = ttk.Frame(parent)
     tabrow.pack(fill="x", pady=(px(10), 0))
     ui.line(parent).pack(fill="x")
@@ -2277,7 +2428,7 @@ def reptar_page(ui, parent, hooks):
     stack.rowconfigure(0, weight=1)
     play_outer, play_tab = ui.scroller(stack)
     set_tab, mod_tab = ttk.Frame(stack), ttk.Frame(stack)
-    tab_pages = {"Play": play_outer, "Settings": set_tab, "Mods": mod_tab}
+    tab_pages = {"Play": play_outer, "Settings": set_tab, **({"Mods": mod_tab} if g.mods else {})}
 
     def show_page(name):
         page_var.set(name)
@@ -2310,7 +2461,7 @@ def reptar_page(ui, parent, hooks):
         fact[name] = ui.label(facts, wrap=True)
         fact[name].grid(row=r, column=1, sticky="ew", pady=px(3))
     acts = ttk.Frame(play_tab)
-    folder_btn = ttk.Button(acts, text="Open game folder", command=lambda: os.startfile(installed_dir()))
+    folder_btn = ttk.Button(acts, text="Open game folder", command=lambda: os.startfile(installed_dir(g)))
     lnk_btn = ttk.Button(acts, text="Create shortcut...")
     steam_btn = ttk.Button(acts, text="Add to Steam")
     for b in (folder_btn, lnk_btn, steam_btn):
@@ -2319,7 +2470,7 @@ def reptar_page(ui, parent, hooks):
     unin_btn.pack(side="right")
     tos_btns = []
     tos_row = ttk.Frame(play_tab)   # TempleOS Edition: a section of its own, below the game's buttons
-    if TOS_EDITION:
+    if tos_on:
         ui.line(tos_row).pack(fill="x", pady=(0, px(20)))
         tos_head = ttk.Frame(tos_row)
         tos_head.pack(fill="x")
@@ -2344,17 +2495,13 @@ def reptar_page(ui, parent, hooks):
     inst_title = ui.label(inst_head, "Install options", "Head.TLabel")
     inst_tab = ttk.Frame(play_tab)
     disc_var = tk.StringVar()
-    dest_var = tk.StringVar(value=cfg_load().get("install_dir") or default_install_dir())
+    dest_var = tk.StringVar(value=cfg_load().get(g.cfg("install_dir")) or g.default_dir())
     cc_var = tk.StringVar(value=cfg_load().get("cc") or find_cc() or "")
     copy_var = tk.IntVar(value=0)
-    ui.label(inst_tab, (
-        "The game itself is not included. Pick your own disc image of Rugrats: Search for Reptar: the American, "
-        "European, French, German, Italian, Dutch or Spanish one. The game is in the language of the disc. "
-        "It is checked (SHA1), then the PC version is built from it. The disc image is only read, never changed."),
-        "Muted.TLabel", wrap=True).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, px(12)))
+    ui.label(inst_tab, g.disc_text, "Muted.TLabel", wrap=True).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, px(12)))
 
     def pick_disc():
-        p = filedialog.askopenfilename(title="Your Rugrats: Search for Reptar disc image",
+        p = filedialog.askopenfilename(title=f"Your {g.app} disc image",
                                        filetypes=[("PS1 disc image", "*.bin *.cue *.chd"), ("All files", "*.*")])
         if p:
             disc_var.set(os.path.normpath(p))
@@ -2377,7 +2524,7 @@ def reptar_page(ui, parent, hooks):
         ttk.Button(inst_tab, text="Browse...", command=cmd).grid(row=r, column=2, padx=(px(8), 0), pady=px(4))
     ttk.Checkbutton(inst_tab, variable=copy_var, text="  Copy the disc image into the install folder").grid(
         row=4, column=1, columnspan=2, sticky="w", pady=(px(8), 0))
-    ui.label(inst_tab, "About 600 MB. Otherwise the image must stay where it is. A .chd is always unpacked there.",
+    ui.label(inst_tab, f"About {g.disc_mb} MB. Otherwise the image must stay where it is. A .chd is always unpacked there.",
              "Muted.TLabel", wrap=True).grid(row=5, column=1, columnspan=2, sticky="ew")
     inst_btn = ttk.Button(inst_tab, text="Check disc and reinstall / update")
     inst_btn.grid(row=6, column=1, sticky="w", pady=(px(12), 0))
@@ -2429,12 +2576,12 @@ def reptar_page(ui, parent, hooks):
         bar.config(mode="determinate", value=0)
         bar.pack(fill="x", pady=(px(18), 0), after=top)
         play_outer.canvas.yview_moveto(0)
-        args = (disc_var.get().strip(), dest_var.get().strip() or default_install_dir(), cc_var.get().strip(),
+        args = (disc_var.get().strip(), dest_var.get().strip() or g.default_dir(), cc_var.get().strip(),
                 bool(copy_var.get()))
 
         def work():
             try:
-                install(*args, log=lambda s: q.put(("log", s)), progress=lambda f: q.put(("bar", f)))
+                install(*args, log=lambda s: q.put(("log", s)), progress=lambda f: q.put(("bar", f)), g=g)
                 q.put(("done", None))
             except InstallError as e:
                 q.put(("fail", str(e)))
@@ -2476,7 +2623,7 @@ def reptar_page(ui, parent, hooks):
         hint_def.config(text="Default: " + default if default else "")
 
     pages, outers = {}, {}
-    for t in TABS:
+    for t in g.tabs:
         outers[t], pages[t] = ui.scroller(mid)
         pages[t].columnconfigure(0, minsize=px(196))   # the controls line up from category to category
         pages[t].columnconfigure(1, weight=1)
@@ -2488,7 +2635,7 @@ def reptar_page(ui, parent, hooks):
                 o.grid(row=0, column=0, sticky="nswe")
             else:
                 o.grid_remove()
-    cat_var, _ = ui.tab_row(cats, "Side.TRadiobutton", [(t, t) for t in TABS], show_cat, side="top", gap=px(2), width=13)
+    cat_var, _ = ui.tab_row(cats, "Side.TRadiobutton", [(t, t) for t in g.tabs], show_cat, side="top", gap=px(2), width=13)
 
     def add_row(page, name, make, text, default="", section=""):
         """Label left, control right of it; pointing at either (or focusing the control) explains it."""
@@ -2507,7 +2654,7 @@ def reptar_page(ui, parent, hooks):
         focus.bind("<FocusIn>", lambda e: explain(lab, name, text, default), add="+")
 
     rows, base = [], []   # the controls, and the values they had when loaded or saved
-    for srow in SETTINGS:
+    for srow in g.settings:
         def make(page, srow=srow):
             s = Setting(ui, page, srow, lambda: settings_dirty())
             rows.append(s)
@@ -2755,10 +2902,13 @@ def reptar_page(ui, parent, hooks):
         ra_lbl.append(ui.label(f, "", "Muted.TLabel"))
         ra_lbl[0].pack(side="left", padx=px(12))
         return f, b
-    add_row(input_page, "RetroAchievements", make_ra,
-            "Log in to RetroAchievements to earn achievements while you play (casual mode).")
+    if g.ra:
+        add_row(input_page, "RetroAchievements", make_ra,
+                "Log in to RetroAchievements to earn achievements while you play (casual mode).")
 
     def ra_line():
+        if not ra_lbl:   # a game without RetroAchievements
+            return
         user, logged, enabled = ra_state(ini_file())
         ra_lbl[0].config(text=(f"{user}, " + ("on" if enabled else "off")) if logged else "Not logged in")
 
@@ -2793,7 +2943,7 @@ def reptar_page(ui, parent, hooks):
 
     def settings_load():
         ini = ini_file()
-        base[:] = [ini_int(ini, r[2], r[3], r[4]) if ini else r[4] for r in SETTINGS]
+        base[:] = [ini_int(ini, r[2], r[3], r[4]) if ini else r[4] for r in g.settings]
         for s, v in zip(rows, base):
             s.set(v)
         for srow, var in text_rows:
@@ -2809,7 +2959,7 @@ def reptar_page(ui, parent, hooks):
         settings_dirty()
 
     def settings_save():
-        """True when everything is in rugrats.ini"""
+        """True when everything is in the game's ini"""
         ini = ini_file()
         if not ini:
             return False
@@ -2889,7 +3039,7 @@ def reptar_page(ui, parent, hooks):
     mstate = {"list": []}
 
     def mods_refresh(keep=None):
-        d = installed_dir()
+        d = installed_dir(g)
         tree.delete(*tree.get_children())
         mstate["list"] = list_mods(d) if d else []
         for m in mstate["list"]:
@@ -2915,7 +3065,7 @@ def reptar_page(ui, parent, hooks):
         return next((m for m in mstate["list"] if m["id"] == sel[0]), None) if sel else None
 
     def mods_select(e=None):
-        d, m = installed_dir(), mods_cur()
+        d, m = installed_dir(g), mods_cur()
         if m:
             mod_name.config(text=f"{m['name'] or m['id']} {m['version']}".strip() + (f"  by {m['author']}" if m["author"] else ""))
             mod_info.config(text=("Not loaded: " + m["error"]) if m["error"] else m["description"])
@@ -2973,7 +3123,7 @@ def reptar_page(ui, parent, hooks):
             mods_save(m["id"])
 
     def mods_add(folder):
-        d = installed_dir()
+        d = installed_dir(g)
         if not d:
             return
         src = filedialog.askdirectory(title="Mod folder (with mod.ini)") if folder else filedialog.askopenfilename(
@@ -2996,7 +3146,7 @@ def reptar_page(ui, parent, hooks):
             messagebox.showwarning(APP, f"Added '{m['id']}', but the game will not load it:\n{m['error']}")
 
     def mods_remove():
-        m, d = mods_cur(), installed_dir()
+        m, d = mods_cur(), installed_dir(g)
         if not m or not d:
             return
         if not messagebox.askyesno(APP, f"Delete the mod '{m['name'] or m['id']}'?\n\n{m['path']}\n\n"
@@ -3009,7 +3159,7 @@ def reptar_page(ui, parent, hooks):
         mods_refresh()
 
     def mods_open():
-        d = installed_dir()
+        d = installed_dir(g)
         if d:
             os.makedirs(mods_folder(d), exist_ok=True)
             os.startfile(mods_folder(d))
@@ -3050,7 +3200,7 @@ def reptar_page(ui, parent, hooks):
     hd = {"on": False, "proc": {}}
 
     def hd_state():
-        d = installed_dir()
+        d = installed_dir(g)
         for b in (hd_quick_btn, hd_ai_btn):
             b.config(state="normal" if d and not hd["on"] else "disabled")
         if hd["on"]:   # Stop and the bar are there only while something runs
@@ -3065,7 +3215,7 @@ def reptar_page(ui, parent, hooks):
             hd_msg.config(text=("Made so far: " + ", ".join(have)) if have else "")
 
     def hd_start(job, first=""):
-        d = installed_dir()
+        d = installed_dir(g)
         if not d or hd["on"]:
             return
         hd["on"], hd["proc"] = True, {}
@@ -3111,7 +3261,7 @@ def reptar_page(ui, parent, hooks):
         return c["hd_model"], c["hd_grain"]
 
     def hd_ai():
-        d = installed_dir()
+        d = installed_dir(g)
         if not d or hd["on"]:
             return
         if not hd_ai_ready(d):
@@ -3180,12 +3330,12 @@ def reptar_page(ui, parent, hooks):
 
     # -- shared
     def refresh():
-        d = installed_dir()
+        d = installed_dir(g)
         ok = bool(d)
         if ok:
-            exe, disc = os.path.join(d, "Rugrats.exe"), ini_str(os.path.join(d, "rugrats.ini"), "game", "disc")
+            exe, disc = os.path.join(d, g.exe), ini_str(os.path.join(d, g.ini), "game", "disc")
             found = os.path.isfile(disc)
-            region = built_for(exe)
+            region = built_for(exe, g)
             for w in (fact_name["Game version"], fact["Game version"]):   # a build from before the regions has no name
                 (w.grid if region else w.grid_remove)()
             fact["Game version"].config(text=region.name if region else "")
@@ -3221,8 +3371,9 @@ def reptar_page(ui, parent, hooks):
         inst_btn.config(state="normal")
         (inst_btn.grid if ok else inst_btn.grid_remove)()   # not installed: the big button is Install
         settings_load()
-        mods_refresh()
-        hd_state()
+        if g.mods:
+            mods_refresh()
+            hd_state()
 
     def relocate_disc(ini):
         """Disc path in the ini is dead: ask for the image again and check it."""
@@ -3237,7 +3388,7 @@ def reptar_page(ui, parent, hooks):
                                    "Install / update: it is unpacked into the install folder.")
             root.config(cursor="watch")
             root.update()
-            region, built = verify_disc(p), built_for(os.path.join(installed_dir(), "Rugrats.exe"))
+            region, built = verify_disc(p, g=g), built_for(os.path.join(installed_dir(g), g.exe), g)
             if built and region is not built:
                 raise InstallError(f"This is the {region.name} disc, and the installed game was built from the "
                                    f"{built.name} one.\n\nTo change the game's language, pick this disc in "
@@ -3255,24 +3406,24 @@ def reptar_page(ui, parent, hooks):
         return True
 
     def add_shortcut():
-        d = installed_dir()
+        d = installed_dir(g)
         if not d:
             return
-        dflt = shortcut_path()
+        dflt = shortcut_path(g)
         p = filedialog.asksaveasfilename(
             title="Where should the shortcut go?", initialdir=os.path.dirname(dflt),
             initialfile=os.path.basename(dflt), defaultextension=".lnk", filetypes=[("Shortcut", "*.lnk")])
         if not p:
             return
         try:
-            lnk = make_shortcut(d, p)
+            lnk = make_shortcut(d, p, g)
         except InstallError as e:
             messagebox.showerror(APP, str(e))
             return
         messagebox.showinfo(APP, f"Shortcut made:\n{lnk}\n\nIt starts the game directly (no launcher).")
 
     def add_steam():
-        d = installed_dir()
+        d = installed_dir(g)
         if busy["on"] or not d:
             return
         try:
@@ -3307,7 +3458,7 @@ def reptar_page(ui, parent, hooks):
             finally:
                 root.config(cursor="")
         try:
-            vdf, how = add_to_steam(d)
+            vdf, how = add_to_steam(d, g)
         except InstallError as e:
             messagebox.showerror(APP, str(e))
             return
@@ -3322,7 +3473,7 @@ def reptar_page(ui, parent, hooks):
                                  + ("" if restart else "\n\nIt shows up the next time Steam starts."))
 
     def do_uninstall():
-        d = installed_dir()
+        d = installed_dir(g)
         if busy["on"] or not d:
             return
         keep = messagebox.askyesnocancel(
@@ -3334,11 +3485,11 @@ def reptar_page(ui, parent, hooks):
         if keep is None:
             return
         if not keep and not messagebox.askyesno(
-                APP, f"Delete rugrats.ini and every save in\n{os.path.join(d, 'saves')} ?\n\nThis can't be undone.",
+                APP, f"Delete {g.ini} and every save in\n{os.path.join(d, 'saves')} ?\n\nThis can't be undone.",
                 icon="warning", default="no"):
             return
         try:
-            uninstall(d, purge=not keep, log=log)
+            uninstall(d, purge=not keep, log=log, g=g)
         except InstallError as e:
             messagebox.showerror(APP, str(e))
         refresh()
@@ -3348,7 +3499,7 @@ def reptar_page(ui, parent, hooks):
     unin_btn.config(command=do_uninstall)
 
     def play():
-        d = installed_dir()
+        d = installed_dir(g)
         if busy["on"]:
             return
         if not d:
@@ -3356,12 +3507,12 @@ def reptar_page(ui, parent, hooks):
             return
         if not settings_ask("playing"):
             return
-        ini = os.path.join(d, "rugrats.ini")
+        ini = os.path.join(d, g.ini)
         if not os.path.isfile(ini_str(ini, "game", "disc")) and not relocate_disc(ini):
             refresh()
             return
         try:
-            proc = subprocess.Popen([os.path.join(d, "Rugrats.exe")], cwd=d)
+            proc = subprocess.Popen([os.path.join(d, g.exe)], cwd=d)
         except OSError as e:
             messagebox.showerror(APP, f"Can't start the game: {e}")
             return
@@ -3409,7 +3560,7 @@ def reptar_page(ui, parent, hooks):
         tos_status2.config(text=text)
 
     def play_templeos():
-        d = installed_dir()
+        d = installed_dir(g)
         if busy["on"] or not d:
             return
         if not tos_play.find_vmrun():
@@ -3488,12 +3639,20 @@ def reptar_page(ui, parent, hooks):
     def select(page, cat=None):
         show_page(list(tab_pages)[page])
         if cat is not None:
-            show_cat(TABS[cat])
-    hooks.update(select=select, ra=ra_dialog, leaving=lambda: settings_ask("closing"))
+            show_cat(g.tabs[cat])
+    hooks.update(select=select, ra=ra_dialog if g.ra else (lambda: None), leaving=lambda: settings_ask("closing"))
     show_page("Play")
-    show_cat(TABS[0])
+    show_cat(g.tabs[0])
     refresh()
     pump()
+
+
+def reptar_page(ui, parent, hooks):
+    game_page(ui, parent, hooks, REPTAR_G)
+
+
+def studio_page(ui, parent, hooks):
+    game_page(ui, parent, hooks, STUDIO_G)
 
 
 def soon_page(ui, parent, hooks):
@@ -3505,7 +3664,9 @@ def soon_page(ui, parent, hooks):
 # The games in the rail, in order. "page" fills a frame with everything that game needs (its own installer, settings and
 # mods); it runs the first time the game is opened. "disc" is the colour of the game's mark. A new game = a new row.
 GAMES = [{"id": "reptar", "name": "Search for Reptar", "disc": "#6fae45", "page": reptar_page},
-         {"id": "studio", "name": "Studio Tour", "disc": "#d9822b", "page": soon_page}]
+         {"id": "studio", "name": "Studio Tour", "disc": "#d9822b", "page": studio_page},
+         {"id": "angelica", "name": "Totally Angelica", "disc": "#b565c9", "page": soon_page},
+         {"id": "paris", "name": "Rugrats in Paris", "disc": "#4a90d9", "page": soon_page}]
 
 
 def gui():

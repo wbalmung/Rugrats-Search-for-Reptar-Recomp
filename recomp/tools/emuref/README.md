@@ -89,3 +89,8 @@ state's clock, but the frame counter used by `RUGRATS_SHOTFROM` / `RUGRATS_TEST`
 (one per present: a load at t60 1300 lands at frame 650 at 30 fps, 1300 at 60, 2600 at 120). Shots meant for "right
 after the load" must use frames from there, not the state's t60. Redux run vsync N then matches port frame
 (load frame + N * fps / 60).
+
+`studioboot.lua` (Rugrats: Studio Tour, no injection, 2026-12-24): boots the Studio Tour disc with the presses of the
+port's Studio test runs and writes raw screenshots every `SB_EVERY` vsyncs; `SB_DIR`, `SB_VSYNCS`. Run like
+`bootcut.lua` with the Studio Tour .cue. Used to confirm the dark "eyes only" part of the opening is the game's own.
+Redux boots about 1700 vsyncs slower than the port (BIOS + CD timing), so the same press times land later.

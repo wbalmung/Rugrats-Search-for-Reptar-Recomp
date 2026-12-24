@@ -2,6 +2,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include "hw.h"
+#include "game.h"
 
 Cpu cpu;
 uint8_t ram[0x800000];
@@ -235,19 +236,17 @@ uint32_t gte_world_n;
 int gpu_world_frame = 1;
 uint32_t gpu_frame_tok;   /* +1 per frame (layer 4 env): the side bars are painted once per frame (gpu.c sq_set) */
 enum { RAM = 0x1FFFFF };
-static const uint32_t layer_env[2][6] = {
-    { 0x800CDBF8u & RAM, 0x800CDCD4u & RAM, 0x800CDDA4u & RAM, 0x800CDE74u & RAM, 0x800CDF44u & RAM, 0x800CE014u & RAM },
-    { 0x800CDC68u & RAM, 0x800CDD30u & RAM, 0x800CDE00u & RAM, 0x800CDED0u & RAM, 0x800CDFA0u & RAM, 0x800CE070u & RAM } };
+static const uint32_t layer_env[2][GAME_LAYERS] = GAME_LAYER_ENV;   /* game.h */
 static void layer_note(uint32_t addr, int n) {
-    if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][5]) return;
+    if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][GAME_LAYERS - 1]) return;
     uint32_t w0;
     memcpy(&w0, ram + ((addr + 4) & 0x7FFFFC), 4);
     if ((w0 >> 24) != 0xE3) return;
     for (int b = 0; b < 2; b++)
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < GAME_LAYERS; k++)
             if (layer_env[b][k] == addr) {
                 gpu_layer = k;
-                if (k == 4) {
+                if (k == GAME_LAYER_FIRST) {
                     static int lg = -1;
                     if (lg < 0) lg = getenv("RUGRATS_LAYERLOG") != NULL;
                     if (lg) rt_logf("layer frame: %u world points\n", gte_world_n);

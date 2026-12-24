@@ -212,7 +212,7 @@ typedef struct {
     int seasonal;        /* Seasonal Decorations (F1 Enhancements, ini [game] seasonal, default 1). 1 = a Christmas tree with
                             presents in the house's living room (our own models, seasonal.c; added by hubrooms.c when the
                             house loads, with or without Hub World Enhancements) and a wreath on the inside of the
-                            front door, stockings on the fireplace, lights on the banister, garlands around the
+                            front door, stockings and a fire at the fireplace, lights on the banister, garlands around the
                             doorways and a mistletoe (hooks.c decor[], at once). 0 = none. RUGRATS_SEASONAL overrides it. */
     int cookie_fixes;    /* Cookie Race Fixes (F1 Enhancements, ini [game] cookie_fixes, default 1). 1 = Fixed: Cookie
                             Race's (db 13) bathroom as in the house (textured toilet, sink cabinet, ...); crbath.c.

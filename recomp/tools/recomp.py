@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mips import Ins  # noqa: E402
 from analyze import find_bios_stubs  # noqa: E402
 import regions  # noqa: E402
+import games  # noqa: E402
 
 FUNCS_PER_FILE = 150
 
@@ -189,6 +190,12 @@ STEP_HOOKS = {
 # (in 8001d00c), which returns to 8001d400 (8001d3e8), 80019038 (level loop 80018c38), 80018208 (main loop
 # 80017c0c), 80018828 (main 800185f8), 8009788c (boot entry 800977e8).
 RESUME_POINTS = [0x8001d0a8, 0x8001d400, 0x80019038, 0x80018208, 0x80018828, 0x8009788c]
+# Another game's tables may set RESUME_ANY (use_game): then save states resume any guest call chain. Every return
+# point of a call (jal / jalr + 8) gets a label in its function and a case in a switch at the function's top, taken
+# when the runtime resumes there (rt_resume_at); recomp_table.c gets rt_resume_table (return point -> function, its
+# guest frame size and where it saved ra) for walking the guest stack (runtime/savestate.c, GAME_RESUME_ANY).
+# Reptar never sets it: its output is unchanged.
+RESUME_ANY = False
 
 
 def use_region(region):
@@ -201,6 +208,76 @@ def use_region(region):
     TAG_SITES = {region.move(a) for a in TAG_SITES}
     TAG_RANGE = tuple(region.move(a) for a in TAG_RANGE)
     RESUME_POINTS = [region.move(a) for a in RESUME_POINTS]
+
+
+def use_game(game):
+    """Another game than Reptar (tools/games.py): none of the tables above apply to its program. Its own tables are
+    in recomp/studio/tables.py (same names); a table that file leaves out is empty."""
+    global TAG_SITES, TAG_RANGE, RESUME_POINTS, RESUME_ANY
+    import importlib.util
+    path = os.path.join(games.RECOMP, game.id, "tables.py")
+    spec = importlib.util.spec_from_file_location(game.id + "_tables", path)
+    t = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(t)
+    for name, d in (("HOOKS", HOOKS), ("LOAD_HOOKS", LOAD_HOOKS), ("STEP_HOOKS", STEP_HOOKS)):
+        d.clear()
+        d.update(getattr(t, name, {}))
+    TAG_SITES = set(getattr(t, "TAG_SITES", ()))
+    TAG_RANGE = tuple(getattr(t, "TAG_RANGE", (0, 0)))
+    RESUME_POINTS = list(getattr(t, "RESUME_POINTS", []))
+    RESUME_ANY = bool(getattr(t, "RESUME_ANY", False))
+
+
+def resume_points(p, funcs):
+    """RESUME_ANY: return point -> (owner function, guest frame size, ra offset); frame 0 = the bottom of the chain
+    (the boot entry's own code, which has no frame). A return point is kept only where the frame is known: its owner is
+    a function holding it that starts with the routine's frame setup addiu sp,sp,-N (within its first instructions,
+    before any branch or call) with sw ra,off(sp) soon after (PsyQ gcc code keeps sp fixed until the returns)."""
+    holders = collections.defaultdict(list)
+    for e, (body, _) in funcs.items():
+        for a in body:
+            holders[a].append(e)
+    pc0 = p.info["pc0"]
+    out = {}
+    for a in range(p.base, p.end - 8, 4):
+        x = p.ins(a)
+        if x.name not in ("jal", "jalr"):
+            continue
+        r = a + 8
+        hs = [h for h in holders.get(r, ()) if a in funcs[h][0]]   # the call and its return point in the same function
+        if not hs:
+            continue
+        best = None
+        for e in sorted(hs, reverse=True):
+            if e > r:
+                continue
+            pro = None   # the frame setup: first instructions of the routine, before any control flow
+            for k in range(8):
+                f = p.ins(e + 4 * k) if p.in_text(e + 4 * k) else None
+                if f is None or f.name in ("jal", "jalr", "jr", "j") or f.is_branch():
+                    break
+                if f.name == "addiu" and f.rs == 29 and f.rt == 29 and f.simm < 0:
+                    pro = e + 4 * k
+                    break
+            if pro is not None:
+                ra = None
+                for k in range(1, 32):
+                    y = p.ins(pro + 4 * k) if p.in_text(pro + 4 * k) else None
+                    if y is None:
+                        break
+                    if y.name == "sw" and y.rs == 29 and y.rt == 31:
+                        ra = y.simm
+                        break
+                    if y.name in ("jal", "jalr", "jr", "j") or y.is_branch():
+                        break
+                if ra is not None:
+                    best = (e, -f.simm, ra)
+                    break
+        if best is None and pc0 in hs:
+            best = (pc0, 0, 0)
+        if best:
+            out[r] = best
+    return out
 
 
 def c_tables():
@@ -472,6 +549,7 @@ class Emitter:
     def __init__(self, prog):
         self.p = prog
         self.unknown_jr = []
+        self.resume = {}   # RESUME_ANY: return point -> (owner, frame, ra offset)
 
     def emit_ins(self, x, out, ind="    "):
         n, rs, rt, rd = x.name, x.rs, x.rt, x.rd
@@ -649,6 +727,10 @@ class Emitter:
     def emit_function(self, entry, body, tables):
         p = self.p
         out = [f"void f_{entry:08x}(void) {{"]
+        cases = sorted(r for r in self.resume if r in body) if self.resume else []
+        if cases:   # RESUME_ANY: a save state resumes in the middle of this function (runtime/savestate.c)
+            out.append("    if (rt_resume_at) { const uint32_t t_ = rt_resume_at; rt_resume_at = 0; switch (t_) {"
+                       + "".join(f" case 0x{r:08x}u: goto L_{r:08x};" for r in cases) + " } }")
         if entry in HOOKS:
             # native hook runs first; returning nonzero skips the guest function (it set v0 itself)
             out.append(f"    if (rt_hook_{entry:08x}()) return;")
@@ -664,6 +746,7 @@ class Emitter:
                 pass
         for tg in tables.values():
             labels.update(tg)
+        labels.update(cases)
         labels &= body
         self.labels = labels
         order = sorted(body)
@@ -793,9 +876,16 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     analysis = json.load(open(os.path.join(extract_dir, "analysis.json")))
     p = Program(extract_dir)
-    use_region(regions.by_boot(p.info["region"]))
+    game = games.by_id(p.info.get("game", "reptar"))
+    if game is games.REPTAR:
+        use_region(regions.by_boot(p.info["region"]))
+    else:
+        use_game(game)
     funcs = p.discover(analysis)
     em = Emitter(p)
+    if RESUME_ANY:
+        em.resume = resume_points(p, funcs)
+        print(f"resume points: {len(em.resume)} return points")
     entries = sorted(funcs)
     code_addrs = set()
     for b, _ in funcs.values():
@@ -808,6 +898,8 @@ def main():
     hdr += [f"int rt_hook_{h:08x}(void); /* {name} */" for h, name in HOOKS.items()]
     hdr += [f"int32_t rt_step_{h:08x}(int32_t imm); /* {name} */" for h, name in STEP_HOOKS.items()]
     hdr += [f"uint32_t rt_load_{h:08x}(uint32_t v); /* {name} */" for h, name in LOAD_HOOKS.items()]
+    if RESUME_ANY:
+        hdr += ["extern uint32_t rt_resume_at;   /* savestate.c: the return point a resumed function continues at */"]
     open(os.path.join(out_dir, "recomp_funcs.h"), "w").write("\n".join(hdr) + "\n")
 
     nfile = 0
@@ -825,6 +917,11 @@ def main():
     tab = ["#include \"recomp_funcs.h\"", "const rt_func_entry rt_func_table[] = {"]
     tab += [f"  {{0x{e:08x}u, f_{e:08x}}}," for e in entries]
     tab += ["};", f"const int rt_func_count = {len(entries)};"]
+    if RESUME_ANY:   # same layout as savestate.c's rt_resume_entry
+        tab += ["typedef struct { uint32_t ret; rt_func fn; int32_t frame, ra_off; } rt_resume_entry;",
+                "const rt_resume_entry rt_resume_table[] = {"]
+        tab += [f"  {{0x{r:08x}u, f_{e:08x}, {fr}, {ra}}}," for r, (e, fr, ra) in sorted(em.resume.items())]
+        tab += ["};", f"const int rt_resume_count = {len(em.resume)};"]
     open(os.path.join(out_dir, "recomp_table.c"), "w").write("\n".join(tab) + "\n")
 
     # the original EXE image (text+data), copied into RAM at boot

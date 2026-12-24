@@ -6,6 +6,7 @@
 #include "hw.h"
 #include "gpu_d3d11.h"
 #include "plat.h"
+#include "game.h"
 
 uint16_t vram[512 * 1024];
 uint32_t gpu_flips; /* display buffer swaps (= game frames shown) */
@@ -1757,7 +1758,7 @@ static void sq_set(const uint32_t *f, int after_fill) {
     extern int gpu_layer;
     extern uint32_t gpu_frame_tok;
     sq_on = gpu_sq_mode() && gpu_src_addr != 0xFFFFFFFF && gpu_layer >= 0 &&
-            (gpu_layer == 2 || gpu_layer == 3 || !gpu_world_frame) && !(gpu_world_frame && sq_veil(f));
+            (GAME_LAYER_2D(gpu_layer) || !gpu_world_frame) && !(gpu_world_frame && sq_veil(f));
     static uint32_t bars_tok;
     /* The frame's own background clear (0x02, first command of layer 4) puts the level's background colour over the
        whole width: the bars go on top of it, so exec() calls again with after_fill = 1 once the clear is done. */
@@ -1865,7 +1866,14 @@ static void hw_tri(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gouraud,
         v[k].pw = textured && a.pw > 0 && b.pw > 0 && c.pw > 0 ? p[k]->pw : 0;   /* 0 = affine (shader uses 1) */        if (v[k].pw > 0) { v[k].u += p[k]->uf; v[k].v += p[k]->vf; }   /* split point: exact texture fraction */
     }
     if (occl_n && a.dm == DM_WRITE) occl_emit(st);   /* with the frame's first room piece: same batch, same drawing area */
-    hw_add(v, 3, semi_on && st->semi == 2, a.dm, st->dx1, st->dy1, st->dx2, st->dy2);
+    int cx1 = st->dx2;
+    if (GAME_SQ_CLIP) {   /* Stretch 2D off, whole frame squeezed: what reaches past the picture's own right edge stays hidden */
+        extern int gpu_world_frame;
+        int64_t ws_hud_num(void), ws_hud_den(void);
+        const int aw = st->dx2 - st->dx1 + 1;
+        if (sq_on && !gpu_world_frame) cx1 -= (int)((aw - (int64_t)aw * ws_hud_den() / ws_hud_num()) / 2);
+    }
+    hw_add(v, 3, semi_on && st->semi == 2, a.dm, st->dx1, st->dy1, cx1, st->dy2);
     if (textured) hw_tex_read(tpx, tpy, depth, clutx, cluty);
 }
 

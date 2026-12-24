@@ -38,9 +38,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "tools")
 RUNTIME = os.path.join(HERE, "runtime")
 sys.path.insert(0, TOOLS)
+import games  # noqa: E402
 import regions  # noqa: E402
 # platform layers: each build compiles exactly one (both define main)
 HOST_FILES = {"win32": ["host_win32.c", "pad_dualsense.c"], "sdl": ["host_sdl.c"]}
+# Search for Reptar's own native code in runtime/ (its hooks, levels, mods with its tables): not built for another
+# game (tools/games.py), which brings its own folder (recomp/<id>/, e.g. studio/) instead.
+REPTAR_ONLY = {"hooks.c", "mods.c", "eggrival.c", "hubrooms.c", "icecream.c", "posefile.c", "ltbl_oven.c", "garage.c",
+               "crbath.c", "seasonal.c"}
 
 
 FPS_INI = """; Frames per second during gameplay (menus and cutscenes keep their own rate).
@@ -305,7 +310,7 @@ def build_shaders(dxc, out_dir, fmt="spv"):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("disc")
-    ap.add_argument("--out", default=os.path.join(os.path.dirname(HERE), "build"))
+    ap.add_argument("--out", default=None, help="build folder (default: build/ for Reptar, build_studio/ for Studio Tour)")
     ap.add_argument("--cc", default="clang")
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--host", choices=sorted(HOST_FILES), default="win32")
@@ -341,7 +346,17 @@ def main():
     if a.no_d3d11 and a.host != "sdl":
         sys.exit("--no-d3d11 needs --host sdl (host_win32.c presents with D3D11 / GDI)")
     disc = os.path.abspath(a.disc)
-    out = os.path.abspath(a.out)
+    game = games.of_disc(disc)   # Search for Reptar unless the disc boots another game's program (tools/games.py)
+    out = os.path.abspath(a.out or os.path.join(os.path.dirname(HERE), game.out))
+    reptar = game is games.REPTAR
+    if not reptar and (a.target != "native" or a.host != "win32"):
+        sys.exit(f"{game.name} builds for Windows (--host win32) only so far")
+    try:   # one folder holds one game's build: never mix them (the extract, the ini and the saves would be the other's)
+        had = games.by_id(json.load(open(os.path.join(out, "extract", "disc.json"))).get("game", "reptar"))
+    except (OSError, ValueError):
+        had = game
+    if had is not game:
+        sys.exit(f"{out} holds a {had.name} build; build {game.name} into another folder (--out)")
     ext, gen, obj = (os.path.join(out, d) for d in ("extract", "gen", "obj"))
     py = sys.executable
 
@@ -352,7 +367,7 @@ def main():
     if os.path.isdir(gen):
         shutil.rmtree(gen)
     run([py, "-I", os.path.join(TOOLS, "recomp.py"), ext, gen])
-    runtime = RUNTIME if region.usa else regional_runtime(region, os.path.join(gen, "runtime"))
+    runtime = RUNTIME if not reptar or region.usa else regional_runtime(region, os.path.join(gen, "runtime"))
 
     if android:
         ndk = find_ndk(a.ndk)
@@ -367,7 +382,11 @@ def main():
         cc = find_cc(a.cc)
     os.makedirs(obj, exist_ok=True)
     opt = ["-O0", "-g"] if a.debug else ["-O2"]
-    common = ["-std=c11", "-I", runtime, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt + region.defines()
+    common = ["-std=c11", "-I", runtime, "-I", gen, "-w", "-fwrapv", "-fno-strict-aliasing"] + opt
+    if reptar:
+        common += region.defines()
+    else:   # runtime/game.h takes this game's values from recomp/<id>/<id>_game.h
+        common += [f"-DGAME_{game.id.upper()}", f'-DREGION_BOOT="{game.boots[0]}"', "-I", os.path.join(HERE, game.id)]
     srcs = [os.path.join(gen, f) for f in sorted(os.listdir(gen)) if f.endswith(".c")]
     if android:
         common += [f"--target=aarch64-linux-android{ANDROID_API}", "-fPIC"]
@@ -389,7 +408,12 @@ def main():
         elif not android and not linux:
             print("sdlgpu: no DXIL shaders (Windows SDK dxc + dxil.dll not found): Vulkan only")
     skip = {f for h, fs in HOST_FILES.items() if h != a.host for f in fs} - set(HOST_FILES[a.host])
+    if not reptar:
+        skip |= REPTAR_ONLY
     srcs += [os.path.join(runtime, f) for f in sorted(os.listdir(runtime)) if f.endswith(".c") and f not in skip]
+    if not reptar:
+        gdir = os.path.join(HERE, game.id)
+        srcs += [os.path.join(gdir, f) for f in sorted(os.listdir(gdir)) if f.endswith(".c")]
     # RetroAchievements (runtime/ra.c, casual mode only): rcheevos, RetroAchievements' MIT C library, vendored unmodified
     # in recomp/vendor/rcheevos (see recomp/vendor/README.md). Every target: HTTP via WinHTTP (Windows), the system's
     # libcurl loaded at run time (Linux), HttpURLConnection through JNI (Android). Without the folder ra.c builds as stubs.
@@ -438,7 +462,7 @@ def main():
                 sys.exit(1)
             objs.append(o)
 
-    exe = os.path.join(out, "libmain.so" if android else "rugrats" if linux else "Rugrats.exe")
+    exe = os.path.join(out, "libmain.so" if android else "rugrats" if linux else game.exe)
     libs = ["-L", os.path.join(sdl, "lib"), "-lSDL3"] if sdl else []
     if a.plat == "posix":
         libs += ["-pthread"]
@@ -466,7 +490,7 @@ def main():
         return
     if sdl:
         shutil.copy2(os.path.join(sdl, "bin", "SDL3.dll"), out)
-    ini = os.path.join(out, "rugrats.ini")
+    ini = os.path.join(out, game.file + ".ini")
     if not os.path.exists(ini):
         with open(ini, "w") as f:
             f.write(f"[game]\ndisc={disc}\n\n[video]\n; 1 = 16:9 widescreen, 0 = original 4:3\nwidescreen=1\nscale=3\n"

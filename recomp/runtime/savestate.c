@@ -22,10 +22,11 @@
 #include "hw.h"
 #include "savestate.h"
 #include "plat.h"
+#include "game.h"
 
 #define STATE_MAGIC "RUGRATS-STATE\r\n"  /* 16 bytes with the terminating 0 */
 #define STATE_VERSION 1                   /* bump only for incompatible header changes */
-#define RESUME_PC 0x8001ceb4u
+#define RESUME_PC GAME_RESUME_PC   /* game.h: Reptar 0x8001ceb4 */
 
 /* the guest call chain at the safe point: {function, frame size, ra offset, expected return address} */
 static const struct { uint32_t fn, frame, ra_off, ret; } chain[] = {
@@ -174,7 +175,7 @@ static void all_devices(StateIO *s) {
     host_state(s);    /* tests only: scripted-input clock */
 }
 
-static void slot_path(int slot, char *out, size_t n) { snprintf(out, n, "%s" PLAT_SEP "rugrats_slot%d.state", opt.saves, slot); }
+static void slot_path(int slot, char *out, size_t n) { snprintf(out, n, "%s" PLAT_SEP GAME_FILE "_slot%d.state", opt.saves, slot); }
 
 int state_slot_exists(int slot) {
     char p[1200];
@@ -188,9 +189,66 @@ void state_request(int save, int slot) {
 
 /* ---- save ------------------------------------------------------------- */
 int hw_in_exception(void);
+#ifdef GAME_RESUME_ANY
+/* Another game (game.h GAME_RESUME_ANY): its safe point is reached through many different call chains, so instead of
+   one known chain every return point of a call is a resume point (tools/recomp.py RESUME_ANY): rt_resume_table gives,
+   per return address, the function holding it and that guest routine's frame (size, where ra is saved). A save walks
+   the guest stack through it up to the boot entry (frame 0); a load re-enters each return point in turn: rt_resume_at
+   tells the function to jump to it. */
+typedef struct { uint32_t ret; rt_func fn; int32_t frame, ra_off; } rt_resume_entry;   /* = recomp_table.c */
+extern const rt_resume_entry rt_resume_table[];
+extern const int rt_resume_count;
+uint32_t rt_resume_at;
+static uint32_t chain_seen[8];
+static const rt_resume_entry *resume_find(uint32_t r) {
+    int lo = 0, hi = rt_resume_count - 1;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        if (rt_resume_table[m].ret == r) return &rt_resume_table[m];
+        if (rt_resume_table[m].ret < r) lo = m + 1; else hi = m - 1;
+    }
+    return NULL;
+}
+static void resume_at(uint32_t pc) {
+    const rt_resume_entry *e = pc == RESUME_PC ? NULL : resume_find(pc);
+    if (!e) { rt_dispatch(pc); return; }
+    rt_resume_at = pc;
+    e->fn();
+}
 static const char *chain_check(void) {
     if (hw_in_exception()) return "inside an interrupt";
-    if (cpu.r[31] != 0x8001d0a8u) return "not the frame pacing call";
+    uint32_t r = cpu.r[31], sp = cpu.r[29];
+    for (int d = 0; d < 64; d++) {
+        const rt_resume_entry *e = resume_find(r);
+        if (!e) { rt_logf("state: no resume point at return address %08x (depth %d)\n", r, d); return "unexpected call chain"; }
+        if (d < 8) chain_seen[d] = r;
+        if (!e->frame) return NULL;   /* the boot entry's own code: the bottom of the chain */
+        if ((sp & 0x1FFFFF) + (uint32_t)e->frame > 0x200000) return "stack out of range";
+        r = mem_r32(sp + (uint32_t)e->ra_off);
+        sp += (uint32_t)e->frame;
+    }
+    return "call chain too deep";
+}
+/* debug (RUGRATS_CHAINLOG): the return addresses of the guest call chain now; negative count = walk stopped early */
+int state_chain(uint32_t *out, int max) {
+    uint32_t r = cpu.r[31], sp = cpu.r[29];
+    for (int d = 0; d < max; d++) {
+        out[d] = r;
+        const rt_resume_entry *e = resume_find(r);
+        if (!e) return -(d + 1);
+        if (!e->frame) return d + 1;
+        r = mem_r32(sp + (uint32_t)e->ra_off);
+        sp += (uint32_t)e->frame;
+    }
+    return -max;
+}
+#else
+static const char *chain_check(void) {
+    if (hw_in_exception()) return "inside an interrupt";
+#ifdef GAME_NO_STATES
+    return "not available in this game yet";
+#endif
+    if (cpu.r[31] != GAME_STATE_RA) return "not the frame pacing call";
     uint32_t sp = cpu.r[29];
     for (int i = 0; i < CHAIN_N; i++) {
         if ((sp & 0x1FFFFF) + chain[i].frame > 0x200000) return "stack out of range";
@@ -199,6 +257,7 @@ static const char *chain_check(void) {
     }
     return NULL;
 }
+#endif
 
 static void do_save(int slot) {
     const char *why = chain_check();
@@ -219,7 +278,11 @@ static void do_save(int slot) {
     h.header_size = sizeof h;
     h.game_crc = game_crc();
     h.resume_pc = RESUME_PC;
+#ifdef GAME_RESUME_ANY
+    memcpy(h.chain_ret, chain_seen, sizeof h.chain_ret);
+#else
     for (int i = 0; i < CHAIN_N; i++) h.chain_ret[i] = chain[i].ret;
+#endif
     snprintf(h.build, sizeof h.build, "%s %s", __DATE__, __TIME__);
     put(&s, &h, sizeof h);
     all_devices(&s);
@@ -371,7 +434,7 @@ void state_export_frame(void) {
     if ((f = fopen(p, "wb"))) { fwrite(ram, 1, 0x200000, f); fclose(f); }
     snprintf(p, sizeof p, "%s" PLAT_SEP "regs_f%d.txt", dir, k);
     if ((f = fopen(p, "w"))) {
-        fprintf(f, "%08x\n", 0x8001ceb4u);
+        fprintf(f, "%08x\n", RESUME_PC);
         for (int i = 0; i < 32; i++) fprintf(f, "%08x\n", cpu.r[i]);
         fprintf(f, "%08x\n%08x\n", cpu.hi, cpu.lo);
         for (int i = 0; i < 64; i++) fprintf(f, "%08x\n", gte_read(i));
@@ -407,7 +470,11 @@ void state_boot(void (*start)(void)) {
         if (setjmp(boot_jb)) continue; /* another load while running the resumed chain */
         uint32_t pc = RESUME_PC;
         for (;;) {          /* each function returns to the guest return address: continue there */
+#ifdef GAME_RESUME_ANY
+            resume_at(pc);
+#else
             rt_dispatch(pc);
+#endif
             pc = cpu.r[31];
         }
     }

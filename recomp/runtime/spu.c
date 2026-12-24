@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "hw.h"
+#include "game.h"
 
 static uint8_t sram[0x80000];
 static uint16_t regs[0x200];  /* raw register mirror, index = offset/2 */
@@ -446,7 +447,7 @@ static void mix(int16_t *out, int frames) {
     /* category volumes (F1 Audio page): libsnd's sequencer (music) only allocates voices below its reserved count
        (SsSetReservedVoice(14) at sound init, byte at 0x800EAD8C); the game keys its effects and ambient loops on
        voices it picks itself above that (SsUtKeyOnV, voices 15..23). XA from the CD outside movies = dialogue. */
-    int resv = (int8_t)mem_r8(0x800EAD8Cu);
+    int resv = (int8_t)mem_r8(GAME_SPU_RESERVED);   /* game.h: 0x800EAD8C in Reptar */
     if (resv < 1 || resv > 24) resv = 14;
     const int32_t g_mus = opt.vol_music * 32768 / 100, g_sfx = opt.vol_sfx * 32768 / 100;
     const int32_t g_cd = hooks_movie_active() ? 32768 : opt.vol_voice * 32768 / 100;

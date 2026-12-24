@@ -331,7 +331,7 @@ static int touch_hit(const TouchBtn *b, float x, float y, float grow) {
 }
 
 /* ---- pause menu ---------------------------------------------------------------- */
-/* Opened by the small MENU button at the top centre (touch pad shown), F1, Android back, or a gamepad's Guide / L3+R3.
+/* Opened by the small MENU button at the top centre (touch pad shown), F1, Android back, or a gamepad's L3+R3 (not Guide / PS: Steam's).
    The game is paused while it is open (menu_loop: host_present does not return). Main page: Resume, Save state,
    Load state, the slot, Settings (and Quit on the desktop). Settings has the F1 menu's pages, built from the same
    rows (menu_items.h, shared with host_win32.c): each change applies at once and is written to rugrats.ini
@@ -627,7 +627,7 @@ static const char *menu_hint(void) {
     case MP_BINDS:
         if (bnd_msg) return bnd_msg;
         if (bnd_wait == 1) return "Press a key... (Esc or a tap cancels)";
-        if (bnd_wait == 2) return "Press a controller button... (Guide / L3 / R3 or a tap cancels)";
+        if (bnd_wait == 2) return "Press a controller button... (L3 / R3 or a tap cancels)";
         return "Tap a key or controller cell, then press the new key or button. An action that had it gets the old one.";
     case MP_ACH: {   /* the selected achievement's description, else the totals */
         const RaAch *a;
@@ -1733,12 +1733,12 @@ static void pump(void) {
             SDL_Gamepad *g = SDL_GetGamepadFromID(e.gbutton.which);
             int b = e.gbutton.button;
             if (menu_open && menu_page == MP_BINDS && bnd_wait) {   /* the bindings page waits for a button */
-                if (b == SDL_GAMEPAD_BUTTON_GUIDE || b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) bnd_wait = 0;
+                if (b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) bnd_wait = 0;
                 else if (bnd_wait == 2 && pb_from_sdl(b) >= 0) bind_pad_got(pb_from_sdl(b));
                 break;
             }
-            if (b == SDL_GAMEPAD_BUTTON_GUIDE || ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && g &&
-                SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK))) {
+            if ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && g &&
+                SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) {
                 menu_set_open(!menu_open);
                 break;
             }

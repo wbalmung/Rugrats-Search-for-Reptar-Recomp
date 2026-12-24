@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <string.h>
 #include "hw.h"
+#include "game.h"
 
 static FILE *disc;
 static uint32_t disc_sectors;
@@ -233,6 +234,7 @@ static int virtual_sector(uint32_t lba, uint8_t *out) {
 /* what the game reads: a mod's replacement file (mods.c) or the image */
 int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
     int mods_sector(uint32_t lba, uint8_t *out);
+#ifndef GAME_STUDIO   /* Search for Reptar's own sectors and disc fixes; another game (game.h) has none of them */
     if (lba >= VIRTUAL_LBA + REGION_LBA && virtual_sector(lba - REGION_LBA, out)) {
         if (REGION_LBA) {   /* the game added it to the place in its table: the header must say the sector it asked for */
             const uint32_t a = lba + 150;
@@ -242,14 +244,17 @@ int cd_read_sector_raw(uint32_t lba, uint8_t *out) {
         }
         return 1;
     }
+#endif
     if (mods_sector(lba, out)) return 1;
     if (!disc || lba >= disc_sectors) { memset(out, 0, 2352); return 0; }
     fseek(disc, (long)lba * 2352, SEEK_SET);
     if (fread(out, 1, 2352, disc) != 2352) return 0;
+#ifndef GAME_STUDIO
     bath_ceiling(lba, out);
     db22_start(lba, out);
     ltbl_golf(lba, out);
     if (lba == disc_lba(128017u)) { void eggrival_brief(uint8_t *d); eggrival_brief(out + 24); }   /* HINT26.TXT, Egg Hunt's briefing */
+#endif
     return 1;
 }
 
@@ -287,7 +292,7 @@ void cd_init(const char *path) {
 #ifndef RT_OVERLAYS
     if (!boot_file_there())
         rt_fatal_code(RT_EXIT_DISC_OPEN, "this game was built from the %s disc, and %s is another one: build it again "
-                      "from this disc, or set disc= in rugrats.ini to the right one", REGION_BOOT, path);
+                      "from this disc, or set disc= in " GAME_FILE ".ini to the right one", REGION_BOOT, path);
 #endif
 }
 

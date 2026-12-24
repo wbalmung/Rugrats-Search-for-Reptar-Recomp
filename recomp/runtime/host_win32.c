@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "hw.h"
+#include "game.h"
 #include "present_d3d11.h"
 #include "gpu_d3d11.h"
 #include "savestate.h"
@@ -180,15 +181,15 @@ void host_audio_push(const int16_t *lr, int frames) {
 }
 
 /* ---- input ---------------------------------------------------------- */
-#define XIN_GUIDE 0x0400 /* unused XInput bit, carries the PS button (menu controller code) */
-#define XIN_TOGGLE (XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB | XIN_GUIDE) /* opens / closes the menu */
+/* opens / closes the menu. Not the PS / Xbox button: Steam's Big Picture uses it for its own overlay. */
+#define XIN_TOGGLE (XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB)
 typedef DWORD(WINAPI *XInputGetState_t)(DWORD, XINPUT_STATE *);
 static XInputGetState_t xget;
 
 /* Control bindings (F1 > Game/Input > Control Bindings...). Each PS1 button (action) has one keyboard key and
    one controller button. Controller buttons are "physical" PB_* inputs shared by XInput pads and Sony pads over
-   HID (A = Cross, ...); the left stick always counts as the d-pad. L3 / R3 / PS stay reserved for the menu and the
-   right stick for the camera. Saved in [bindings]: key_<action> = Windows VK code, pad_<action> = PB name. */
+   HID (A = Cross, ...); the left stick always counts as the d-pad. L3 / R3 stay reserved for the menu, the PS
+   button for Steam and the right stick for the camera. Saved in [bindings]: key_<action> = Windows VK code, pad_<action> = PB name. */
 enum { PB_CROSS, PB_CIRCLE, PB_SQUARE, PB_TRIANGLE, PB_L1, PB_R1, PB_L2, PB_R2, PB_SELECT, PB_START,
        PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_N };
 static const char *const pb_names[PB_N] = { "A / Cross", "B / Circle", "X / Square", "Y / Triangle", "LB / L1",
@@ -391,7 +392,7 @@ static void update_title(void) {
     if (present_fps > 0 && present_fps < opt.fps) snprintf(lim, sizeof lim, " (PC limit: %d)", present_fps);
     char md[32] = "";
     if (mods_active()) snprintf(md, sizeof md, " - %d mod%s", mods_active(), mods_active() == 1 ? "" : "s");
-    snprintf(title, sizeof title, "Rugrats: Search for Reptar (native) - %d fps%s%s%s", opt.fps, lim, md,
+    snprintf(title, sizeof title, GAME_TITLE " (native) - %d fps%s%s%s", opt.fps, lim, md,
              menu_open ? " - paused (F1)" : "");
     SetWindowTextA(wnd, title);
 }
@@ -579,7 +580,7 @@ void host_init(void) {
     wc.lpfnWndProc = wndproc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.lpszClassName = "RugratsNative";
+    wc.lpszClassName = GAME_WNDCLASS;
     wc.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1));
     RegisterClass(&wc);
     int cw, ch;
@@ -591,7 +592,7 @@ void host_init(void) {
         const char *e = getenv("RUGRATS_WINPOS");
         if (e && sscanf(e, "%d,%d", &wx, &wy) != 2) wx = wy = CW_USEDEFAULT;
     }
-    wnd = CreateWindow("RugratsNative", "Rugrats: Search for Reptar (native)",
+    wnd = CreateWindow(GAME_WNDCLASS, GAME_TITLE " (native)",
                        WS_OVERLAPPEDWINDOW | (run_hidden() ? 0 : WS_VISIBLE),
                        wx, wy, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
     HMODULE xi = LoadLibraryA("xinput1_4.dll");
@@ -1872,7 +1873,7 @@ static void ach_draw(HDC dc, int cw, int ch) {
 }
 
 /* Control Bindings (Game/Input page row): one row per PS1 button with a Keyboard and a Controller cell, then
-   "Reset to defaults". Enter / A / click on a cell waits for the new key or button; Esc (or L3 / R3 / PS) cancels.
+   "Reset to defaults". Enter / A / click on a cell waits for the new key or button; Esc (or L3 / R3) cancels.
    Written to the ini when the page closes. */
 #define BND_ROWS (BA_N + 1)                  /* actions + reset */
 static int bnd_open, bnd_sel, bnd_col, bnd_dirty;
@@ -1915,7 +1916,7 @@ static void bnd_pad(WORD down) {
     uint32_t p = pad_phys(0), pd = p & ~bnd_pad_prev;
     bnd_pad_prev = p;
     if (bnd_wait) {
-        if (down & XIN_TOGGLE) { bnd_wait = 0; return; }   /* L3 / R3 / PS cancel */
+        if (down & XIN_TOGGLE) { bnd_wait = 0; return; }   /* L3 / R3 cancel */
         if (bnd_wait == 2 && pd) {
             int pb = 0;
             while (!(pd & (1u << pb))) pb++;
@@ -1992,7 +1993,7 @@ static void bnd_draw(HDC dc, int cw, int ch) {
     if (bnd_msg) h = bnd_msg;
     else if (bnd_wait == 1) snprintf(hint, sizeof hint, "Press the keyboard key for %s. Esc cancels.", bind_def[bnd_sel].name);
     else if (bnd_wait == 2)
-        snprintf(hint, sizeof hint, "Press the controller button for %s. L3, R3, PS or Esc cancels.", bind_def[bnd_sel].name);
+        snprintf(hint, sizeof hint, "Press the controller button for %s. L3, R3 or Esc cancels.", bind_def[bnd_sel].name);
     else if (bnd_sel == BA_N) h = "Put every key and button back to the original layout.";
     else h = "Enter / A: change the selected key or button. Taking one that is already used swaps the two.";
     fill(dc, x0 + pad, cy0, x0 + pw - pad, cy1, UI_FIELD);
@@ -2295,7 +2296,6 @@ static WORD xin_buttons(void) {
     if (d & DS_R1) w |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
     if (d & DS_L3) w |= XINPUT_GAMEPAD_LEFT_THUMB;
     if (d & DS_R3) w |= XINPUT_GAMEPAD_RIGHT_THUMB;
-    if (d & DS_PS) w |= XIN_GUIDE;
     return w;
 }
 static WORD xin_prev_game;
@@ -2926,7 +2926,7 @@ static void load_config(void) {
     char dir[1024];
     const char *ini = ini_path;
     exe_dir(dir, sizeof dir);
-    snprintf(ini_path, sizeof ini_path, "%s\\rugrats.ini", dir);
+    snprintf(ini_path, sizeof ini_path, "%s\\" GAME_FILE ".ini", dir);
     ini_open(ini);
     config_load();   /* host_common.c */
     show_fps = GetPrivateProfileIntA("video", "fps_counter", 0, ini) != 0;
@@ -3001,7 +3001,7 @@ int main(int argc, char **argv) {
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
     if (!opt.disc[0]) {
         if (!getenv("RECOMPLAUNCHER"))   /* RecompLauncher shows its own message for the exit code */
-            MessageBoxA(NULL, "Set disc= in rugrats.ini to your Rugrats .bin file.", "Rugrats", MB_ICONERROR);
+            MessageBoxA(NULL, "Set disc= in " GAME_FILE ".ini to your " GAME_SHORT " .bin file.", GAME_SHORT, MB_ICONERROR);
         return RT_EXIT_NO_DISC;
     }
     host_init();

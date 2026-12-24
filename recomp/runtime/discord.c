@@ -10,10 +10,11 @@
 #include <string.h>
 #include <time.h>
 #include "hw.h"
+#include "game.h"
 
 extern int hooks_level;
 
-#define GAME_NAME "Rugrats: Search for Reptar"
+#define GAME_NAME GAME_TITLE   /* game.h */
 
 static const char *const lv_names[] = {
     "Menus", "Pickles' Home", "Grandpa's Teeth", "Incident on Aisle 7", "7 Voyages of Cynthia",
@@ -134,7 +135,7 @@ static DWORD WINAPI discord_thread(void *arg) {
 }
 
 /* The project's own Discord application ("Rugrats: Search for Reptar"); [discord] client_id overrides it. */
-#define DISCORD_DEFAULT_ID "1570819608427110562"
+#define DISCORD_DEFAULT_ID GAME_DISCORD_ID   /* game.h */
 
 void discord_start(void) {
     const char *e = getenv("RUGRATS_DISCORD_ID");

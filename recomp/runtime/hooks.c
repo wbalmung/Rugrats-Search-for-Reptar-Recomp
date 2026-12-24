@@ -987,6 +987,24 @@ static int32_t div_trunc(int32_t a, int32_t b) {
     if (a == INT32_MIN && b == -1) return INT32_MIN;
     return a / b;
 }
+/* Exact edge test (2026-12-23, user: Let There Be Light kitchen, a long counter blinks in at the right screen edge as
+   the camera turns). The game's test scales the radius at the depth of the object's CENTRE. A big object near the
+   camera reaches closer than that, and what is closer lands further across the screen: the counter (radius 3417,
+   centre z 3976) was culled while its near end was still well inside the picture. So before an object is dropped, its
+   sphere is measured against the planes through the eye and the rect's edges (true distance). That only ever keeps more
+   than the game's test (r * sqrt(k^2 + e^2) >= r * k), never less. The camera-space x axis is stretched by screen
+   width / 320, y by height / 240 (as the radius is above). Part of widecull; RUGRATS_EDGECULL=0 = the game's test. */
+static int sphere_outside(double x, double y, double z, double r, double h, double rx0, double ry0, double rw, double rh) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_EDGECULL"); on = e ? atoi(e) != 0 : 1; }
+    if (!on) return 1;
+    const double ax = (int16_t)mem_r16(0x800C4A04u) / 320.0, ay = (int16_t)mem_r16(0x800C4A06u) / 240.0;
+    if (ax <= 0 || ay <= 0) return 1;
+    const double kx = h * ax * (opt.widescreen ? gte_ws_x(4096) / 4096.0 : 1.0), ky = h * ay;
+    const double px = x / ax * kx, py = y / ay * ky, x1 = rx0 + rw, y1 = ry0 + rh;
+    return px - x1 * z > r * sqrt(kx * kx + x1 * x1) || rx0 * z - px > r * sqrt(kx * kx + rx0 * rx0) ||
+           py - y1 * z > r * sqrt(ky * ky + y1 * y1) || ry0 * z - py > r * sqrt(ky * ky + ry0 * ry0);
+}
 static uint32_t occl_still_obj;   /* object being drawn when it is a still prop, else 0 (dcls_run) */
 int rt_hook_80031834(void) {
     int32_t z = (int32_t)gte_read(39), x = (int32_t)gte_read(37), y = (int32_t)gte_read(38);
@@ -1017,6 +1035,9 @@ int rt_hook_80031834(void) {
     }
     int32_t rx0 = (int16_t)mem_r16(rect), ry0 = (int16_t)mem_r16(rect + 2);
     int32_t rw = (int16_t)mem_r16(rect + 4), rh = (int16_t)mem_r16(rect + 6);
+    int out = sx < rx0 - rx || rx0 + rw + rx < sx || sy < ry0 - ry || ry0 + rh + ry < sy;
+    if (out && opt.widecull && !(cpu.r[31] == 0x80031c9cu && cutscene_prop(cpu.r[16])))
+        out = sphere_outside(x, y, z, r, h, rx0, ry0, rw, rh);
     {   /* debug: RUGRATS_OBJCULLLOG=1 logs objects whose pass/cull differs between the 16:9 and the 4:3 test */
         static int lg = -1;
         if (lg < 0) lg = getenv("RUGRATS_OBJCULLLOG") != NULL;
@@ -1032,13 +1053,11 @@ int rt_hook_80031834(void) {
         static int all = -1;   /* debug: RUGRATS_OBJCULLALL=1 logs every test (obj, centre, radius, rect, result) */
         if (all < 0) all = getenv("RUGRATS_OBJCULLALL") != NULL;
         if (all) {
-            const int pass = !(sx < rx0 - rx || rx0 + rw + rx < sx) && !(sy < ry0 - ry || ry0 + rh + ry < sy);
             rt_logf("f%u objall ra %08x s0 %08x r %d z %d sx %d rx %d sy %d ry %d rect %d,%d %dx%d -> %d\n", present_count,
-                    cpu.r[31], cpu.r[16], r, z, sx, rx, sy, ry, rx0, ry0, rw, rh, pass);
+                    cpu.r[31], cpu.r[16], r, z, sx, rx, sy, ry, rx0, ry0, rw, rh, !out);
         }
     }
-    if (sx < rx0 - rx || rx0 + rw + rx < sx) return 1;
-    if (sy < ry0 - ry || ry0 + rh + ry < sy) return 1;
+    if (out) return 1;
     cpu.r[2] = 1;
     /* Occlusion (2026-11-16, see occl_box): world objects of the object draw (ra 80031c9c, s0 = object) in the gap
        levels get an occlusion query too: a screen square around the sphere at its nearest depth (z - r). Hidden
@@ -4025,6 +4044,7 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame();
                        void hooks_sky_rooms_log(void); hooks_sky_rooms_log();
                        void hooks_garage_sky(void); hooks_garage_sky();
+                       void hooks_ltbl_walltile(void); hooks_ltbl_walltile();
                        void hooks_ltbl_doghouse(void); hooks_ltbl_doghouse(); void hooks_flowers(void); hooks_flowers(); }   /* "Let There Be Light" Fixes (furniture) */
     if (lbl_inside || !opt.fixed_timestep) return 0;
     lbl_inside = 1;
@@ -8471,16 +8491,17 @@ static int port_want(uint32_t room) {
      stairwell upstairs, 573 / 129 the hall). Every other bulb is dim, swapped every 50 vblanks.
    - Garlands: around the doorways (the 1024-deep passages between rooms), on the faces no open door leans against (that
      is the hall's side of most), and around the kitchen's two arches (objects 205 / 416).
-   - Mistletoe: under the middle of the wide opening between the front room and the living room (room 29). */
-#define DECOR_RAM  0x807D8000u       /* 0x100 per object, from + 0x2000 the models, 0x2000 each (up to 0x807EE000). Free:
+   - Mistletoe: under the middle of the wide opening between the front room and the living room (room 29).
+   - Fire: logs, flames and a glow in the living room's fireplace (815), eight poses, 7 vblanks each. */
+#define DECOR_RAM  0x807D8000u       /* 0x100 per object, from + 0x2000 the models, 0x2000 each (up to 0x807F0000). Free:
                                         mods.c glyphs end at 0x8079CA80, 0x807F0000 up is taken */
 #define DECOR_MAX  0x1ff0u
 #define DECOR_N    ((int)(sizeof decor / sizeof decor[0]))
 uint8_t *seasonal_model(int which, uint32_t *len);
 int seasonal_on(void);
-static const uint8_t decor_model[] = { 2, 3, 4, 5, 6, 7, 16, 17, 18, 19 };        /* seasonal_model's number per slot */
+static const uint8_t decor_model[] = { 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20 };    /* seasonal_model's number per slot */
 #define DECOR_M ((int)sizeof decor_model)
-enum { DM_WREATH, DM_STOCK, DM_LIGHT, DM_DOOR = 6, DM_WIDE, DM_ARCH, DM_MISTLE };
+enum { DM_WREATH, DM_STOCK, DM_LIGHT, DM_DOOR = 6, DM_WIDE, DM_ARCH, DM_MISTLE, DM_FIRE };
 enum { FACE_PZ, FACE_PX, FACE_NZ, FACE_NX };                                      /* where the model's front (+z) points */
 #define R_FRONT { 13312, -10240, 28672, -1024 }
 #define R_LIVE1 {     0, -10240, 12288, -2048 }
@@ -8520,6 +8541,7 @@ static const struct { uint8_t m, face; int32_t box[4], pos[3]; double near; } de
     { DM_ARCH,   FACE_PZ, { 27648, 5120, 31744, 6144 }, { 29706, -3085, 5130 }, 100 },
     { DM_ARCH,   FACE_NX, { 21504, 6144, 32768, 20480 }, { 32764, -3085, 17404 }, 100 },
     { DM_ARCH,   FACE_PX, R_KITCH, { 33816, -3085, 17404 }, 100 },
+    { DM_FIRE,   FACE_PX, R_LIVE2, { 700, 1005, 9728 }, 200 },
 };
 #define DECOR_MESH(m) (DECOR_RAM + 0x2000u + (uint32_t)(m) * 0x2000u)
 #define DECOR_OBJ(k) (DECOR_RAM + (uint32_t)(k) * 0x100u)
@@ -8552,9 +8574,9 @@ static void decor_place(int k, uint32_t cam) {
     else { mem_w16(o + 0x08, f == FACE_PX ? neg : one); mem_w16(o + 0x10, f == FACE_PX ? one : neg); }
 }
 static int decor_want(int k, uint32_t room) {
-    static struct { uint8_t *rec; uint32_t len, sum; int state; } md[sizeof decor_model][2];   /* state 0 = not built yet, 1 = built, -1 = failed */
+    static struct { uint8_t *rec; uint32_t len, sum; int state; } md[sizeof decor_model][8];   /* state 0 = not built yet, 1 = built, -1 = failed */
     if (!decor_room(k, room)) return 0;
-    const int s = decor[k].m, ph = s >= DM_LIGHT && s < DM_LIGHT + 4 && hooks_frame() / 50 % 2;
+    const int s = decor[k].m, ph = s == DM_FIRE ? (int)(hooks_frame() / 7 % 8) : s >= DM_LIGHT && s < DM_LIGHT + 4 && hooks_frame() / 50 % 2;
     const uint32_t obj = DECOR_OBJ(k), mesh = DECOR_MESH(s);
     if (md[s][ph].state < 0) return 0;
     if (!md[s][ph].state) {
@@ -8693,6 +8715,56 @@ void hooks_garage_sky(void) {
     const int want = env >= 0 ? env : opt.light_fixes;
     const uint32_t f = mem_r32(r + 0xc), nf = want ? (f | 0x10u) : (f & ~0x10u);
     if (nf != f) mem_w32(r + 0xc, nf);
+}
+
+/* ---- Hall wall tile beside the kitchen arch in Let There Be Light (part of opt.light_fixes, 2026-12-23, user) -----
+   One 1024 x 1024 tile of the hall's wall (room 27, world x 30720..31744, y -4096..-3072, z 3072), right of the kitchen
+   doorway's arch, has the wrong texture number on the disc: 0x318 (blue-violet, page 0x10, CLUT 4bdd; no other tile of
+   the level uses it). It looked like a square hole in the wall. The hub's tile there is 0x2f (CLUT 561d), whose night
+   twin with the same coordinates is db 12's 0x37 (CLUT 4d1d, what the tiles around it use). Room mesh in RAM: room
+   +0x40 -> list {next, prev, chunk}; chunk +4 box, +0x14 vertex count, +0x18 face offset, +0x1c vertices (12 bytes: x y z
+   pad colour); face groups {u16 type 0x61 quad / 0x60 triangle, u16 count}, faces {4 corner bytes, u16 texture, u16}.
+   The tile is found by its number and corners. Stateless: put back while the option is off. RUGRATS_WALLTILE=0/1. */
+void hooks_ltbl_walltile(void) {
+    static int env = -2;
+    static uint32_t face, corners;
+    if (env == -2) { const char *e = getenv("RUGRATS_WALLTILE"); env = e ? atoi(e) != 0 : -1; }
+    if ((int)mem_r32(0x800C5678u) != 12) { face = 0; return; }
+    const uint32_t tbl = mem_r32(0x800C4A8Cu); const int n = (int)mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || n <= 27 || n > 128) return;
+    const uint16_t want = (env >= 0 ? env : opt.light_fixes) ? 0x37 : 0x318;
+    if (!face || mem_r32(face) != corners || (mem_r16(face + 4) != 0x37 && mem_r16(face + 4) != 0x318)) {
+        face = 0;
+        const uint32_t r = tbl + 27u * 0x70u;
+        if (mem_r32(r) != 23040u || (int32_t)mem_r32(r + 4) != -1536 || mem_r32(r + 8) != 2048u) return;
+        uint32_t p = mem_r32(r + 0x40);
+        for (int k = 0; k < 64 && !face && (p >> 24) == 0x80u && !(p & 3); k++, p = mem_r32(p)) {
+            const uint32_t c = mem_r32(p + 8);
+            if ((c >> 24) != 0x80u || (c & 3)) continue;
+            const uint32_t nv = mem_r32(c + 0x14), fo = mem_r32(c + 0x18);
+            if (nv > 256 || fo > 0x4000 || (fo & 3)) continue;
+            uint32_t a = c + fo;
+            for (int g = 0; g < 8 && !face; g++) {
+                const uint32_t hd = mem_r32(a), cnt = hd >> 16;
+                a += 4;
+                if ((hd & 0xffff) != 0x61 && (hd & 0xffff) != 0x60) break;
+                for (uint32_t i = 0; i < cnt && !face; i++, a += 8) {
+                    const uint16_t t = mem_r16(a + 4);
+                    if ((hd & 0xffff) != 0x61 || (t != 0x318 && t != 0x37)) continue;
+                    unsigned seen = 0;                   /* which of the tile's four corners the face has */
+                    for (uint32_t q = 0; q < 4; q++) {
+                        const uint32_t ix = mem_r8(a + q), v = c + 0x1c + 12 * ix;
+                        const int vx = (int16_t)mem_r16(v), vy = (int16_t)mem_r16(v + 2), vz = (int16_t)mem_r16(v + 4);
+                        if (ix < nv && vz == 1024 && (vx == 7680 || vx == 8704) && (vy == -2560 || vy == -1536))
+                            seen |= 1u << ((vx == 8704) + 2 * (vy == -1536));
+                    }
+                    if (seen == 15) { face = a; corners = mem_r32(a); }
+                }
+            }
+        }
+        if (!face) return;
+    }
+    if (mem_r16(face + 4) != want) mem_w16(face + 4, want);
 }
 
 /* ---- Flower Height (part of Minor Fixes, 2026-12-05, user: the LTBL backyard flowers float above the ground) -------

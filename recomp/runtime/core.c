@@ -1,6 +1,7 @@
 /* Boot, dispatch of indirect calls, syscalls. */
 #include <stdlib.h>
 #include "hw.h"
+#include "game.h"
 
 Options opt = { .widescreen = 1, .scale = 3, .fps_unlock = 0, .vsync = 1, .fps = 60, .overclock = 1,
                 .fixed_timestep = 1, .volume = 100 };
@@ -50,10 +51,10 @@ void rt_syscall(uint32_t pc) {
 
 void rt_break(uint32_t pc) {
     rt_logf("break at %08x (a0=%08x)\n", pc, cpu.r[4]);
-    if (pc == 0x80021948u) { /* the game's MemAlloc failure: its message is in 0x800C4E78 */
+    if (pc == GAME_MEMALLOC_BREAK) { /* the game's MemAlloc failure: its message is in GAME_MEMALLOC_MSG (game.h) */
         char m[160];
         int i = 0;
-        for (; i < (int)sizeof m - 1; i++) { m[i] = (char)mem_r8(0x800C4E78u + (uint32_t)i); if (!m[i]) break; }
+        for (; i < (int)sizeof m - 1; i++) { m[i] = (char)mem_r8(GAME_MEMALLOC_MSG + (uint32_t)i); if (!m[i]) break; }
         m[i] = 0;
         rt_logf("game message: %s(MemAlloc called from %08x, file id %u)\n", m, mem_r32(cpu.r[29] + 0x24u),
                 mem_r32(cpu.r[29] + 0x1cu));

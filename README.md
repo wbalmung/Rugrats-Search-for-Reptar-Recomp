@@ -69,7 +69,7 @@ folder. Quick saves only load in the game of the disc they were made with. Windo
 ## Install and play (launcher)
 
 The launcher is called **Babygames: Rugrats Recomps**. The games are listed on the left: *Search for Reptar* is this one,
-*Studio Tour* is only a "Coming soon!" page for now. A game's page has three tabs: **Play**, **Settings** and **Mods**.
+*Studio Tour* has a page of its own, and *Totally Angelica* and *Rugrats in Paris* are only "Coming soon!" pages for now. A game's page has three tabs: **Play**, **Settings** and **Mods**.
 
 From the release zip: extract the whole zip into a folder, then double-click **`RugratsLauncher.exe`**
 (`Launcher.bat` does the same). Windows may warn that the app is from an unknown publisher (it is not code-signed):

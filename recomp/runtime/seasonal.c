@@ -34,7 +34,9 @@
    swaps them, so they twinkle).
 
    Garlands around the doorways and a mistletoe in the opening between the front room and the living room (2026-12-24,
-   user): the same way; three garland shapes (doorway, wide opening, kitchen arch), each used on several doorways. */
+   user): the same way; three garland shapes (doorway, wide opening, kitchen arch), each used on several doorways.
+
+   A fire in the living room's fireplace (2026-12-24, user): the same way, eight poses shown in a loop. */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -460,16 +462,88 @@ static void build_mistletoe(Mdl *m) {
     octa(m, 0, Y, 0, 46, red);
 }
 
+/* Fire in the living room's fireplace (object 815: the firebox is 1327 wide, 1290 high, 994 deep). Origin = the middle of
+   its floor, front toward +z. pose 0..7 = one turn of the flicker (hooks.c shows them in a loop). The grey box is lined
+   with warm panels, brighter toward the fire; flames are three layers, red to yellow, each tongue ridged toward the front. */
+static void fire_tongue(Mdl *m, double x, double z, double w, double h, double sway, const uint8_t rgb[3]) {
+    const double Y = -180;
+    uint8_t dk[3];
+    for (int c = 0; c < 3; c++) dk[c] = (uint8_t)(rgb[c] * 0.86);
+    const int c0 = vtx(m, x, Y + 40, z + w * 0.22), c1 = vtx(m, x + sway * 0.15, Y - h * 0.32, z + w * 0.30), c2 = vtx(m, x + sway * 0.5, Y - h * 0.68, z + w * 0.14);
+    const int tip = vtx(m, x + sway, Y - h, z);
+    for (int s = -1; s <= 1; s += 2) {
+        const double in[3] = { x, Y - h * 0.4, z - 1000 };
+        const int b = vtx(m, x + s * w * 0.34, Y + 40, z), e = vtx(m, x + s * w * 0.50 + sway * 0.15, Y - h * 0.28, z);
+        const int u = vtx(m, x + s * w * 0.24 + sway * 0.5, Y - h * 0.66, z);
+        const uint8_t *g = s < 0 ? dk : rgb;
+        quad(m, b, e, c1, c0, in, g, 0, 1); quad(m, e, u, c2, c1, in, g, 0, 1); tri(m, u, tip, c2, in, g, 0, 1);
+    }
+}
+static void fire_log(Mdl *m, double x0, double y0, double z0, double x1, double y1, double z1, double r) {
+    static const uint8_t bark[2][3] = { { 120, 66, 34 }, { 92, 48, 26 } }, cut[3] = { 214, 160, 96 };
+    const double l = hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / l, nz = (x1 - x0) / l, o[3] = { (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2 };
+    int a[6], b[6];
+    for (int k = 0; k < 6; k++) {
+        const double c = r * cos(k * M_PI / 3), s = r * sin(k * M_PI / 3);
+        a[k] = vtx(m, x0 + nx * c, y0 + s, z0 + nz * c); b[k] = vtx(m, x1 + nx * c, y1 + s, z1 + nz * c);
+    }
+    for (int k = 0; k < 6; k++) quad(m, a[k], a[(k + 1) % 6], b[(k + 1) % 6], b[k], o, bark[k & 1], 0, 0);
+    quad(m, a[0], a[1], a[2], a[3], o, cut, 0, 0); quad(m, a[0], a[3], a[4], a[5], o, cut, 0, 0);
+    quad(m, b[0], b[1], b[2], b[3], o, cut, 0, 0); quad(m, b[0], b[3], b[4], b[5], o, cut, 0, 0);
+}
+static void build_fire(Mdl *m, int pose) {
+    const double t = pose * 2 * M_PI / 8, g = 0.90 + 0.07 * sin(t) + 0.05 * sin(2 * t + 1);
+    static const uint8_t wall[5][3] = { { 150, 62, 26 }, { 204, 96, 34 }, { 126, 54, 28 }, { 88, 44, 34 }, { 70, 38, 34 } };
+    uint8_t c[5][3];
+    for (int k = 0; k < 5; k++) for (int j = 0; j < 3; j++) c[k][j] = (uint8_t)(wall[k][j] * g);
+    const double W = 618, H = -1244, F = -100, B = -408, M = 40, E = 524;   /* 45 inside the box: closer, its own walls show through */
+    int v[3][4];                                            /* back, middle, front: left / right at the floor, right / left at the top */
+    for (int k = 0; k < 3; k++) {
+        const double z = k == 0 ? B : k == 1 ? M : E;
+        v[k][0] = vtx(m, -W, F, z); v[k][1] = vtx(m, W, F, z); v[k][2] = vtx(m, W, H, z); v[k][3] = vtx(m, -W, H, z);
+    }
+    { const double o[3] = { 0, -640, -5000 }; quad(m, v[0][0], v[0][1], v[0][2], v[0][3], o, c[0], 0, 1); }
+    { const double o[3] = { 0, 5000, 0 }; quad(m, v[0][0], v[0][1], v[2][1], v[2][0], o, c[0], 0, 1); }   /* floor: one piece, as the box's (CPU renderer's order), raised: a hearth slab */
+    {
+        const double o[3] = { 0, -50, -5000 };
+        const int a = vtx(m, -W, -4, E), b = vtx(m, W, -4, E);
+        quad(m, v[2][0], v[2][1], b, a, o, c[3], 0, 1);
+    }
+    for (int k = 0; k < 2; k++) for (int j = 1; j < 4; j++) {
+        const double o[3] = { j == 1 ? 5000 : j == 3 ? -5000 : 0, j == 2 ? -6000 : -640, 0 };
+        quad(m, v[k][j], v[k][(j + 1) % 4], v[k + 1][(j + 1) % 4], v[k + 1][j], o, c[j == 2 ? 3 + k : 2 + k], 0, 1);
+    }
+    {                                                       /* glow on the back wall */
+        const double o[3] = { 0, -500, -5000 }, s = 0.94 + 0.06 * sin(t + 2);
+        int e[8];
+        for (int k = 0; k < 8; k++) e[k] = vtx(m, 520 * s * cos((k + 0.5) * M_PI / 4), -520 - 480 * s * sin((k + 0.5) * M_PI / 4), B + 40);
+        for (int k = 1; k < 6; k += 2) quad(m, e[0], e[k], e[k + 1], e[k + 2], o, c[1], 0, 1);
+    }
+    fire_log(m, -430, -185, -40, 400, -185, -80, 88);
+    fire_log(m, -400, -185, 190, 440, -185, 210, 88);
+    fire_log(m, -300, -315, 210, 270, -325, -70, 76);
+    /* flames: x, width, height, depth, where in the turn; the back layer first */
+    static const uint8_t col[3][3] = { { 226, 62, 20 }, { 255, 138, 24 }, { 255, 226, 92 } };
+    static const struct { int16_t x, w, h, z; uint8_t c, ph; } fl[] = {
+        { -330, 300, 560, -190, 0, 0 }, { -130, 360, 860, -200, 0, 3 }, { 110, 380, 960, -190, 0, 6 }, { 330, 300, 620, -200, 0, 1 },
+        { -230, 270, 500,  -20, 1, 5 }, {   10, 320, 700,  -10, 1, 2 }, { 240, 270, 520,  -20, 1, 7 },
+        { -120, 180, 330,  110, 2, 4 }, {   70, 210, 430,  120, 2, 0 }, { 220, 150, 260, 110, 2, 6 } };
+    for (int k = 0; k < (int)(sizeof fl / sizeof fl[0]); k++) {
+        const double a = t + fl[k].ph * M_PI / 4;
+        fire_tongue(m, fl[k].x, fl[k].z, fl[k].w * (1 + 0.06 * sin(2 * a)), fl[k].h * 0.95 * (1 + 0.13 * sin(a) + 0.06 * sin(2 * a + 1)), fl[k].w * (0.30 * sin(a + 1.5) + 0.10 * sin(2 * a)), col[fl[k].c]);
+    }
+}
+
 static void w16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 /* which: 0 = tree, 1 = presents, 2 = front door wreath, 3 = stockings, 4..7 = string lights by
-   rail piece (+ 8: the other bulbs lit), 16..18 = garland by shape, 19 = mistletoe. Returns a malloc'd model record, NULL on failure. */
+   rail piece (+ 8: the other bulbs lit), 16..18 = garland by shape, 19 = mistletoe, 20 + 8 * pose = fire. Returns a malloc'd model record, NULL on failure. */
 uint8_t *seasonal_model(int which, uint32_t *len) {
     Mdl *m = calloc(1, sizeof *m);
     if (!m) return NULL;
     vscale = which == 0 ? TREE_SCALE : which == 1 ? PRESENT_SCALE : which == 2 ? WREATH_SCALE : 1;
     if (which == 0) build_tree(m); else if (which == 1) build_presents(m); else if (which == 2) build_wreath(m);
-    else if (which == 19) build_mistletoe(m); else if (which >= 16) build_garland(m, which - 16);
+    else if (which >= 20) build_fire(m, (which - 20) >> 3); else if (which == 19) build_mistletoe(m); else if (which >= 16) build_garland(m, which - 16);
     else if (which == 3) build_stockings(m); else build_lights(m, which & 3, which >> 3);
     vscale = 1;
     if (m->nv >= MAXV || m->nf >= MAXF) { rt_logf("seasonal: model %d too big (%d vertices, %d faces)\n", which, m->nv, m->nf); free(m); return NULL; }
@@ -515,7 +589,7 @@ uint8_t *seasonal_model(int which, uint32_t *len) {
     }
     w16(a, 0xff); w16(a + 2, 1);
     *len = n;
-    rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which == 19 ? "mistletoe" : which >= 16 ? "garland" : which >= 4 ? "lights" : which == 3 ? "stockings" : which == 2 ? "wreath" : which ? "presents" : "tree",
+    rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which >= 20 ? "fire" : which == 19 ? "mistletoe" : which >= 16 ? "garland" : which >= 4 ? "lights" : which == 3 ? "stockings" : which == 2 ? "wreath" : which ? "presents" : "tree",
             m->nv, nt, nq, R, n);
     free(m);
     return r;

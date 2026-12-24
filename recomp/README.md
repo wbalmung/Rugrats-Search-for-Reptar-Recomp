@@ -29,7 +29,7 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | Q / E / 1 / 3 | L1 / R1 / L2 / R2 |
 | Xbox pad | standard mapping |
 | Control Bindings | F1 > Game/Input > Control Bindings... rebinds every PS1 button: one keyboard key and one controller button each (taking one already in use swaps the two; Reset to defaults). Reserved: Esc, Tab, F1-F12, J/L/I/K, L3/R3/PS, right stick; menus keep the default controls. ini `[bindings]` `key_<button>` = Windows VK code, `pad_<button>` = cross/circle/square/triangle/l1/r1/l2/r2/select/start/up/down/left/right (buttons: up down left right cross circle square triangle l1 r1 l2 r2 start select). Menu test `RUGRATS_MENU_BIND=1`. |
-| DualSense / DualSense Edge / DualShock 4 | native (USB or Bluetooth, no Steam/DS4Windows needed); same layout as the PS1 pad, Create/Share = Select, Options = Start, PS button = options menu |
+| DualSense / DualSense Edge / DualShock 4 | native (USB or Bluetooth, no Steam/DS4Windows needed); same layout as the PS1 pad, Create/Share = Select, Options = Start, either stick click = options menu; the PS button does nothing in the game (Steam's Big Picture uses it) |
 | Left stick (Xbox / Sony pad) | Analog Movement (F1 Game/Input row, ini `[input] analog_move`, default 1 On; 0 Off = the stick is only the d-pad, 8 directions, original): walk in any direction, a light push walks slower. The game already supports a DualShock in analog mode; the port shows our pad to it as one (ID 0x73, left stick in LX/LY) before the pad decoder `8001acc0` runs, and while the stick is pushed the movement code ignores the d-pad axis it would otherwise mix in (it takes the larger of d-pad and stick per axis, so even a real DualShock snapped toward 8 directions). The stick still moves through menus as before. Walking in circles: a push past 90% counts as full and a stick length within 5% of full is taken as full in the mover (the game only uses its normal walk, state 2, at exactly full length; anything less is the slow walk, so circles flipped between the two every quarter turn), and while the stick is going round (120..2000 degrees/s, smoothed over ~0.1 s) the game's turn-in-place rule (stops when the stick is over 90 degrees from the facing) is skipped, so he walks a tight circle instead of spinning; holding the stick behind him or flicking it still turns him in place. Debug: `RUGRATS_ANALOG=0/1`, `RUGRATS_ANALOGTURN=0` (original turn-in-place rule), `RUGRATS_ANALOGLOG=1`, `RUGRATS_MOVELOG=1` (player movement fields per game frame), test input `RUGRATS_LSTICK=<t60 from>:<t60 to>:<x>:<y>,...` and `RUGRATS_LSTICKSPIN=[+]<from>:<to>:<deg per s>:<magnitude>` (stick going round; + = after the state load) |
 | Right stick (Xbox / Sony pad), J / L / I / K | Turn the camera around the player / look up-down (F1 rows "Right-stick camera" Off / On / On, auto-center and "Camera up/down" Normal / Inverted; ini `[input] rstick_camera` 0/1/2 default 1, `rstick_invert`). Once turned, the camera keeps that world direction and always eases back (about 1 s, walking or not) to the game's own follow distance after walls pushed it in; auto-center hands it back to the game after 1.5 s without the stick. R1 (the game's own "camera behind the player" button, whatever it is bound to) snaps the turned camera behind the player at once, like the original; the stick keeps control afterwards. In tunnels it stops at the walls / ceiling (uses the level's collision grid). Debug: `RUGRATS_RCAM`, test input `RUGRATS_RSTICK=<t60 from>:<t60 to>:<x>:<y>,...` |
 | F1, either stick click (pad) | Options menu (pauses the game; saves to `rugrats.ini`) |
@@ -308,6 +308,12 @@ room's depth buffer and the object depths when the picture is shown (`ao_view` i
 shown area, so the picture the game itself reads and copies never changes. Depths are compared as 1/z in opposite
 pairs, which gives exactly nothing on a flat face, whatever its angle. The HUD and other 2D are left alone; objects
 that leave no depth get none of their own. The reach is 160 camera units (`RUGRATS_AORADIUS`; a room block is 1024).
+To stay calm in motion, samples never leave the shown area, the sample spot is jittered inside each shadow pixel, the
+blur and the final upscale follow the surface's own slope, and the effect fades out between 5000 and 10000 camera units
+(`RUGRATS_AOFAR`), where the depths of neighbouring floor pieces no longer agree. Faces that are only depth-tested and
+never stored (near wall pieces with corners behind the camera) go into a buffer of their own that only AO reads
+(`xtex`, about 85 MB at 9x, made only with AO on; `RUGRATS_AOFACES=0` = off); without it the room behind such a wall
+shaded through it. `RUGRATS_AOSHOW=1` shows the shadows alone, `RUGRATS_AOSLOPE` sets the slope tolerance.
 
 MSAA (`[video] msaa` = 1 off (default) / 2 / 4 / 8, F1 Video row, `RUGRATS_MSAA=<n>`; GPU renderer only): the
 hi-res VRAM target, its depth buffer and the object-depth buffer become multi-sample, so polygon edges are smoothed
@@ -540,7 +546,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   **Flashlight in Tommy's hand** (Let There Be Light, `RUGRATS_FLASHSORT=0` = off): the flashlight is part of his hand, a
   separate model from his body, and the game's average-depth order could draw his diaper over the barrel. While he
   holds it all his parts count as one model (`flash_sort` in hooks.c), so the nearer face stays on top.
-- **Sub-pixel 3D** (`subpixel` in `[video]`: 0 Off, 1 Near only = default, 2 On; F1 row "Sub-pixel 3D").
+- **Sub-pixel 3D** (`subpixel` in `[video]`: 0 Off, 1 Near only, 2 On = default since 2026-12-23; F1 row "Sub-pixel 3D").
   Near only skips vertices deeper than SZ 16000 (`RUGRATS_SUBPXZ=<SZ>` changes the limit): separate meshes that
   meet in the distance can be up to a pixel apart, which the PS1's whole-pixel snap hides but exact positions show as
   a seam (e.g. water showing under the far wall in mini golf). On = every vertex; its seams are closed by the crack
@@ -640,7 +646,7 @@ logs every list packet with its layer and each frame's room point count.
 - `RUGRATS_MENU=<frame>` (test mode): opens the options menu at that frame, steps through it, writes
   `shots/menuN.bmp`. Tests never write the ini unless `RUGRATS_MENU_SAVE=1`.
 - `RUGRATS_XINTEST=<from>:<to>:<hex>,...` (test mode, Windows): replaces the controllers for the menu code: XInput
-  buttons `<hex>` (80 = R3, 40 = L3, 400 = PS, 2000 = B) held from read `<from>` up to read `<to>`, one read per frame.
+  buttons `<hex>` (80 = R3, 40 = L3, 2000 = B) held from read `<from>` up to read `<to>`, one read per frame.
 - `RUGRATS_PACED=1` (test mode): keep real-time pacing and vsync instead of running unpaced.
 - `RUGRATS_SWITCH=<t60>:<internal>:<renderer>,...` (test mode): change internal resolution / renderer live, like the
   F1 rows (e.g. `7200:4:1,7300:1:0` = 4x GPU, then 1x CPU).
@@ -663,6 +669,9 @@ logs every list packet with its layer and each frame's room point count.
   through in Let There Be Light); `RUGRATS_OBJCULLLOG=1` logs objects whose cull differs between 16:9 and 4:3
   (object pointer in s0, world position at +0x18); `RUGRATS_OBJHIDE=<hex obj>` culls one object (debug);
   `RUGRATS_OBJCULLALL=1` logs every object sphere test, `RUGRATS_CHUNKLOG=1` every room chunk box test (debug);
+- `RUGRATS_EDGECULL=0` turns off the exact edge test for objects (default on, part of `widecull`): the game scales an
+  object's radius at the depth of its centre, so a big prop near the camera vanished while its near end was still in the
+  picture (kitchen counters blinking at the screen edge). An object is now dropped only when its sphere is really outside;
 - `RUGRATS_NEARSIDE=0` turns off the widescreen near-side rule (default on): the game hides any object whose centre
   is closer than the projection distance; in 16:9 big props beside the camera (kitchen counter) then vanished at the
   screen edge, so objects whose centre is outside the 4:3 view go to the normal sphere test instead. Their faces with
@@ -938,7 +947,7 @@ unaffected. `runtime/savestate.c`.
 
 ## Options menu
 
-F1 (or clicking a stick on an Xbox pad) opens it. Game code is paused while it is open. Keyboard: arrows,
+F1 (or clicking a stick on the controller; both at once on Linux / Android) opens it. Game code is paused while it is open. Keyboard: arrows,
 Enter, Esc. Mouse: hover, click (left/right half of the value = down/up), right-click or wheel to change.
 Pad: d-pad/left stick, A, B. All settings are written to `rugrats.ini` on close. To add a setting, add a row to
 `menu_items[]` in `runtime/host_win32.c` (label, value list, ini key, apply function, page).
@@ -1226,6 +1235,10 @@ Since 2026-12-22 the same for the passage kitchen -> laundry room (room 34): obj
 same place, but its model bank has no copy, so it has a dummy mesh and draws nothing; the top of both side openings showed
 the clear colour. Both arches are rows of `arch_tab[]` in hooks.c.
 
+Wall tile part (2026-12-23, debug `RUGRATS_WALLTILE=0/1`): one tile of the hall's wall, right of the kitchen doorway's
+arch, looked like a square hole. It is there, but the level file gives it the wrong texture number (0x318, blue-violet,
+used by no other tile). It gets 0x37, the night twin of the hub's tile (hooks.c `hooks_ltbl_walltile`).
+
 Oven front part (2026-12-22, debug `RUGRATS_OVENFRONT=0` = this part off, `RUGRATS_OVENLOG=1` logs; `runtime/ltbl_oven.c`):
 the oven next to the fridge is an open box in the dark kitchen (object 1061, the night copy of the house's object 221,
 lacks the two door triangles; same on a PS1). The level also loads model 221, for the lit kitchen of its ending cutscene,
@@ -1362,7 +1375,9 @@ ring, gold and red balls, a red bow) on the inside of the front door, the arched
 four stockings on the living room fireplace's mantel (object 815); string lights wound around the whole stair banister
 (four models, one per rail piece), every other bulb dim, swapped about every 0.8 s; garlands
 around the doorways (16 faces of 11 openings, three shapes: doorway, wide opening, kitchen arch; not on the side an open
-door leans against); a mistletoe in the wide opening between the front room and the living room. They are not spawned objects, which
+door leans against); a mistletoe in the wide opening between the front room and the living room;
+a fire in the living room's fireplace (logs, flames in eight poses of 7 vblanks each, a glowing lining over the grey
+box; it only looks warm: no sound, and it does not light the room). They are not spawned objects, which
 would get the round blocker (and keep Tommy away from the door): each is drawn after the room it is in, like the family
 portrait, so they have no collision and follow the option at once, also in older quick saves. The CPU renderer has only
 the game's own back-to-front face order, where e.g. the door's big panels covered parts of the wreath; there they are

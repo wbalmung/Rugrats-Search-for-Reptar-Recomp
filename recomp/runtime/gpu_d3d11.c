@@ -239,6 +239,8 @@ static const char hw_src[] =
     "}\n"
     "float ps_oce(P i) : SV_Target0 { O t = shade(i); return 0; }\n"
     "float ps_ome(P i) : SV_Target0 { O t = shade(i); return rmark(i); }\n"
+    /* contact shadows (hw_flush, xtex): the true depth of opaque faces that are tested but never stored */
+    "float ps_xd(P i) : SV_Target0 { O t = shade(i); if (any(t.f)) discard; return min(i.p.z * 64.0, 60000.0); }\n"
     /* one triangle texel at texel position q, exactly as the centre lookup in shade (uv box clamp, texture window,
        4/8/15-bit, CLUT); for the anisotropic taps */
     "uint TX(float2 q, uint tp, uint lim, uint ca, uint depth) {\n"
@@ -403,18 +405,33 @@ static const char ms_src[] =
 
 /* Contact shadows (opt.ao, "Ambient occlusion"): corners, and the places where things touch, get darker. A pass over
    the finished picture at present time (ao_view), so the game's own picture in rt is never changed.
-   Depth: iz = 4096 / camera z of the nearer of the room (dtex) and the object (otex) at a pixel, with their gaps taken
-   back out. 1/z is linear on the screen for any flat face, so two samples on opposite sides of a pixel average to
-   exactly the pixel's own value on a flat face at any angle: no normals are needed (object depth keeps only 10 bits
-   next to the model id, too coarse for them). Where the average is nearer than the pixel, the spot is hollow; how much,
-   against the distance to the samples, is the shadow. 2D drawn over the 3D has depth 1.0 and is left alone.
-   ps_ao: shadow + iz, at about 3x the PS1's resolution; ps_aoc: the shown region with it, blurred over 4 x 4 of its
-   pixels (the size of its noise pattern) of similar depth. */
+   Depth: iz = 4096 / camera z of the nearest of the room (dtex), the object (otex) and the unstored faces (xtex) at a
+   pixel, with their gaps taken back out. 1/z is linear on the screen for any flat face, so two samples on opposite
+   sides of a pixel average to exactly the pixel's own value on a flat face at any angle: no normals are needed (object
+   depth keeps only 10 bits next to the model id, too coarse for them). Where the average is nearer than the pixel, the
+   spot is hollow; how much, against the distance to the samples, is the shadow. 2D drawn over the 3D has depth 1.0 and
+   is left alone.
+   ps_aod: that iz for the shown region, once; ps_ao: shadow + iz, at about 3x the PS1's resolution, with a 4 x 4 noise pattern; ps_aob: that pattern averaged out;
+   ps_aoc: the shown region with it.
+   Steady while the camera moves (2026-12-23): on a steep far floor one pixel spans hundreds of camera units and
+   neighbouring pieces disagree by that much (vertex rounding, the slope bias of stored room depth), so the seams of a
+   far carpet looked like creases that came and went from frame to frame: steps within the face's own slope over a
+   quarter of a PS1 pixel are ignored, and shadows end with distance (e.z). (Taking the slope bias back out here instead
+   made one-pixel slivers at seams flash.) Both later passes compare a neighbour's depth with where this pixel's own
+   face would be there (iz is linear on it), not with the pixel's own depth, which left neighbours out on steep floors
+   and let the noise through; the last pass blends between shadow pixels instead of showing them as 3 x 3 blocks; no
+   sample leaves the shown region (the VRAM next to it is another picture); samples right next to the pixel do not
+   blow up tiny depth steps; shadows only a few shadow pixels wide fade out. */
 static const char ao_src[] =
-    "cbuffer A : register(b0) { float4 a, b; int4 r; };\n"   /* a: room k, object k, radius x / y in hi-res pixels per iz;
-                                                              b: radius (camera units), strength, longest radius (pixels), -;
-                                                              r: region x, y, hi-res pixels per shadow pixel, - */
+    "cbuffer A : register(b0) { float4 a, b, e; int4 r, q; };\n"   /* a: room k, object k, radius x / y in hi-res pixels
+                                                              per iz; b: radius (camera units), strength, longest radius
+                                                              (pixels), show the shadows alone; e: -, slope tolerance (hi-res pixels), distance where the
+                                                              shadows end (camera units; fade from half of it), -;
+                                                              r: region x, y, hi-res pixels per shadow pixel, -;
+                                                              q: region's width - 1, height - 1, - */
     "Texture2D<float2> sh : register(t3);\n"
+    "Texture2D<float> xz : register(t4);\n"
+    "Texture2D<float> zt : register(t5);\n"   /* ps_aod's result */
     "#ifdef MS\n"
     "Texture2DMS<float> dz : register(t1); Texture2DMS<float> oz : register(t2);\n"
     "#define LD(t, p) t.Load(p, 0)\n"
@@ -425,42 +442,76 @@ static const char ao_src[] =
     "Texture2D<float4> pic : register(t0);\n"
     "float4 vs_ao(uint id : SV_VertexID) : SV_Position {\n"
     "  float2 t = float2((id << 1) & 2, id & 2); return float4(t * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
-    "float IZ(int2 p) {\n"   /* -1 = 2D, 0 = nothing there */
-    "  float d = LD(dz, p), o = LD(oz, p);\n"
+    /* change per step on this pixel's own face: the smaller of the two sides' (the other may be across an edge) */
+    "float SL(float l, float z, float h) { float x = z - l, y = h - z; return abs(x) < abs(y) ? x : y; }\n"
+    "float ps_aod(float4 p : SV_Position) : SV_Target {\n"   /* -1 = 2D, 0 = nothing there */
+    "  int2 m = r.xy + int2(p.xy);\n"
+    "  float d = LD(dz, m), o = LD(oz, m);\n"
     "  if (d > 0.998) return -1;\n"
-    "  return max(64.0 * d / max(1.0 - 64.0 * d * a.x, 0.001), o / (1.0 + o * a.y));\n"
+    "  return max(max(64.0 * d / max(1.0 - 64.0 * d * a.x, 0.001), o / (1.0 + o * a.y)), xz.Load(int3(m, 0)));\n"
     "}\n"
+    /* p from here on = pixel of the shown region; -1 outside it */
+    "float IZ(int2 p) { return any(p < 0) || any(p > q.xy) ? -1.0 : zt.Load(int3(p, 0)); }\n"
+    "float2 GR(int2 m, float z) { return float2(SL(IZ(m - int2(1, 0)), z, IZ(m + int2(1, 0))), SL(IZ(m - int2(0, 1)), z, IZ(m + int2(0, 1)))); }\n"
+    /* noise number of a shadow pixel, and the spot inside its r.z x r.z pixels where it is measured: a different one
+       for each of the 16, so averaging the pattern also averages over the block (thin shadows along edges do not
+       break up into dashes that crawl when the camera moves) */
+    "uint NO(int2 c) { return (((uint(c.x) & 3u) * 4u + (uint(c.y) & 3u)) * 7u) & 15u; }\n"
+    "int2 JP(int2 c) { uint n = NO(c); return c * r.z + int2(int(((n & 3u) * uint(r.z) + 1u) / 4u), int(((n >> 2) * uint(r.z) + 1u) / 4u)); }\n"
     "float2 ps_ao(float4 p : SV_Position) : SV_Target {\n"
-    "  int2 c = int2(p.xy), q = r.xy + c * r.z + r.z / 2;\n"
-    "  float z0 = IZ(q);\n"
-    "  if (z0 <= 0) return float2(0, z0);\n"
-    "  float cz = 4096.0 / z0, k = min(1.0, b.z / (a.w * z0)), rad = b.x * k, sum = 0;\n"
+    "  int2 c = int2(p.xy), m = min(JP(c), q.xy);\n"
+    "  float z0 = IZ(m);\n"
+    "  if (z0 <= 0 || z0 * e.z <= 4096.0) return float2(0, z0);\n"
+    "  float cz = 4096.0 / z0, k = min(1.0, b.z / (a.w * z0)), rad = b.x * k, sum = 0, cnt = 0;\n"
     "  float2 px = a.zw * z0 * k;\n"
-    "  int n = (c.x & 3) * 4 + (c.y & 3); n = (n * 7) & 15;\n"
+    "  uint n = NO(c);\n"
+    "  float2 g = abs(GR(m, z0)); float tol = 1.0 + cz * (0.002 + e.y * max(g.x, g.y) / z0);\n"   /* depth steps up to this are no hollow */
     "  [loop] for (int i = 0; i < 8; i++) {\n"
     "    float f = (float(i) + (float(n) + 0.5) / 16.0) / 8.0, s, t;\n"
     "    sincos(float(i) * 2.399963 + float(n) * 0.196350, s, t);\n"
     "    int2 o = int2(round(float2(t, s) * px * f));\n"
-    "    float u = IZ(q + o), v = IZ(q - o);\n"
-    "    if (u < 0 || v < 0 || u + v <= 0) continue;\n"
-    "    float e = cz - 8192.0 / (u + v) - 1.0 - cz * 0.002;\n"
+    "    float u = IZ(m + o), v = IZ(m - o);\n"
+    "    if (u < 0 || v < 0) continue;\n"
+    "    cnt += 1.0;\n"
+    "    if (u + v <= 0) continue;\n"
+    "    float h = cz - 8192.0 / (u + v) - tol;\n"
     "    float w = saturate(2.0 - (cz - 4096.0 / max(max(u, v), 0.01)) / rad);\n"   /* something far in front casts nothing */
-    "    sum += saturate(e / (rad * f)) * w;\n"
+    "    sum += saturate(h / (rad * max(f, 0.2))) * w;\n"
     "  }\n"
-    "  return float2(sum / 8.0 * saturate(px.y / float(r.z) * 0.5 - 0.5), z0);\n"
+    "  return float2(sum / max(cnt, 2.0) * saturate(px.y / float(r.z) * 0.2 - 0.4) * saturate(2.0 - 2.0 * cz / e.z), z0);\n"
     "}\n"
-    "float4 ps_aoc(float4 p : SV_Position) : SV_Target {\n"
-    "  int2 c = int2(p.xy);\n"
-    "  float4 col = pic.Load(int3(r.xy + c, 0));\n"
-    "  float z0 = IZ(r.xy + c), s = 0, w = 0.0001;\n"
-    "  if (z0 <= 0) return col;\n"
-    "  int2 m, g = int2(floor((p.xy - 0.5) / float(r.z) - 1.0)); sh.GetDimensions(m.x, m.y);\n"
-    "  [unroll] for (int y = 0; y < 4; y++) [unroll] for (int x = 0; x < 4; x++) {\n"
-    "    float2 t = sh.Load(int3(clamp(g + int2(x, y), 0, m - 1), 0));\n"
-    "    float k = saturate(1.0 - abs(t.y / z0 - 1.0) * 16.0) * (t.y > 0 ? 1.0 : 0.0);\n"
+    /* how much a neighbour of depth z counts where the face would be at e */
+    "float WT(float z, float e, float z0) { return z > 0 ? max(saturate(1.5 - abs(z - e) / z0 * 24.0), 0.001) : 0.0; }\n"
+    "float2 SH(int2 p) { int2 m; sh.GetDimensions(m.x, m.y); return any(p < 0) || any(p >= m) ? float2(0, -1) : sh.Load(int3(p, 0)); }\n"
+    /* 5 x 5 with half weight at the ends: every one of the 16 noise pixels counts the same */
+    "float2 ps_aob(float4 p : SV_Position) : SV_Target {\n"
+    "  int2 c = int2(p.xy), o = c * r.z + r.z / 2, m = min(o, q.xy); float z0 = IZ(m);\n"
+    "  if (z0 <= 0) return float2(0, z0);\n"
+    "  float2 g = GR(m, z0);\n"
+    "  float s = 0, w = 0;\n"
+    "  [loop] for (int y = -2; y <= 2; y++) [loop] for (int x = -2; x <= 2; x++) {\n"
+    "    float2 t = SH(c + int2(x, y));\n"
+    "    float k = WT(t.y, z0 + dot(g, float2(JP(c + int2(x, y)) - o)), z0) * (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0);\n"
     "    s += t.x * k; w += k;\n"
     "  }\n"
-    "  return float4(col.rgb * (1.0 - b.y * saturate(s / w)), col.a);\n"
+    "  return float2(s / max(w, 0.0001), z0);\n"
+    "}\n"
+    "float4 ps_aoc(float4 p : SV_Position) : SV_Target {\n"
+    "  int2 c = int2(p.xy), m = c;\n"
+    "  float4 col = pic.Load(int3(r.xy + c, 0));\n"
+    "  float z0 = IZ(m), s = 0, w = 0;\n"
+    "  if (z0 > 0) {\n"
+    "    float2 g = GR(m, z0);\n"
+    "    float2 l = float2(c - r.z / 2) / float(r.z), f = frac(l); int2 h = int2(floor(l));\n"
+    "    [unroll] for (int y = 0; y < 2; y++) [unroll] for (int x = 0; x < 2; x++) {\n"
+    "      int2 j = h + int2(x, y); float2 t = SH(j);\n"
+    "      float k = WT(t.y, z0 + dot(g, float2(j * r.z + r.z / 2 - c)), z0) * (x ? f.x : 1.0 - f.x) * (y ? f.y : 1.0 - f.y);\n"
+    "      s += t.x * k; w += k;\n"
+    "    }\n"
+    "  }\n"
+    "  float d = 1.0 - b.y * saturate(s / max(w, 0.00001));\n"
+    "  if (b.w > 0) return float4(d, d, d, 1);\n"   /* RUGRATS_AOSHOW=1: the shadows alone */
+    "  return float4(col.rgb * d, col.a);\n"
     "}\n";
 
 static ID3D11Device *dev;
@@ -480,10 +531,10 @@ static ID3D11PixelShader *ps_res, *ps_cpy;
 static ID3D11Buffer *kcb;
 /* every hw_src shader in a single-sample and an MSAA (MS) build; the active pointers (vs, ps, ps_t, ...) are set
    from these in hw_begin. Index 0 = vertex shader. */
-#define NSH 18
+#define NSH 19
 static const char *const sh_name[NSH] = { "vs_main", "ps_main", "ps_test", "ps_h", "ps_to", "ps_ow", "ps_oc", "ps_och",
                                           "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
-                                          "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome" };
+                                          "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome", "ps_xd" };
 static void *sh_ss[NSH], *sh_ms[NSH];
 static void **sh_slot(int k);
 static int ms_shaders;                   /* 0 not tried, 1 ok, -1 failed */
@@ -498,6 +549,7 @@ static ID3D11PixelShader *ps_to, *ps_ow, *ps_oc, *ps_och;   /* object sort fix: 
 static ID3D11PixelShader *ps_rt, *ps_rh, *ps_r;   /* room over object: room testers that skip nearer object pixels */
 static ID3D11PixelShader *ps_om, *ps_omh;         /* room over object: oz draw of a room run (room mark, MAX) */
 static ID3D11PixelShader *ps_pw, *ps_toe, *ps_owe, *ps_oce, *ps_ome;   /* early-Z depth check (see ps_pw) */
+static ID3D11PixelShader *ps_xd;         /* contact shadows: depth of tested, unstored faces (xtex) */
 static int early_z(void) { static int z = -1; if (z < 0) { const char *e = getenv("RUGRATS_EARLYZ"); z = e ? atoi(e) != 0 : 1; } return z; }
 int gpu_room_obj(void);
 float gpu_room_obj_k(void);
@@ -527,6 +579,13 @@ int gpu_room_test(void);
 static ID3D11Texture2D *dtex;                /* depth for the depth check (opt.depthfix), D32_FLOAT, same size as rt */
 static ID3D11DepthStencilView *dsv;
 static ID3D11ShaderResourceView *dsrv;       /* the same depth for the contact shadows (ao_view), 0 = none */
+/* contact shadows only (made when they are first on): iz of the opaque faces that dtex and otex know nothing of, because
+   they are only tested, never stored (DM_TEST: a wall or prop piece with a corner behind the camera, clamp_draw).
+   R16_FLOAT, single-sample, same size as rt. Without it such a wall got the shadows of the room behind it. */
+static ID3D11Texture2D *xtex;
+static ID3D11RenderTargetView *xrtv;
+static ID3D11ShaderResourceView *xsrv;
+static int x_tried;
 static ID3D11Texture2D *vtex;                /* native VRAM copy, R16_UINT 1024x512 */
 static ID3D11ShaderResourceView *vsrv;
 static ID3D11Texture2D *rt;                  /* hi-res VRAM */
@@ -589,11 +648,11 @@ static int init_shared(void) {
             ID3D10Blob_Release(bt);
         }
         /* object sort fix shaders; any missing: TW objects are only tested (no object sort fix) */
-        const char *on[14] = { "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
-                               "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome" };
-        ID3D11PixelShader **op[14] = { &ps_to, &ps_ow, &ps_oc, &ps_och, &ps_rt, &ps_rh, &ps_r, &ps_om, &ps_omh,
-                                       &ps_pw, &ps_toe, &ps_owe, &ps_oce, &ps_ome };
-        for (int k = 0; k < 14; k++) {
+        const char *on[15] = { "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
+                               "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome", "ps_xd" };
+        ID3D11PixelShader **op[15] = { &ps_to, &ps_ow, &ps_oc, &ps_och, &ps_rt, &ps_rh, &ps_r, &ps_om, &ps_omh,
+                                       &ps_pw, &ps_toe, &ps_owe, &ps_oce, &ps_ome, &ps_xd };
+        for (int k = 0; k < 15; k++) {
             bt = NULL;
             if (compile(comp, on[k], "ps_4_0", &bt)) {
                 ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(bt), ID3D10Blob_GetBufferSize(bt), NULL, op[k]);
@@ -693,7 +752,7 @@ static void **sh_slot(int k) {
     static void **const s[NSH] = { (void **)&vs, (void **)&ps, (void **)&ps_t, (void **)&ps_h, (void **)&ps_to, (void **)&ps_ow,
                                    (void **)&ps_oc, (void **)&ps_och, (void **)&ps_rt, (void **)&ps_rh, (void **)&ps_r,
                                    (void **)&ps_om, (void **)&ps_omh, (void **)&ps_pw, (void **)&ps_toe, (void **)&ps_owe,
-                                   (void **)&ps_oce, (void **)&ps_ome };
+                                   (void **)&ps_oce, (void **)&ps_ome, (void **)&ps_xd };
     return s[k];
 }
 
@@ -772,6 +831,8 @@ static void free_target(void) {
     rel((void **)&rtv); rel((void **)&rsrv); rel((void **)&rt);
     rel((void **)&dsv); rel((void **)&dsrv); rel((void **)&dtex);
     ao_free();
+    rel((void **)&xrtv); rel((void **)&xsrv); rel((void **)&xtex);
+    x_tried = 0;
     rel((void **)&ortv); rel((void **)&osrv); rel((void **)&otex);
     rel((void **)&staging); rel((void **)&scratch);
     scratch_w = scratch_h = 0;
@@ -1137,6 +1198,47 @@ static void oc_draw(int base) {
 }
 
 static void gt_begin(void), gt_end(void);
+/* end of hw_flush (vertices, constants and textures still bound): the batch's fills and unstored faces into xtex */
+static void x_draw(void) {
+    static int on = -1;   /* RUGRATS_AOFACES=0 = off (old) */
+    if (on < 0) { const char *e = getenv("RUGRATS_AOFACES"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || gpu_ao() <= 0 || !ps_xd || !bs_max || !dsrv || !osrv) return;
+    if (!xtex && !x_tried) {
+        x_tried = 1;
+        D3D11_TEXTURE2D_DESC t = { 0 };
+        t.Width = (UINT)W; t.Height = (UINT)H; t.MipLevels = 1; t.ArraySize = 1;
+        t.Format = DXGI_FORMAT_R16_FLOAT;
+        t.SampleDesc.Count = 1;
+        t.Usage = D3D11_USAGE_DEFAULT;
+        t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &xtex))) {
+            ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)xtex, NULL, &xrtv);
+            ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)xtex, NULL, &xsrv);
+        }
+        if (xrtv && xsrv) { const float zero[4] = { 0 }; ID3D11DeviceContext_ClearRenderTargetView(ctx, xrtv, zero); }
+        else { rel((void **)&xrtv); rel((void **)&xsrv); rel((void **)&xtex); rt_logf("hwgpu: ambient occlusion: no face depth target\n"); }
+    }
+    if (!xrtv) return;
+    int set = 0;
+    for (int i = 0; i < nruns; i++) {
+        const int clr = runs[i].dm == HW_DM_CLEAR;
+        if (runs[i].sub || (!clr && runs[i].dm != HW_DM_TEST)) continue;
+        D3D11_RECT sc = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 + 1) * S, (runs[i].y1 + 1) * S };
+        if (sc.right <= sc.left || sc.bottom <= sc.top) continue;
+        if (!set) {
+            set = 1;
+            set_pass(0);
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &xrtv, NULL);
+            ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds_off, 0);
+            ID3D11DeviceContext_RSSetState(ctx, rs);
+            ID3D11DeviceContext_PSSetShader(ctx, ps_xd, NULL, 0);
+        }
+        ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sc);
+        ID3D11DeviceContext_OMSetBlendState(ctx, clr ? NULL : bs_max, NULL, 0xFFFFFFFF);   /* fills have depth 0 */
+        ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first);
+    }
+    if (set) ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);
+}
 void hw_flush(void) {
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) { oc_nb = oc_nv = 0; return; }
@@ -1296,6 +1398,7 @@ void hw_flush(void) {
         }
     }
     if (ozon) { ID3D11ShaderResourceView *none = NULL; ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 1, &none); }
+    x_draw();
     {   /* RUGRATS_RUNLOG=<n>: dump the run list of the first flush with at least n runs (debug) */
         static int at = -1, k;
         if (at < 0) { const char *e = getenv("RUGRATS_RUNLOG"); at = e ? atoi(e) : 0; }
@@ -1364,15 +1467,17 @@ void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
 
 /* contact shadows (ao_src): draws the shown region (hi-res pixels) of the resolved picture with them into ao_out.
    0 = off, no depth or not available: show the picture as it is */
-static ID3D11PixelShader *ps_ao[2], *ps_aoc[2];   /* [MSAA] */
+static ID3D11PixelShader *ps_aod[2], *ps_ao, *ps_aob, *ps_aoc;   /* [MSAA] */
 static ID3D11VertexShader *vs_ao;
 static ID3D11Buffer *ao_cb;
-static ID3D11Texture2D *ao_tex, *ao_out;
-static ID3D11RenderTargetView *ao_rtv, *ao_ortv;
-static ID3D11ShaderResourceView *ao_srv, *ao_osrv;
+static ID3D11Texture2D *ao_tex, *ao_btex, *ao_ztex, *ao_out;
+static ID3D11RenderTargetView *ao_rtv, *ao_brtv, *ao_zrtv, *ao_ortv;
+static ID3D11ShaderResourceView *ao_srv, *ao_bsrv, *ao_zsrv, *ao_osrv;
 static int ao_w, ao_h, ao_d;
 static void ao_free(void) {
     rel((void **)&ao_rtv); rel((void **)&ao_srv); rel((void **)&ao_tex);
+    rel((void **)&ao_brtv); rel((void **)&ao_bsrv); rel((void **)&ao_btex);
+    rel((void **)&ao_zrtv); rel((void **)&ao_zsrv); rel((void **)&ao_ztex);
     rel((void **)&ao_ortv); rel((void **)&ao_osrv); rel((void **)&ao_out);
     ao_w = ao_h = 0;
 }
@@ -1381,11 +1486,12 @@ static int ao_shader(int ms) {
     if (!tried[ms]) {
         tried[ms] = 1;
         static const D3D_SHADER_MACRO def[] = { { "MS", "1" }, { NULL, NULL } };
-        static const char *const name[2] = { "ps_ao", "ps_aoc" };
-        ID3D11PixelShader **out[2] = { &ps_ao[ms], &ps_aoc[ms] };
+        static const char *const name[4] = { "ps_aod", "ps_ao", "ps_aob", "ps_aoc" };
+        ID3D11PixelShader **out[4] = { &ps_aod[ms], &ps_ao, &ps_aob, &ps_aoc };
         pD3DCompile comp = (pD3DCompile)d3d_compiler();
-        for (int i = 0; i < 2 && comp; i++) {
+        for (int i = 0; i < 4 && comp; i++) {
             ID3DBlob *b = NULL;
+            if (*out[i]) continue;   /* only ps_aod has two builds */
             if (!compile_src(comp, ao_src, sizeof ao_src - 1, ms ? def : NULL, name[i], "ps_4_1", &b)) continue;
             ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, out[i]);
             ID3D10Blob_Release(b);
@@ -1395,11 +1501,11 @@ static int ao_shader(int ms) {
             ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &vs_ao);
             ID3D10Blob_Release(b);
         }
-        D3D11_BUFFER_DESC d = { 48, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+        D3D11_BUFFER_DESC d = { 80, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
         if (!ao_cb) ID3D11Device_CreateBuffer(dev, &d, NULL, &ao_cb);
-        if (!ps_ao[ms] || !ps_aoc[ms] || !vs_ao || !ao_cb) rt_logf("hwgpu: ambient occlusion not available\n");
+        if (!ps_aod[ms] || !ps_ao || !ps_aob || !ps_aoc || !vs_ao || !ao_cb) rt_logf("hwgpu: ambient occlusion not available\n");
     }
-    return ps_ao[ms] && ps_aoc[ms] && vs_ao && ao_cb;
+    return ps_aod[ms] && ps_ao && ps_aob && ps_aoc && vs_ao && ao_cb;
 }
 static int ao_target(int w, int h, DXGI_FORMAT f, ID3D11Texture2D **t, ID3D11RenderTargetView **rv, ID3D11ShaderResourceView **sv) {
     D3D11_TEXTURE2D_DESC d = { 0 };
@@ -1421,6 +1527,8 @@ static int ao_view(int x, int y, int w, int h) {
     if (ao_w != w || ao_h != h || ao_d != d) {
         ao_free();
         if (!ao_target((w + d - 1) / d, (h + d - 1) / d, DXGI_FORMAT_R16G16_FLOAT, &ao_tex, &ao_rtv, &ao_srv) ||
+            !ao_target((w + d - 1) / d, (h + d - 1) / d, DXGI_FORMAT_R16G16_FLOAT, &ao_btex, &ao_brtv, &ao_bsrv) ||
+            !ao_target(w, h, DXGI_FORMAT_R32_FLOAT, &ao_ztex, &ao_zrtv, &ao_zsrv) ||
             !ao_target(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, &ao_out, &ao_ortv, &ao_osrv)) { ao_free(); return 0; }
         ao_w = w; ao_h = h; ao_d = d;
     }
@@ -1429,11 +1537,16 @@ static int ao_view(int x, int y, int w, int h) {
     double ox, oy, fh, ws;
     gte_proj_params(&ox, &oy, &fh, &ws);
     const float py = radius * (float)fh * (float)S / 4096.0f;
-    const struct { float a[4], b[4]; int32_t r[4]; } c = {
+    static float stol = -1;     /* RUGRATS_AOSLOPE: depth steps up to this many native pixels of the face's own slope are ignored */
+    if (stol < 0) { const char *e = getenv("RUGRATS_AOSLOPE"); stol = e ? (float)atof(e) : 0.25f; }
+    static float far_z = -1;    /* RUGRATS_AOFAR: no shadows beyond this (a few pixels wide there, and mostly depth error) */
+    if (far_z < 0) { const char *e = getenv("RUGRATS_AOFAR"); far_z = e ? (float)atof(e) : 10000.0f; }
+    const struct { float a[4], b[4], e[4]; int32_t r[4], q[4]; } c = {
         { gpu_room_test() && early_z() && ps_pw ? gpu_depth_k() : 0, gpu_objsort_k(), py * (float)ws, py },
-        { radius, dark, 0.12f * (float)h, 0 }, { x, y, d, 0 } };
-    ID3D11ShaderResourceView *none[4] = { NULL }, *in[4] = { ms ? rsrv1 : rsrv, dsrv, osrv, NULL };
-    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 4, none);
+        { radius, dark, 0.12f * (float)h, getenv("RUGRATS_AOSHOW") ? 1.0f : 0 },
+        { 0, stol * (float)S, far_z, 0 }, { x, y, d, 0 }, { w - 1, h - 1, 0, 0 } };
+    ID3D11ShaderResourceView *none[6] = { NULL }, *in[6] = { ms ? rsrv1 : rsrv, dsrv, osrv, NULL, xsrv, NULL };
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 6, none);
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)ao_cb, 0, NULL, &c, 0, 0);
     ID3D11DeviceContext_RSSetState(ctx, NULL);
     ID3D11DeviceContext_OMSetBlendState(ctx, NULL, NULL, 0xFFFFFFFF);
@@ -1442,15 +1555,19 @@ static int ao_view(int x, int y, int w, int h) {
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(ctx, vs_ao, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &ao_cb);
-    for (int i = 0; i < 2; i++) {
-        D3D11_VIEWPORT vp = { 0, 0, (float)(i ? w : (w + d - 1) / d), (float)(i ? h : (h + d - 1) / d), 0, 1 };
+    ID3D11RenderTargetView *const to[4] = { ao_zrtv, ao_rtv, ao_brtv, ao_ortv };
+    ID3D11PixelShader *const sha[4] = { ps_aod[ms], ps_ao, ps_aob, ps_aoc };
+    for (int i = 0; i < 4; i++) {
+        const int full = i == 0 || i == 3;
+        D3D11_VIEWPORT vp = { 0, 0, (float)(full ? w : (w + d - 1) / d), (float)(full ? h : (h + d - 1) / d), 0, 1 };
         ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
-        ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, i ? &ao_ortv : &ao_rtv, NULL);
-        in[3] = i ? ao_srv : NULL;
-        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 4, in);
-        ID3D11DeviceContext_PSSetShader(ctx, i ? ps_aoc[ms] : ps_ao[ms], NULL, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &to[i], NULL);
+        in[3] = i == 2 ? ao_srv : i == 3 ? ao_bsrv : NULL;
+        in[5] = i ? ao_zsrv : NULL;
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 6, in);
+        ID3D11DeviceContext_PSSetShader(ctx, sha[i], NULL, 0);
         ID3D11DeviceContext_Draw(ctx, 3, 0);
-        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 4, none);
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 6, none);
     }
     return 1;
 }

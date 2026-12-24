@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hw.h"
+#include "game.h"
 #include "host_common.h"
 
 /* ---- rugrats.ini ------------------------------------------------------ */
@@ -180,8 +181,8 @@ void config_load(void) {
     opt.msaa = ini_int("video", "msaa", 1);   /* 1 off (default), 2 / 4 / 8 */
     if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1;
     opt.internal = ini_int("video", "internal", 2);
-    opt.subpixel = ini_int("video", "subpixel", 1); /* 0 off, 1 near only (default), 2 on */
-    if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 1;
+    opt.subpixel = ini_int("video", "subpixel", 2); /* 0 off, 1 near only, 2 on (default) */
+    if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 2;
     opt.renderer = ini_int("video", "renderer", 1) != 0;
     opt.late_present = ini_int("video", "overlap", 0) != 0;
     opt.analog_move = ini_int("input", "analog_move", 1) != 0;
@@ -301,7 +302,7 @@ const char *pad_text(const char *s) {
 FILE *log_open(const char *dir, const char *sep) {
     char p[3][1100];
     for (int i = 0; i < 3; i++)
-        snprintf(p[i], sizeof p[i], i ? "%s%srugrats.%d.log" : "%s%srugrats.log", dir, sep, i);
+        snprintf(p[i], sizeof p[i], i ? "%s%s" GAME_FILE ".%d.log" : "%s%s" GAME_FILE ".log", dir, sep, i);
     remove(p[2]);
     rename(p[1], p[2]);
     rename(p[0], p[1]);
@@ -322,7 +323,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_OC"))) opt.overclock = atoi(e);
     if ((e = getenv("RUGRATS_STEP"))) opt.fixed_timestep = atoi(e);
     if ((e = getenv("RUGRATS_RES"))) opt.internal = atoi(e);
-    if ((e = getenv("RUGRATS_SUBPX"))) { opt.subpixel = atoi(e); if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 1; }
+    if ((e = getenv("RUGRATS_SUBPX"))) { opt.subpixel = atoi(e); if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 2; }
     if ((e = getenv("RUGRATS_RENDERER"))) opt.renderer = atoi(e) != 0;
     if ((e = getenv("RUGRATS_WIDECULL"))) opt.widecull = atoi(e) != 0;
     if ((e = getenv("RUGRATS_STRETCH2D"))) opt.stretch2d = atoi(e) != 0;
