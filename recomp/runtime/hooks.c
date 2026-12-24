@@ -7444,6 +7444,7 @@ static void ltbl_couch(uint32_t obj) {
         g += 4 + 4 * sz * c;
     }
 }
+static int lit_want(void);
 void hooks_night_obj(uint32_t obj) {
     obj_draw_log(obj);
     if ((obj >> 24) != 0x80u || (int)mem_r32(0x800C5678u) != 12) return;
@@ -7470,9 +7471,9 @@ void hooks_night_obj(uint32_t obj) {
     }
     {   /* the timer pass (night_frame's usual caller) does not run in cutscenes: apply a power-on / off change here */
         static int last = -1;
-        const int w = night_want() | night_fridge_open() << 1;
+        const int w = night_want() | night_fridge_open() << 1 | lit_want() << 2;
         if (w != last) {
-            if (night_log) rt_logf("night: f%u want %d fridge open %d\n", present_count, w & 1, w >> 1);
+            if (night_log) rt_logf("night: f%u want %d fridge open %d\n", present_count, w & 1, w >> 1 & 1);
             last = w; night_frame();
         }
     }
@@ -7490,8 +7491,73 @@ void hooks_night_obj(uint32_t obj) {
         night_model(k);                  /* no return: a big model has more rows */
     }
 }
+/* ---- Lit kitchen of the ending cutscene (part of opt.light_fixes, 2026-12-24, user: the window's curtains and the front
+   of the oven stay dark after the power comes back, also in the original game) -----------------------------------------
+   The lit kitchen (room 44) uses the house's own models, but four of them sample night pictures on db 12's sheet:
+   curtains 215 (61dc, 665d), oven 221 (569c 56dc 571c), 212 (5f1d) and 225 (441d). The curtains' and the oven door's
+   pictures were redrawn for the night (other texel numbers), so a palette alone is not enough. While room 44 is the
+   camera's room these places of the sheet get the hub's picture / palette, read from the user's disc (DB01A.RAW, file
+   id 500, 576 x 256 halfwords at VRAM 0,256; faces and texture coordinates of the models are the same in both files).
+   The dark kitchen's objects that share some of these palettes are never in view then. Going back (option off) writes
+   the old pixels again, but only in db 12 and where VRAM still holds ours (a level load brings its own). No state
+   fields: states can't be made in cutscenes. Debug: RUGRATS_LITKITCHEN=0/1 overrides the option for this part. */
+#define LIT_RAWF 500u            /* DATA/DB01/DB01A.RAW */
+#define LIT_MAX  (8 * 32)
+static const struct { uint16_t x, y, sx, sy; uint8_t w, h; } lit_tab[] = {   /* db 12 place, hub place, halfwords x rows */
+    { 152, 352, 152, 352, 8, 32 },     /* curtains: page 0x32 u 60..7f v 60..7f */
+    { 360, 352, 360, 352, 8, 32 },     /* curtains: page 0x35 u a0..bf v 60..7f */
+    { 328, 384, 328, 384, 8, 32 },     /* oven door: page 0x35 u 20..3f v 80..9f */
+#define LIT_CLUT(c, hub) { ((c) & 0x3f) * 16, (c) >> 6, ((hub) & 0x3f) * 16, (hub) >> 6, 16, 1 }
+    LIT_CLUT(0x61dc, 0x61dc), LIT_CLUT(0x665d, 0x739d),
+    LIT_CLUT(0x569c, 0x569c), LIT_CLUT(0x56dc, 0x56dc), LIT_CLUT(0x571c, 0x571c),
+    LIT_CLUT(0x5f1d, 0x6a1d), LIT_CLUT(0x441d, 0x4cdd),
+};
+#define LIT_N (sizeof lit_tab / sizeof lit_tab[0])
+static uint16_t lit_px[LIT_N][LIT_MAX], lit_old[LIT_N][LIT_MAX];
+static int lit_state, lit_on;    /* lit_state: 0 = not read yet, 1 = read, -1 = failed (never retried) */
+static int arch_file_read(uint32_t lba, uint32_t size, uint32_t off, uint8_t *out, uint32_t n);
+static void lit_load(void) {
+    const uint32_t lba = mem_r32(FILE_SLOT(LIT_RAWF)), size = mem_r32(FILE_SLOT(LIT_RAWF) + 4);
+    lit_state = -1;
+    if (size != 576u * 256u * 2u) { rt_logf("lit kitchen: sheet file %u has %u bytes\n", LIT_RAWF, size); return; }
+    for (unsigned k = 0; k < LIT_N; k++)
+        for (unsigned j = 0; j < lit_tab[k].h; j++) {
+            uint8_t row[32];
+            const unsigned w = lit_tab[k].w;
+            if (!arch_file_read(lba, size, ((lit_tab[k].sy - 256u + j) * 576u + lit_tab[k].sx) * 2u, row, 2 * w)) {
+                rt_logf("lit kitchen: sheet file not readable\n"); return;
+            }
+            for (unsigned i = 0; i < w; i++) lit_px[k][j * w + i] = (uint16_t)(row[2 * i] | row[2 * i + 1] << 8);
+        }
+    lit_state = 1;
+}
+static int lit_want(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_LITKITCHEN"); env = e ? atoi(e) != 0 : -1; }
+    return (env >= 0 ? env : opt.light_fixes) && mem_r8(0x800E00C0u) == 44 && (int)mem_r32(0x800C5678u) == 12;
+}
+static void lit_frame(void) {
+    const int want = lit_want();
+    if (want == lit_on) return;
+    if (want && lit_state == 0) lit_load();
+    if (lit_state != 1) return;
+    lit_on = want;
+    if (!want && (int)mem_r32(0x800C5678u) != 12) return;   /* left the level: the hub's sheet holds the same pixels as ours */
+    for (unsigned k = 0; k < LIT_N; k++) {
+        const int x = lit_tab[k].x, y = lit_tab[k].y, w = lit_tab[k].w, h = lit_tab[k].h;
+        int ours = 1;
+        for (int i = 0; i < w * h; i++) {
+            const uint16_t p = gpu_px_get(x + i % w, y + i / w);
+            if (want) lit_old[k][i] = p;
+            else if (p != lit_px[k][i]) ours = 0;
+        }
+        if (want || ours) gpu_vram_patch(x, y, w, h, want ? lit_px[k] : lit_old[k]);
+    }
+    if (night_log) rt_logf("night: f%u lit kitchen pictures %s\n", present_count, want ? "on" : "off");
+}
 static void night_frame(void) {
     night_init();
+    lit_frame();
     const int db = (int)mem_r32(0x800C5678u);
     if (db != night_lastdb) {                             /* level change: VRAM belongs to the new level */
         if (night_lastdb == 12) { memset(night_dark, 0, sizeof night_dark); memset(nm_ptr, 0, sizeof nm_ptr); }

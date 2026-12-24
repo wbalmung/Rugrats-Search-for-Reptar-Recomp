@@ -1312,7 +1312,8 @@ date: it is model 239 above.)
 Power back on: the level's last cutscene (Triangle on Spike: the fridge opens, then the power comes back) cuts to a lit
 copy of the kitchen, camera room 44 (first byte of the room queue `0x800E00C0`; the dark kitchen is room 19, gameplay
 never uses 44). While the camera room is 44 every darkened palette and model colour is put back to its vanilla value,
-so the lit room looks exactly like Original (checked pixel for pixel to the end of the level). The check also runs from
+so nothing this part darkened stays dark in the lit room (checked pixel for pixel against Original to the end of the level;
+the Lit kitchen part below then brightens four things the disc itself left dark). The check also runs from
 the object draw hooks, because the timer pass that normally drives this part does not run in cutscenes. Debug:
 `RUGRATS_NIGHTPOWER=0` keeps the furniture dark there. The ceiling fan part also stands down in room 44 (fan counts as
 powered), but the fan is never drawn or ticked after the cut, so nothing changes on screen.
@@ -1320,6 +1321,11 @@ Fridge light: in that cutscene the fridge's inside (the palettes above plus the 
 back to vanilla on the first frame the doors move, before the power comes back, as if the fridge light came on. The
 doors are tagged object 0x259 (tag list `*(gp+0x2bc)`, count `gp+0x2c4`, objects `*(gp+0x2c0)`), angle `obj+0x24` =
 0xfc00 while closed. Debug: `RUGRATS_NIGHTFRIDGE=0` keeps the inside dark until the power comes back.
+Lit kitchen (2026-12-24): in that lit kitchen the window's curtains (object 215), the oven's front (221), the microwave
+(212) and the middle of the shelf unit (225) stay dark in the original too: they are the house's models, but the level's
+texture sheet only holds night pictures for them. While the camera room is 44 those places of the sheet (three 32 x 32
+pictures and seven palettes, `lit_tab` in hooks.c) hold the hub's, read from `DB01A.RAW` on the player's disc. A replay
+of the level loads its night pictures again. Debug: `RUGRATS_LITKITCHEN=0/1` overrides this part.
 
 Garage sky (2026-12-03): the garage door's window panes are transparent texels in every house level, but the game only
 draws the sky (80088c80 / 80088e0c from the level loop) when the camera's room has flag 0x10 (room records at
