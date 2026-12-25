@@ -5,9 +5,12 @@ usage: python -I recomp/tools/make_linux.py [--out DIR] [--dxc PATH]
 
 Result: <out>/RugratsRecomp-Linux-x64.tar.xz and .AppImage (default out: dist/; never committed). The AppImage is the
 same files (plus an icon, a .desktop file and the AppImage runtime's licences) as one program. The folder:
-  RugratsRecomp       the installer / Play window (recomp/linux/installer.c, which describes the folder)
+  RugratsRecomp       the launcher (recomp/linux/installer.c, which describes the folder), the Linux twin of launcher.py
+                      with the same settings table (settings_h())
   lib/libSDL3.so.0    SDL3 for Linux x86_64 (thirdparty/sdl3-linux/, built by its sdlbuild.sh)
-  tools/              recomp (disc -> C, checks the SHA1) and chd2bin, static programs
+  tools/              recomp (disc -> C, checks the SHA1), chd2bin and upscale, static programs; hd/ is quickpack.py and
+                      what it imports (Make HD textures, run with the PC's own python3)
+  mods/               our example mods, copied into the game folder (off)
   zig/                the pinned Zig release (its C compiler), files unchanged, what building C for x86_64 Linux
                       doesn't need left out
   src/                our runtime + recomp/vendor sources, gpu_sdl.hlsl compiled to SPIR-V (dxc), the SDL3 headers,
@@ -24,6 +27,7 @@ Runs on Windows (bake_font.py draws the window's letters with GDI). Needs in rec
 import argparse
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -39,6 +43,7 @@ sys.path[:0] = [HERE, RC]
 import bake_font  # noqa: E402
 import brand  # noqa: E402
 import build  # noqa: E402
+import launcher  # noqa: E402
 import make_bundle  # noqa: E402
 import recomplauncher_json  # noqa: E402
 import release_check  # noqa: E402
@@ -54,7 +59,9 @@ ZIG_KEEP = re.compile(r"zig$|LICENSE$|lib/(?!libc/|libcxx|libtsan|libunwind|docs
 RUNTIME_URL = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
 RUNTIME_SHA256 = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 MTIME = 1766188800
-EXEC = {"RugratsRecomp", "tools/recomp", "tools/chd2bin", "zig/zig"}
+EXEC = {"RugratsRecomp", "tools/recomp", "tools/chd2bin", "tools/upscale", "zig/zig"}
+HD_PY = ("quickpack.py", "textures.py", "modkit.py", "psxdisc.py", "regions.py", "regions.txt")
+OUR_MOD_INI = re.compile(r"mods/[^/]+/mod\.ini$")   # example mods (release_check looked at them)
 GAME_TYPES = re.compile(r"\.(bin|cue|iso|img|chd|pbp|ecm|exe|dll|state|mcd|mcr|sav|str|xa|tim|vab|vh|vb|ini|log|bps|ips|xdelta|"
                         r"tex|fnt|bmp|png|jpg|wav|mp3|mp4|pyc)$", re.I)
 LICENSES = """Third-party parts of this download, none of them changed:
@@ -67,8 +74,8 @@ lib/, src/sdlinc/         SDL 3.4.22, https://libsdl.org (SDL3-LICENSE.txt)
 tools/                    our programs, linked with musl (musl-COPYRIGHT.txt) and, in chd2bin, libchdr with the LZMA SDK,
                           miniz, Zstandard and dr_flac (libchdr-LICENSE.txt)
 src/vendor/               rcheevos, rl_achievements, cJSON: a LICENSE.txt in each folder
-RugratsRecomp             our program (LICENSE.txt); its letters are drawn from Noto Sans, (c) Google
-                          (Noto-Sans-OFL.txt)
+RugratsRecomp             our program (LICENSE.txt) with miniz and cJSON (libchdr-LICENSE.txt, src/vendor/cjson); its
+                          letters are drawn from Noto Sans, (c) Google (Noto-Sans-OFL.txt)
 
 The game itself is not included: it is built from your own disc image.
 """
@@ -97,6 +104,46 @@ def our_sources():
     return files
 
 
+def settings_h():
+    """launcher.py's settings and bindings tables as C, so both launchers always show the same rows"""
+    def q(s):
+        s = recomplauncher_json.linux_words(s)
+        if not s.isascii():
+            sys.exit(f"settings text with a letter the Linux window's font doesn't have: {s!r}")
+        return json.dumps(s)
+    g, o = launcher.REPTAR_G, ["/* Made by tools/make_linux.py from launcher.py's tables. */"]
+    rows = [r for r in g.settings if (r[2], r[3]) not in recomplauncher_json.LINUX_HIDDEN]
+    tabs = [t for t in g.tabs if any(r[0] == t for r in rows)]
+    o.append("enum { K_LIST, K_SWITCH, K_SLIDER };")
+    o.append("static const char *const set_tab[] = { %s };" % ", ".join(map(q, tabs)))
+    o.append("typedef struct { int tab, kind; const char *label, *section, *sec, *key; int def, n, val[12]; "
+             "const char *name[12], *hint; } SetRow;")
+    o.append("static const SetRow set_row[] = {")
+    for r in rows:
+        tab, label, sec, key, default, values, names, hint = r
+        kind = ("K_SLIDER" if values == launcher.VOL else "K_SWITCH" if values == launcher.BOOL and isinstance(names, list)
+                and names[0] in launcher.SWITCH_OFF else "K_LIST")
+        head = launcher.SECTIONS.get(label, "").replace(tab, "")
+        o.append("{ %d, %s, %s, %s, %s, %s, %d, %d, { %s }, { %s },\n  %s }," % (
+            tabs.index(tab), kind, q(label), q(head), q(sec), q(key), default, len(values), ", ".join(map(str, values)),
+            ", ".join(q(launcher.value_text(r, v)) for v in values), q(hint)))
+    o.append("};\nstatic const struct { const char *label, *ini; int vk, pad; } bind_row[] = {")
+    pads = [p[0] for p in launcher.PAD_BUTTONS]
+    o += ["{ %s, %s, %d, %d }," % (q(b[0]), q(b[1]), b[2], pads.index(b[3])) for b in launcher.BINDINGS]
+    o.append("};\nstatic const char *const pad_id[] = { %s };" % ", ".join(map(q, pads)))
+    o.append("static const char *const pad_name[] = { %s };" % ", ".join(q(p[1]) for p in launcher.PAD_BUTTONS))
+    o.append("#define DISC_TEXT " + q(g.disc_text))
+    return "\n".join(o) + "\n"
+
+
+def brand_h():
+    """logo + names, "Coming soon!" and the icon as C bytes"""
+    o = []
+    for name, (w, h, png) in (("rail", brand.rail(2)), ("soon", brand.soon(2)), ("icon", (256, 256, brand.art(256, 256, *brand.block(256))))):
+        o.append(f"enum {{ {name}_w = {w}, {name}_h = {h} }};\nstatic const unsigned char {name}_png[] = {{" + ",".join(map(str, png)) + "};\n")
+    return "".join(o)
+
+
 def collect(work, dxc):
     """package path -> bytes, all but zig/"""
     zig = os.path.join(one_dir("zig-win", "zig-"), "zig.exe")
@@ -112,17 +159,22 @@ def collect(work, dxc):
 
     src = our_sources()
     bake_font.bake(os.path.join(TP, "font-noto"), os.path.join(work, "installer_font.h"))
-    png = brand.header(2)   # logo + name for the window's top, as C bytes
-    with open(os.path.join(work, "installer_brand.h"), "w", newline="\n") as h:
-        h.write("static const unsigned char brand_png[] = {" + ",".join(map(str, png)) + "};\n")
+    for n, t in (("installer_brand.h", brand_h()), ("installer_settings.h", settings_h())):
+        with open(os.path.join(work, n), "w", encoding="ascii", newline="\n") as h:
+            h.write(t)
+    miniz = os.path.join(RC, "vendor", "libchdr", "deps", "miniz-3.1.1")
+    cjson = os.path.join(RC, "vendor", "cjson")
     lib = os.path.join(sdl, "lib", "libSDL3.so.0")
-    f = {"RugratsRecomp": cc("RugratsRecomp", GLIBC, "-std=c11", "-Wall", "-Wextra", "-DPLAT_POSIX", "-I", work, "-I", build.RUNTIME,
-                             "-I", os.path.join(sdl, "include"), os.path.join(RC, "linux", "installer.c"),
-                             os.path.join(build.RUNTIME, "plat_posix.c"), lib, "-lm", "-ldl", "-pthread", "-Wl,-rpath,$ORIGIN/lib"),
+    f = {"RugratsRecomp": cc("RugratsRecomp", GLIBC, "-std=c11", "-D_GNU_SOURCE=", "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES", "-Wall", "-Wextra", "-DPLAT_POSIX", "-I", work, "-I", build.RUNTIME,
+                             "-I", os.path.join(sdl, "include"), "-I", miniz, "-I", cjson, "-ffunction-sections", "-fdata-sections",
+                             "-Wl,--gc-sections", os.path.join(RC, "linux", "installer.c"), os.path.join(RC, "linux", "modlist.c"),
+                             os.path.join(build.RUNTIME, "plat_posix.c"), os.path.join(miniz, "miniz.c"),
+                             os.path.join(cjson, "cJSON.c"), lib, "-lm", "-ldl", "-pthread", "-Wl,-rpath,$ORIGIN/lib"),
          "tools/recomp": cc("recomp", "x86_64-linux-musl", "-std=c11", os.path.join(HERE, "recomp.c")),
          "tools/chd2bin": cc("chd2bin", "x86_64-linux-musl", "-w", "-I", os.path.join(RC, "vendor", "libchdr", "include"),
                              "-DWANT_RAW_DATA_SECTOR=1", "-DWANT_SUBCODE=1", "-DVERIFY_BLOCK_CRC=1",
                              os.path.join(HERE, "chd2bin.c"), os.path.join(RC, "vendor", "libchdr", "unity.c")),
+         "tools/upscale": cc("upscale", "x86_64-linux-musl", "-std=c11", os.path.join(HERE, "upscale.c"), "-lm"),
          "lib/libSDL3.so.0": read(lib)}
     for rel, data in src.items():
         n = rel.rsplit("/", 1)[-1]
@@ -130,6 +182,10 @@ def collect(work, dxc):
             f["src/runtime/" + n] = data
         elif re.match(r"recomp/vendor/(rcheevos|rl_achievements|cjson)/", rel):
             f["src/" + rel[7:]] = data
+        elif rel.startswith("recomp/mods/"):
+            f[rel[7:]] = data
+    for n in HD_PY:
+        f["tools/hd/" + n] = src["recomp/tools/" + n]
     for n in ("tagsites.txt", "regions.txt"):
         f["src/" + n] = src["recomp/tools/" + n]
     shaders = os.path.join(work, "shaders")
@@ -196,7 +252,7 @@ def check(path):
             if rel.startswith("zig/"):   # unchanged files of the pinned archive
                 continue
             data = t.extractfile(m).read()
-            if GAME_TYPES.search(rel):
+            if GAME_TYPES.search(rel) and not OUR_MOD_INI.match(rel):
                 bad.append(f"  {rel}: file type that could be game data")
             if release_check.GEN_LABEL.search(data) or release_check.GEN_FUNC.search(data):
                 bad.append(f"  {rel}: generated game code")

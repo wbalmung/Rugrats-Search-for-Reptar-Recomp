@@ -184,6 +184,22 @@ def header(k):
     return art(round(HEADER[0] * k), round(HEADER[1] * k), *place(parts, k))
 
 
+def rail(k):
+    """The top of launcher.py's rail: the logo over the name, 196k x 180k at most; returns (width, height, PNG bytes) at k = 1"""
+    parts, y = list(place(block(72), 1, (196 - 72) / 2, 0)), 82
+    for text, look, gap in ((NAME, ("#ffffff", ACCENT), 0), (SUB, (LAVENDER,), 2)):
+        high, letters = wordmark(text, 196, *look)
+        parts += place(letters, 1, 0, y + gap)
+        y += gap + high
+    return 196, y, art(196 * k, y * k, *place(parts, k))
+
+
+def soon(k):
+    """launcher.py's page of a game that is not ready yet; as rail()"""
+    high, letters = wordmark("Coming soon!", 420, "#ffffff", ACCENT)
+    return 420, high, art(420 * k, high * k, *place(letters, k))
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)

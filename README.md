@@ -157,7 +157,7 @@ Full details (controls, every option, how the recompiler and runtime work, debug
 
 `recomp/tools/make_linux.py` makes `RugratsRecomp-Linux-x64.AppImage` (55 MB: allow it to run, then start it) and the same
 thing as `RugratsRecomp-Linux-x64.tar.xz` (44 MB: unpack it, start `RugratsRecomp`). No game data in either. Pick your disc image (`.bin`, `.cue` or `.chd`, any disc in the table above), and it builds the game on your PC and becomes the Play
-button. In your app menu it is *Babygames: Rugrats Recomps*. Nothing else has to be installed. x86_64 only. Tested in a Debian 13 virtual machine so far, not on a real
+button. The window is the same as on Windows, with settings, mods, control bindings, RetroAchievements and *Add to Steam*. Studio Tour, the AI texture pack and TempleOS are only in the Windows version. In your app menu it is *Babygames: Rugrats Recomps*. Nothing else has to be installed. x86_64 only. Tested in a Debian 13 virtual machine so far, not on a real
 graphics card.
 
 For development: `python -I recomp/build.py <disc.bin> --target linux --out build_linux` cross-compiles a Linux (x86_64)

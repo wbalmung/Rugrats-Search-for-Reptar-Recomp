@@ -1,21 +1,26 @@
-/* Babygames: Rugrats Recomps for Linux (Search for Reptar): builds the game on this PC from the player's own disc image, then starts it.
+/* Babygames: Rugrats Recomps for Linux, the twin of launcher.py: builds Search for Reptar on this PC from the player's own
+   disc image, starts it, and has the same pages (installer_ui.h: the window, installer_extras.h: Steam, RetroAchievements,
+   shortcut, uninstall, HD textures; modlist.c: the mods).
 
    The program ships in a folder (.tar.xz) or an AppImage made by tools/make_linux.py, with no game data:
      RugratsRecomp       this program (AppRun is a link to it)
      lib/libSDL3.so.0    our SDL3 build
-     tools/recomp        tools/recomp.c (disc -> C, checks the SHA1); tools/chd2bin (.chd -> .bin)
+     tools/recomp        tools/recomp.c (disc -> C, checks the SHA1); tools/chd2bin (.chd -> .bin); tools/upscale +
+                         tools/hd/ (Make HD textures)
+     mods/               our example mods
      zig/                the compiler (zig cc: clang + lld + C library headers), unchanged, unused files left out
      src/                runtime/, vendor/, shaders/, sdlinc/, tagsites.txt, regions.txt (the seven discs), BUILD_ID (hash
                          of all that goes in a build)
    It never writes beside itself (an AppImage is read-only, RecompLauncher replaces the folder on an update).
    Everything goes into one game folder: rugrats, libSDL3.so.0, rugrats.ini, saves/, mods/, disc/ (a copy or unpacked
-   CHD), .recomplauncher-build (the BUILD_ID it was built from + the size of the disc image), and _build/ while building.
+   CHD), .recomplauncher-build (the BUILD_ID it was built from, the size of the picked disc image, the size of its
+   .bin), and _build/ while building. The launcher's own launcher.ini (install folder, shortcuts) is in the data folder.
 
    usage: RugratsRecomp                                             window: pick the disc, build, play
+          RugratsRecomp --dir=<folder>                      the same for a game in that folder
           RugratsRecomp --prepare [--game=<disc>] --dir=<folder>    RecompLauncher's setup step (no window)
           RugratsRecomp --play --dir=<folder> [game args]           start the built game (exit 2: nothing built)
    The two command lines behave like launcher.py's prepare() and play(). */
-#define _GNU_SOURCE
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <errno.h>
@@ -28,6 +33,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 #include "plat.h"
 
@@ -36,8 +42,11 @@
 #define ZIG_TARGET "x86_64-linux-gnu.2.31"
 
 static char pkg[PMAX], game[PMAX];   /* our own folder / the game folder */
+static char cfg[PMAX], dflt_game[PMAX];   /* launcher.ini / where the game goes when nothing else is chosen */
+static char zig[PMAX];   /* the compiler (find_zig) */
 static char build_id[128];
 static long long disc_size[16], disc_max;   /* src/regions.txt: every region's image has its own size */
+static char disc_name[16][40], disc_sha1[16][44];
 static int ndiscs;
 
 /* ---- shared state: the worker threads write, the window (or the progress printer) reads ---- */
@@ -53,7 +62,7 @@ static void logs(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
     SDL_LockMutex(mu);
-    if (cli) { puts(b); fflush(stdout); }
+    puts(b); fflush(stdout);   /* with a window too: a terminal then shows why a build failed */
     snprintf(logl[logn++ % 200], sizeof logl[0], "%s", b);
     SDL_UnlockMutex(mu);
 }
@@ -126,14 +135,19 @@ static void load_sizes(void) {
     char p[PMAX], l[1024];
     long long n;
     FILE *f = fopen(pj(p, pkg, "src/regions.txt"), "r");
-    while (f && ndiscs < 16 && fgets(l, sizeof l, f))
+    while (f && ndiscs < 16 && fgets(l, sizeof l, f)) {   /* name and sha1 come before the size */
+        l[strcspn(l, "\r\n")] = 0;
+        if (!strncmp(l, "name = ", 7)) snprintf(disc_name[ndiscs], sizeof disc_name[0], "%s", l + 7);
+        if (!strncmp(l, "sha1 = ", 7)) snprintf(disc_sha1[ndiscs], sizeof disc_sha1[0], "%s", l + 7);
         if (sscanf(l, "size = %lld", &n) == 1) { disc_size[ndiscs++] = n; if (n > disc_max) disc_max = n; }
+    }
     if (f) fclose(f);
 }
-static int is_disc_size(long long n) {
-    for (int i = 0; i < ndiscs; i++) if (disc_size[i] == n) return 1;
-    return 0;
+static int disc_of_size(long long n) {
+    for (int i = 0; i < ndiscs; i++) if (disc_size[i] == n) return i;
+    return -1;
 }
+static int is_disc_size(long long n) { return disc_of_size(n) >= 0; }
 static int built(void) {
     char p[PMAX], id[128];
     return fsize(pj(p, game, "rugrats")) > 0 && read_line(pj(p, game, MARK), id, sizeof id);
@@ -149,19 +163,29 @@ static int built_from(long long size) {
     const char *s = read_line(pj(p, game, MARK), id, sizeof id) ? strchr(id, ' ') : NULL;
     return s && atoll(s) == size;
 }
+static int built_region(void) {   /* the disc the game was built from, -1 = a build from before this was kept */
+    char p[PMAX], id[128];
+    long long a = 0, b = 0;
+    if (!read_line(pj(p, game, MARK), id, sizeof id) || !strchr(id, ' ')) return -1;
+    sscanf(strchr(id, ' '), "%lld %lld", &a, &b);
+    return disc_of_size(b ? b : a);
+}
 static void saved_disc(char *out) {
     char ini[PMAX];
     plat_ini_get(pj(ini, game, "rugrats.ini"), "game", "disc", "", out, PMAX);
 }
 
-/* ---- programs: run one, collect its output (line() sees each line), return the exit code (-1: could not start) ---- */
-static int run(char **argv, char **out, void (*line)(const char *)) {
+/* ---- programs: run one, collect its output (line() sees each line), return the exit code (-1: could not start, or
+   stopped by *stop) ---- */
+static int run_stop(char **argv, char **out, void (*line)(const char *), SDL_AtomicInt *stop) {
     SDL_PropertiesID p = SDL_CreateProperties();
     SDL_Environment *env = SDL_CreateEnvironment(true);
     char c[PMAX];
     pj(c, game, "_build/cache");
     SDL_SetEnvironmentVariable(env, "ZIG_GLOBAL_CACHE_DIR", c, true);
     SDL_SetEnvironmentVariable(env, "ZIG_LOCAL_CACHE_DIR", c, true);
+    pj(c, pkg, "zig/lib");
+    SDL_SetEnvironmentVariable(env, "ZIG_LIB_DIR", c, true);
     SDL_UnsetEnvironmentVariable(env, "LD_LIBRARY_PATH");
     SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv);
     SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
@@ -176,7 +200,7 @@ static int run(char **argv, char **out, void (*line)(const char *)) {
     char *b = malloc(cap);
     int code = -1, killed = 0;
     for (;;) {
-        if (!killed && SDL_GetAtomicInt(&cancel)) { SDL_KillProcess(pr, true); killed = 1; }
+        if (!killed && SDL_GetAtomicInt(stop)) { SDL_KillProcess(pr, true); killed = 1; }
         if (len + 2048 > cap) b = realloc(b, cap *= 2);
         size_t n = SDL_ReadIO(io, b + len, 2047);
         if (!n) {
@@ -193,6 +217,7 @@ static int run(char **argv, char **out, void (*line)(const char *)) {
     if (out) *out = b; else free(b);
     return killed ? -1 : code;
 }
+static int run(char **argv, char **out, void (*line)(const char *)) { return run_stop(argv, out, line, &cancel); }
 static void log_all(char *out) { for (char *s, *l = strtok_r(out, "\n", &s); l; l = strtok_r(NULL, "\n", &s)) logs("%s", l); }
 
 /* ---- the disc ---- */
@@ -262,10 +287,19 @@ static void add_dir(const char *dir, const char *pre, int o1) {
     for (int i = 0; i < n; i++) if (!strchr(g[i], '/')) add_job(dir, g[i], pre, o1);
     SDL_free(g);
 }
+/* Zig starts itself again by the path of its own program (/proc/self/exe). In a mounted AppImage (FUSE) newer kernels
+   can add " (deleted)" to that path (Steam Deck, SteamOS 3.9, kernel 7.2: "failed to spawn: FileNotFound"), so there the
+   program is run from a copy in _build; its lib/ stays in the package (ZIG_LIB_DIR in run()). */
+static int find_zig(void) {
+    struct statfs s;
+    char from[PMAX], d[PMAX];
+    pj(from, pkg, "zig/zig");
+    if (statfs(from, &s) || (unsigned long)s.f_type != 0x65735546ul) { strcpy(zig, from); return 1; }   /* FUSE_SUPER_MAGIC */
+    SDL_CreateDirectory(pj(d, game, "_build/zig"));
+    return copy_file(from, pj(zig, d, "zig"), 0755, 0, 0, NULL);
+}
 static int SDLCALL compile_thread(void *u) {
-    char zig[PMAX];
     (void)u;
-    pj(zig, pkg, "zig/zig");
     while (!SDL_GetAtomicInt(&job_failed) && !SDL_GetAtomicInt(&cancel)) {
         int i = SDL_AddAtomicInt(&next_job, 1), n = 0;
         if (i >= njobs) break;
@@ -345,10 +379,10 @@ static int compile_all(void) {
     return !SDL_GetAtomicInt(&job_failed) && !SDL_GetAtomicInt(&cancel);
 }
 static int link_game(void) {
-    char zig[PMAX], out[PMAX], lib[PMAX], *log = NULL;
+    char out[PMAX], lib[PMAX], *log = NULL;
     static char *av[600];
     int n = 0;
-    av[n++] = pj(zig, pkg, "zig/zig"); av[n++] = "cc"; av[n++] = "-target"; av[n++] = ZIG_TARGET;
+    av[n++] = zig; av[n++] = "cc"; av[n++] = "-target"; av[n++] = ZIG_TARGET;
     for (int i = 0; i < njobs; i++) av[n++] = jobs[i].obj;
     av[n++] = "-o"; av[n++] = pj(out, game, "_build/rugrats");
     av[n++] = pj(lib, pkg, "lib/libSDL3.so.0");
@@ -361,10 +395,19 @@ static int link_game(void) {
 
 static const char INI[] =
     "[game]\n; Your Rugrats: Search for Reptar disc image. Only read, never written.\ndisc=\n\n"
-    "[video]\n; Everything here can be changed in the game's menu.\n; 1 = 16:9 widescreen, 0 = original 4:3\nwidescreen=1\n"
+    "[video]\n; Everything here can be changed in the launcher's Settings tab, or in game with F1.\n; 1 = 16:9 widescreen, 0 = original 4:3\nwidescreen=1\n"
     "scale=3\nfullscreen=0\n; gameplay frame rate. 60/75/100/150 are perfectly even.\nfps=60\nvsync=1\n"
     "; internal resolution 1..9 (4 is about 1080p, 9 is 4K)\ninternal=2\noverclock=4\nrealtime_step=1\n";
 
+/* Steam Deck (LCD "Jupiter", OLED "Galileo"), in Desktop Mode too: a new rugrats.ini starts the game in fullscreen */
+static int steam_deck(void) {
+    char v[64], n[64];
+    read_line("/sys/class/dmi/id/sys_vendor", v, sizeof v);
+    read_line("/sys/class/dmi/id/product_name", n, sizeof n);
+    return !strcmp(v, "Valve") && (!strcmp(n, "Jupiter") || !strcmp(n, "Galileo"));
+}
+
+static void copy_example_mods(void);
 static char job_disc[PMAX];
 static int job_copy;
 static void recomp_line(const char *l) {
@@ -381,7 +424,7 @@ static int build_game(void) {
     int chd = has_ext(disc, ".chd");
     if (has_ext(disc, ".cue") && !resolve_cue(disc)) return 0;
     if (fsize(disc) < 0) return wrong_disc("Your disc image can't be read: %s", disc);
-    long long picked_size = fsize(disc);
+    long long picked_size = fsize(disc), bin_size;
     if (chd) { if (!unpack_chd(disc)) return 0; }
     else if (!is_disc_size(picked_size))
         return wrong_disc("This isn't a supported disc image: it has %lld bytes, and no release's .bin has that size.", picked_size);
@@ -394,7 +437,8 @@ static int build_game(void) {
         if (sha) return wrong_disc("This isn't a supported disc image: its SHA1 is none of the seven releases'. It may be a changed or bad copy.");
         return fail("Reading the game's code from the disc failed. The log below says why.");
     }
-    if (!compile_all()) return 0;
+    bin_size = fsize(disc);
+    if (!find_zig() || !compile_all()) return 0;
     step(0.93f, "Linking the game");
     if (!link_game()) return 0;
     if (chd) {   /* not earlier: it may be another region's than the game that is there now */
@@ -416,12 +460,15 @@ static int build_game(void) {
     if (fsize(q) < 0) {
         FILE *f = fopen(q, "w");
         if (f) { fputs(INI, f); fclose(f); }
+        if (steam_deck()) plat_ini_set(q, "video", "fullscreen", "1");
     }
     if (!plat_ini_set(q, "game", "disc", full)) return fail("Couldn't write %s.", q);
     FILE *f = fopen(p, "w");
     if (!f) return fail("Couldn't write %s.", p);
-    fprintf(f, "%s %lld\n", build_id, picked_size);
-    return fclose(f) ? fail("Couldn't write %s.", p) : 1;
+    fprintf(f, "%s %lld %lld\n", build_id, picked_size, bin_size);
+    if (fclose(f)) return fail("Couldn't write %s.", p);
+    copy_example_mods();
+    return 1;
 }
 static int SDLCALL worker(void *u) {
     (void)u;
@@ -480,6 +527,10 @@ static int prepare(const char *disc) {
     return 1;
 }
 
+#include "installer_font.h"   /* these three: made by make_linux.py */
+#include "installer_brand.h"
+#include "installer_settings.h"
+#include "installer_extras.h"
 #include "installer_ui.h"
 
 int main(int argc, char **argv) {
@@ -500,9 +551,16 @@ int main(int argc, char **argv) {
         else pj(game, p, dir);
     } else {
         const char *rl = getenv("RECOMPLAUNCHER_DATA"), *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
-        if (rl && *rl) pj(game, rl, "game");
-        else if (x && *x == '/') pj(game, x, "RugratsRecomp/game");
-        else pj(game, h && *h ? h : "/tmp", ".local/share/RugratsRecomp/game");
+        if (rl && *rl) snprintf(p, sizeof p, "%s", rl);
+        else if (x && *x == '/') pj(p, x, "RugratsRecomp");
+        else pj(p, h && *h ? h : "/tmp", ".local/share/RugratsRecomp");
+        pj(cfg, p, "launcher.ini");
+        pj(game, p, "game");
+    }
+    strcpy(dflt_game, game);
+    if (cfg[0] && !do_prep) {
+        plat_ini_get(cfg, "launcher", "install_dir", "", p, sizeof p);
+        if (p[0] == '/') strcpy(game, p);
     }
     if (do_play) return play(argc, argv);
     if (!read_line(pj(p, pkg, "src/BUILD_ID"), build_id, sizeof build_id)) {

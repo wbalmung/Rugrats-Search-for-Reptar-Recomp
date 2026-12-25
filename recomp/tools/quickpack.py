@@ -121,6 +121,7 @@ def main():
     ap.add_argument("--disc", help="your Rugrats .bin")
     ap.add_argument("--extra", help="a textures_dump folder: what the level files don't hold")
     ap.add_argument("--cc", default="", help="clang to build the upscaler with")
+    ap.add_argument("--upscaler", default="", help="upscale.c already built (the Linux download): no compiler needed")
     ap.add_argument("--level", type=int, help="only this level (0..31)")
     ap.add_argument("--only", type=int, help="only the first n pictures (a quick look)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="pictures at once")
@@ -147,7 +148,7 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix="rugrats_upscale_")
     try:
-        exe = build_upscaler(find_cc(a.cc), tmp)
+        exe = a.upscaler or build_upscaler(find_cc(a.cc), tmp)
         local, workers, lock = threading.local(), [], threading.Lock()
 
         def one(name):

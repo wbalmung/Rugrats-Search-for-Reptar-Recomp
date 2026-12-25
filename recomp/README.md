@@ -129,7 +129,10 @@ right half = camera). Off: the sticks are drawn at their rest places. Bright = o
 
 **The download for players**: `python -I recomp/tools/make_linux.py` (on Windows) writes
 `dist/RugratsRecomp-Linux-x64.tar.xz` and `.AppImage` (the same files; `tools/squashfs.py` packs them, no other program
-needed). Both carry a Linux version of `recomplauncher.json`. The app in them (`recomp/linux/installer.c` + `installer_ui.h`) checks the disc,
+needed). Both carry a Linux version of `recomplauncher.json`. The app in them (`recomp/linux/`) is `launcher.py`'s twin in C: the same window
+(Play, Settings, Mods, control bindings, RetroAchievements, Steam, shortcut, uninstall), also with a controller. `make_linux.py` takes the
+settings, bindings and pictures from `launcher.py` / `brand.py`; a change to a page itself has to be made in `installer_ui.h` too. Only
+on Windows: Studio Tour, the AI texture pack, TempleOS, Discord status. "Make HD textures" needs `python3` on the player's system. It checks the disc,
 translates it with `tools/recomp.c`, compiles with the carried Zig (`zig cc`, glibc 2.31 or newer) and starts the game. The
 game folder is `~/.local/share/RugratsRecomp/game` (`$RECOMPLAUNCHER_DATA/game` under RecompLauncher). Without a window:
 `RugratsRecomp --prepare --game=<disc> --dir=<folder>` and `--play --dir=<folder>`. The script needs, in

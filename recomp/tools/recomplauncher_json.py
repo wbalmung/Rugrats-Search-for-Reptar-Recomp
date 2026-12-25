@@ -29,6 +29,14 @@ import launcher  # noqa: E402
 import regions  # noqa: E402  (launcher.py put tools on the path)
 
 GAME = "{data}/game"
+# rows the Linux build doesn't have; its own launcher leaves them out too
+LINUX_HIDDEN = {("discord", "enabled"), ("video", "ao")}
+
+
+def linux_words(s):
+    return s.replace("GPU (D3D11)", "GPU (Vulkan)")
+
+
 # rows that make no sense on the launcher's page (quick-save slot is picked in game with F6)
 SKIP = {("game", "slot")}
 # rows for testers and texture-pack makers: behind "Show Advanced Options"
@@ -52,7 +60,7 @@ def label_of(names, v, i):
 
 def settings():
     rows = []
-    for tab, label, sec, key, default, values, names, hint in launcher.SETTINGS:
+    for tab, label, sec, key, default, values, names, hint in launcher.REPTAR_G.settings:   # not SETTINGS: that has Studio Tour's rows too
         if (sec, key) in SKIP:
             continue
         k = f"{sec}/{key}"
@@ -121,8 +129,9 @@ def linux_text():
     m["prepare"]["program"] = m["start"]["program"] = ["RugratsRecomp-Linux-x64.AppImage", "RugratsRecomp"]
     m["prepare"]["done"][0] = GAME + "/rugrats"
     m["system"] = {"linux": {"glibc": "2.31", "graphics": {"vulkan": "1.0"}}}
-    m["settings"] = [s for s in m["settings"] if s["id"] != "discord_enabled"]   # Windows only so far
-    return text(m).replace("GPU (D3D11)", "GPU (Vulkan)")
+    hidden = {f"{s}_{k}" for s, k in LINUX_HIDDEN}
+    m["settings"] = [s for s in m["settings"] if s["id"] not in hidden]
+    return linux_words(text(m))
 
 
 def main():

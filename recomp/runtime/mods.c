@@ -301,14 +301,16 @@ static int parse_text(Mod *m, char *line, int ln) {
         o[n++] = (char)c;
     }
     o[n] = 0;
+    if (!text_at((int)id)) { m->text[id][0] = 0; return 1; }   /* the other texts still work */
+#ifndef MODS_LIST_ONLY   /* linux/modlist.c lists the mods without the game: only the game can check this */
     uint32_t p;
     char org[TEXT_MAX * 2 + 1] = "", a[16], b[16];
-    if (!text_at((int)id)) { m->text[id][0] = 0; return 1; }   /* the other texts still work */
     if (!exe_copy(text_at((int)id), (uint8_t *)&p, 4) || !exe_copy(p, (uint8_t *)org, sizeof org - 1))
         FAIL("line %d: this game version has no text %ld", ln, id);
     text_specs(org, a, sizeof a);
     text_specs(o, b, sizeof b);
     if (strcmp(a, b)) FAIL("line %d: text %ld must keep the original's %%d and %%s, in the same order", ln, id);
+#endif
     m->ntext++;
     return 1;
 }

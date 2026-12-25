@@ -1511,7 +1511,7 @@
     {
       "id": "game_cookie_fixes",
       "label": "Cookie Race Fixes",
-      "help": "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it; the backyard cookie by Spike's doghouse sits on the race path. Applies when Cookie Race loads. Original: as on the disc.",
+      "help": "Fixed: Cookie Race's bathroom looks like the house's: the toilet gets its texture, the sink cabinet is back and the trash can and rug are where they belong; the cookie bowl and the tray beside it sit on the kitchen table instead of floating above it; the backyard cookie by Spike's doghouse sits on the race path; the black patch on the upstairs hallway wall is gone. Applies when Cookie Race loads. Original: as on the disc.",
       "group": "Enhancements",
       "choices": [
         {

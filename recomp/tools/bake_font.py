@@ -1,13 +1,17 @@
-"""Draw the ASCII letters of a font once and write them as a C header, for the Linux installer's window
+"""Draw the Latin letters (ASCII + Latin-1) of a font once and write them as a C header, for the Linux installer's window
 (linux/installer_ui.h). Run by make_linux.py; the header goes to the build folder and is never committed.
 Windows only (GDI draws the letters). Used with Noto Sans (SIL Open Font License 1.1).
 
-The letters are drawn at twice the size the window uses, so they stay sharp up to a 1920x1080 window."""
+Every font is drawn twice: at its own size (used at 100% display scaling, dot for dot) and at double size (the rest)."""
 import ctypes as C
 import os
 from ctypes import wintypes as W
 
-SIZES = [("SMALL", "Regular", 26), ("BODY", "Regular", 38), ("TITLE", "SemiBold", 64)]   # name, style, em in pixels
+# name, style, em in pixels: launcher.py's 9, 10, 10 bold, 11 bold, 12 bold, 16 bold and 21 bold (points at 96 dpi)
+FONTS = [("F_SMALL", "Regular", 12), ("F_BODY", "Regular", 13), ("F_BOLD", "SemiBold", 13), ("F_TAB", "SemiBold", 14),
+         ("F_HEAD", "SemiBold", 16), ("F_PLAY", "SemiBold", 21), ("F_TITLE", "SemiBold", 28)]
+CHARS = [*range(32, 127), *range(160, 256), 0x2022]   # font_index() in installer_ui.h
+SIZES = [(n, s, em * k) for k in (1, 2) for n, s, em in FONTS]
 
 
 class GLYPHMETRICS(C.Structure):
@@ -38,7 +42,7 @@ def bake(font_dir, out):
         g.GetTextFaceW(dc, 64, name)
         if not name.value.startswith("Noto Sans"):   # GDI silently picks another font when the name is unknown
             raise SystemExit(f"{face}: got {name.value} instead")
-        for ch in range(32, 127):
+        for ch in CHARS:
             m = GLYPHMETRICS()
             n = g.GetGlyphOutlineW(dc, ch, 6, C.byref(m), 0, None, C.byref(mat))   # GGO_GRAY8_BITMAP: 0..64
             if n == 0xFFFFFFFF or n < 0:
@@ -54,9 +58,11 @@ def bake(font_dir, out):
                 data += bytes(min(255, v * 255 // 64) for v in buf.raw[y * pitch:y * pitch + m.w])
     with open(out, "w", encoding="ascii", newline="\n") as f:
         f.write("/* Made by tools/bake_font.py from Noto Sans, (c) Google, SIL Open Font License 1.1 (licenses/). */\n")
-        f.write("static const struct { unsigned char w, h; short x, y, adv; unsigned off; } font_glyph[%d][95] = {\n" % len(SIZES))
+        f.write("enum { %s, F_N };\n" % ", ".join(n for n, _, _ in FONTS))
+        f.write("static const unsigned char font_em[F_N] = { %s };\n" % ", ".join(str(em) for _, _, em in FONTS))
+        f.write("static const struct { unsigned char w, h; short x, y, adv; unsigned off; } font_glyph[%d][%d] = {\n" % (len(SIZES), len(CHARS)))
         for i in range(len(SIZES)):
-            f.write("{" + ",".join("{%d,%d,%d,%d,%d,%d}" % x for x in glyphs[i * 95:i * 95 + 95]) + "},\n")
+            f.write("{" + ",".join("{%d,%d,%d,%d,%d,%d}" % x for x in glyphs[i * len(CHARS):(i + 1) * len(CHARS)]) + "},\n")
         f.write("};\nstatic const unsigned char font_px[] = {\n")
         for i in range(0, len(data), 64):
             f.write(",".join(map(str, data[i:i + 64])) + ",\n")
