@@ -388,8 +388,8 @@ SETTINGS = [
      "the backyard and behind the windows, under a grey sky and with snow on the lawn, the hedges, the big tree and the roofs. Reptar wears a Santa hat on the TV. "
      "The tree applies when the house loads."),
     ("Enhancements", "Egg Hunt Enhancements", "game", "egg_angelica", 1, BOOL, OFF_ON,
-     "On: Egg Hunt is a race against Angelica with no clock. Drop your eggs off at the basket by the living room TV: the first with "
-     "18 of the 35 eggs in it wins. She steals eggs you still carry, and shoves you aside if you stand in her way. The counters read "
+     "On: Egg Hunt is a race against Angelica with no clock. Drop your eggs off at the basket with the arrow, "
+     "right of the living room TV; hers is on the left. The first with 18 of the 35 eggs in the basket wins. She steals eggs you still carry, and shoves you aside if you stand in her way. The counters read "
      "7(2): 7 in the basket, 2 still carried. In first person you see your basket fill up. "
      "Also fixes the level: the bulbs over the bathroom mirror get their texture instead of showing as green squares, the kitchen's lamp "
      "and wall cupboards hang as high as in the house, and toys (and the alphabet block) can be picked up. "

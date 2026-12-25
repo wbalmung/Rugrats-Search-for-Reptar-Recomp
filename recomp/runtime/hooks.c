@@ -4917,16 +4917,20 @@ static void er_draw(uint32_t o) {
    with a mound of eggs, which starts at the rim, but no inside. EB_HEAP = a copy of that model without its basket (the
    faces with 794's texture), made in the RAM extension at every draw, so nothing to save. In 794's basket the mound sinks
    with fewer eggs, narrower toward the bottom, and is at its own height with EB_N.
-   - In the house (eb_world): for the eggs brought to it.
+   - In the house (eb_world): for the eggs the player brought to it.
+   - Angelica's (eb_hers, user, 2026-12-24): a second 794 on the other side of the TV for the eggs she brought, drawn after
+     the basket's room like the decorations (decor[]).
    - First person (eb_fp): held in the view's lower left corner, for the eggs the player has on him; it dips when one goes
      in. Drawn like the corner toy (fp_vm_draw) over everything. RUGRATS_FPBASKET=0 = off. */
 #define EB_ID     794u
 #define EB_FULL   796u
 #define EB_OBJ    0x807F0000u                           /* object record; free RAM extension (decor[] below, ltbl_oven.c above) */
+#define EB_HERS   0x807F0100u                           /* object record of Angelica's basket */
 #define EB_HEAP   0x807F0200u
 #define EB_BOWL   0x807F3200u                           /* 794 with a darker inside, for first person */
 #define EB_MAX    0x3000u                               /* room for it (796 is 0xed8 bytes) */
 #define EB_N      18
+#define EB_BACK   130.0
 static int eb_in;                                       /* 1 = one of these draws is running */
 static uint32_t eb_model(uint32_t id) {
     const uint32_t tbl = mem_r32(0x800C4A8Cu), nr = mem_r32(0x800C4A9Cu);
@@ -5001,6 +5005,33 @@ static int eb_bowl(uint32_t src) {
     mem_w32(d, 0x100ffu); mem_w32(d + 4, 0);
     return 1;
 }
+/* how far from the bowl's axis (cx, cz) toward p a point may go to stay inside the wicker: 1 = p itself is inside. The bowl is
+   convex: p against the plane of each of its side faces (those without a corner of the handle). EB_IN units clear of them:
+   the renderer's object sort lets faces less than 24 apart (RUGRATS_OBJGAP) keep the game's order, eggs over wicker */
+#define EB_IN 40
+static double eb_inside(uint32_t model, double cx, double cz, const double p[3]) {
+    const uint32_t vo = mem_r32(model + 0x14), f = mem_r32(model + 0x1c), n = mem_r16(f + 2);
+    double u = 1;
+    if (mem_r16(f) != 0x24) return 1;
+    for (uint32_t i = 0; i < n && i < 256; i++) {
+        double c[3][3], q[3]; int up = 0;
+        for (uint32_t k = 0; k < 3; k++) {
+            const uint32_t v = vo + 8u * mem_r8(f + 8 + i * 24 + k);
+            for (uint32_t a = 0; a < 3; a++) c[k][a] = (int16_t)mem_r16(v + 2 * a);
+            up |= c[k][1] < -20;
+        }
+        if (up) continue;
+        for (int a = 0; a < 3; a++) {
+            const int b = (a + 1) % 3, d = (a + 2) % 3;
+            q[a] = (c[1][b] - c[0][b]) * (c[2][d] - c[0][d]) - (c[1][d] - c[0][d]) * (c[2][b] - c[0][b]);
+        }
+        double room = q[0] * (c[0][0] - cx) + q[1] * (c[0][1] - p[1]) + q[2] * (c[0][2] - cz), go = q[0] * (p[0] - cx) + q[2] * (p[2] - cz);
+        if (room < 0) { room = -room; go = -go; }
+        room = fmax(0, room - EB_IN * sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]));
+        if (go > 0 && room < go * u) u = room / go;
+    }
+    return u;
+}
 static int eb_heap(uint32_t full, uint32_t model, double n) {   /* the mound for n eggs in the basket `model` */
     if (!eb_split(full, EB_HEAP, eb_clut(model))) return 0;
     int lo[2] = { 32767, 32767 }, hi[2] = { -32768, -32768 };   /* 794's rim is not centred on its origin */
@@ -5015,27 +5046,47 @@ static int eb_heap(uint32_t full, uint32_t model, double n) {   /* the mound for
     const uint32_t nv = mem_r32(EB_HEAP + 0x10) & 0xffff, vo = mem_r32(EB_HEAP + 0x14);
     for (uint32_t i = 0; i < nv; i++) {
         const uint32_t v = vo + 8 * i;
-        mem_w16(v, (uint16_t)(int)lround((int16_t)mem_r16(v) * s + cx));
-        mem_w16(v + 2, (uint16_t)(int)lround((int16_t)mem_r16(v + 2) + down));
-        mem_w16(v + 4, (uint16_t)(int)lround((int16_t)mem_r16(v + 4) * s + cz));
+        const double p[3] = { (int16_t)mem_r16(v) * s + cx, (int16_t)mem_r16(v + 2) + down, (int16_t)mem_r16(v + 4) * s + cz };
+        const double at[3] = { p[0], fmax(p[1], 29), p[2] }, u = down > 0 ? eb_inside(model, cx, cz, at) : 1;   /* 29 = the rim */
+        mem_w16(v, (uint16_t)(int)lround(cx + (p[0] - cx) * u));
+        mem_w16(v + 2, (uint16_t)(int)lround(p[1]));
+        mem_w16(v + 4, (uint16_t)(int)lround(cz + (p[2] - cz) * u));
     }
     return 1;
 }
-static void eb_obj(uint32_t model, uint8_t room, const double pos[3], const double M[9]) {
-    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(EB_OBJ + i, 0);
-    mem_w32(EB_OBJ + 0x40, 0x80031b84u); mem_w32(EB_OBJ + 0x88, model); mem_w16(EB_OBJ + 0x96, EB_ID);
-    mem_w8(EB_OBJ + 0x3b, room);
-    mem_w32(EB_OBJ + 0x60, mem_r32(0x800C3F24u) - 1u);
-    vm_put(EB_OBJ, pos, M);
+static void eb_rec(uint32_t o, uint32_t model, uint8_t room, const double pos[3], const double M[9]) {
+    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(o + i, 0);
+    mem_w32(o + 0x40, 0x80031b84u); mem_w32(o + 0x88, model); mem_w16(o + 0x96, EB_ID);
+    mem_w8(o + 0x3b, room);
+    mem_w32(o + 0x60, mem_r32(0x800C3F24u) - 1u);
+    vm_put(o, pos, M);
 }
-int eggrival_fill(int fp);
+static void eb_obj(uint32_t model, uint8_t room, const double pos[3], const double M[9]) { eb_rec(EB_OBJ, model, room, pos, M); }
+int eggrival_fill(int which);
+uint32_t eggrival_basket(uint32_t room, double pos[3]);
+/* Angelica's basket, if it stands in this room: its object, ready to be drawn (rt_hook_80033818), else 0 */
+static uint32_t eb_hers(uint32_t room) {
+    static const double M[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    double p[3];
+    const uint32_t b = mem_r32(0x800C5678u) == 18 ? eggrival_basket(room, p) : 0;
+    if (!b) return 0;
+    eb_rec(EB_HERS, mem_r32(b + 0x88), (uint8_t)room, p, M);
+    return EB_HERS;
+}
 static void eb_world(uint32_t o) {                      /* before the basket's own draw, same arguments */
-    const int n = eggrival_fill(0);
+    const int n = eggrival_fill(o == EB_HERS ? 2 : 0);
     const uint32_t full = n > 0 ? eb_model(EB_FULL) : 0, model = mem_r32(o + 0x88);
     if (!full || !model || !eb_heap(full, model, n)) return;
     double p[3], M[9];
     for (int a = 0; a < 3; a++) p[a] = (int32_t)mem_r32(o + 0x18 + 4u * (uint32_t)a);
     for (int k = 0; k < 9; k++) M[k] = (int16_t)mem_r16(o + 4 + 2u * (uint32_t)k) / 4096.0;
+    /* EB_BACK units farther from the eye and larger by as much: the same pixels, sorted behind the wicker in front of it
+       (without it eggs came out through the front of a basket with few in it, seen from low down) */
+    double e[3], d = 0;
+    for (int a = 0; a < 3; a++) { e[a] = (int32_t)mem_r32(cpu.r[5] + 0x14 + 4u * (uint32_t)a); d += (p[a] - e[a]) * (p[a] - e[a]); }
+    const double far = 1 + EB_BACK / fmax(sqrt(d), 400);
+    for (int a = 0; a < 3; a++) p[a] = e[a] + (p[a] - e[a]) * far;
+    for (int k = 0; k < 9; k++) M[k] *= far;
     eb_obj(EB_HEAP, mem_r8(o + 0x3b), p, M);
     uint32_t save[32], hi = cpu.hi, l = cpu.lo;
     memcpy(save, cpu.r, sizeof save);
@@ -8769,6 +8820,20 @@ static void snow_draw(int slot, uint8_t *rec, uint32_t len, const int32_t pos[3]
     }
     free(rec);
 }
+/* Egg Hunt: the arrow over the player's basket, so he can tell it from Angelica's (user, 2026-12-24); our own model, slowly
+   turning and bobbing, while the race is on. Egg Hunt has no snow: it borrows the first flakes' slot */
+uint8_t *seasonal_arrow(double yaw, uint32_t *len);
+static void eb_arrow(uint32_t cam, uint32_t rect, uint32_t room) {
+    int eggrival_untimed(void);
+    double p[3];
+    const uint32_t b = eggrival_untimed() ? eggrival_basket(room, p) : 0;
+    if (!b) return;
+    const double t = (double)snow_ticks / 300.0;
+    const int32_t at[3] = { (int32_t)mem_r32(b + 0x18) + 40, (int32_t)mem_r32(b + 0x1c) - 520 + (int32_t)lround(60 * sin(t * 3.5)), (int32_t)mem_r32(b + 0x20) };
+    uint32_t len = 0;
+    uint8_t *rec = seasonal_arrow(fmod(t * 1.6, 6.283185307179586), &len);
+    if (rec) snow_draw(0, rec, len, at, FACE_PZ, 0, cam, rect, room);
+}
 /* bit 0 = a backyard room, bit 1 + w = window w's room */
 static uint32_t snow_want(uint32_t room) {
     static int env = -2;
@@ -8947,7 +9012,8 @@ int rt_hook_80033818(void) {
         for (int k = 0; k < DECOR_N; k++) if (decor_want(k, cpu.r[4])) dec |= 1u << k;
     const uint32_t snow = (int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on() ? snow_want(cpu.r[4]) : 0;
     const int poof = gq_poof(cpu.r[4]);
-    if (portrait || dec || snow || poof) {
+    const uint32_t hers = eb_hers(cpu.r[4]);             /* Egg Hunt: Angelica's basket */
+    if (portrait || dec || snow || poof || hers) {
         static int pdraws;
         const uint32_t cam = cpu.r[5], rect = cpu.r[6], room = cpu.r[4];
         if (portrait) mem_w8(PORT_OBJ + 0x3b, (uint8_t)room);          /* its room */
@@ -8956,6 +9022,11 @@ int rt_hook_80033818(void) {
         if (portrait) {
             cpu.r[4] = PORT_OBJ; cpu.r[5] = cam; cpu.r[6] = rect;
             f_80031b84();                                /* + the portrait, like one of the room's objects */
+        }
+        if (hers) {
+            cpu.r[4] = hers; cpu.r[5] = cam; cpu.r[6] = rect;
+            f_80031b84();
+            eb_arrow(cam, rect, room);
         }
         for (int k = 0; k < DECOR_N; k++) {
             if (!(dec >> k & 1)) continue;

@@ -255,7 +255,7 @@ static MenuItem menu_items[] = {
       "front door, garlands around the doorways, a mistletoe, and light snow, a grey sky and a snowy yard outside. Two more presents "
       "lie in other rooms: carry one to the tree for a Reptar bar. Off: none of it.", T_ENH },
     { "Egg Hunt Enhancements", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
-      "On: a race with Angelica, no clock: the first to drop off 18 eggs at the basket by the TV wins. She steals eggs you "
+      "On: a race with Angelica, no clock: the first to drop off 18 eggs at the basket with the arrow wins. She steals eggs you "
       "carry, and shoves. 7(2) = 7 in it, 2 carried. Also mirror, lamp and cupboard fixes, and toys to pick up. Off: original.", T_ENH },
     { "Minigolf Fixes", MI_CHOICE, &opt.golf_fixes, v_bool, 2, shotwalk_names, NULL, NULL, "game", "golf_fixes", NULL,
       "Fixed: in the mini golf cutscenes every baby's mouth moves when they talk or cheer (Chuckie joins in the group "

@@ -1691,13 +1691,14 @@ put back exactly as it was before a cutscene starts. Egg Hunt has no walking ani
 player's own disc (her level, db 5: DB05ANM / FRM / ROT.BIN; format in the file's header comment). She takes an egg through
 the game's pickup routine `800514b0` with the item type blanked, so nothing is counted for the player. Her counter is built
 with the game's HUD calls. The end check `800797ec` compares your count with the goal at 0x800E2744; the goal is swapped for
-that one call. Route: 60 places to stand at an egg, 25 way points, 6 places under the high eggs and one at the basket in
+that one call. Route: 60 places to stand at an egg, 25 way points, 6 places under the high eggs and one at her basket in
 `er_node[]`. Tests: `RUGRATS_EGGANGLOG=1` logs, `RUGRATS_EGGANGSTART=<n>` starts her at egg place n,
 `RUGRATS_EGGSCORE=<you>,<Angelica>` sets the counts once.
 
-The basket (part of the option): eggs only count once they are in the basket beside the living room TV; walk up to it and yours
-go in. Angelica brings hers there five at a time, and can only steal eggs you still carry. A counter reads `7(2)`: 7 in the
-basket, 2 carried. With no eggs left in the house she comes after the ones you carry. The basket fills with a mound of eggs.
+The basket (part of the option): eggs only count once they are in a basket. Yours is the level's own one, right of the living room TV, with an
+arrow over it (our own model, `seasonal_arrow`); walk up to it and your eggs go in. Angelica brings hers, five at a time, to a second
+one left of the TV (drawn with the room, solid like the first: `er_solid`), and can only steal eggs you still carry. A counter reads `7(2)`: 7 in the
+basket, 2 carried. With no eggs left in the house she comes after the ones you carry. Both baskets fill with a mound of eggs.
 First person shows your own basket in the lower left corner, filling with the eggs you have on you (`RUGRATS_FPBASKET=0` = off).
 The mound is the one of the ending's full basket (object 796, loaded all along), copied in
 memory without its basket and lowered into the level's own one (794); `runtime/hooks.c` `eb_*`.

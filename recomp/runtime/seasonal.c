@@ -596,6 +596,24 @@ uint8_t *seasonal_poof(double t, uint32_t *len) {   /* NULL = nothing (left) to 
     return r;
 }
 
+/* Not a decoration: the arrow over the player's basket in Egg Hunt (hooks.c eb_arrow). Points down, its tip = origin */
+uint8_t *seasonal_arrow(double yaw, uint32_t *len) {
+    static const uint8_t col[3] = { 255, 214, 20 };
+    Mdl *m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    const double o[3] = { 0, -250, 0 };
+    const int tip = vtx(m, 0, 0, 0);
+    int e[4];
+    for (int k = 0; k < 4; k++) e[k] = vtx(m, 330 * cos(yaw + (k + 0.5) * M_PI / 2), -380, 330 * sin(yaw + (k + 0.5) * M_PI / 2));
+    for (int k = 0; k < 4; k++) tri(m, tip, e[k], e[(k + 1) % 4], o, col, 0, 1);
+    quad(m, e[0], e[1], e[2], e[3], o, col, 0, 0);
+    box(m, 0, -380, 0, 210, 210, 340, yaw, col);
+    uint32_t R;
+    uint8_t *r = pack(m, len, &R);
+    free(m);
+    return r;
+}
+
 /* which: 0 = tree, 1 = presents, 2 = front door wreath, 3 = stockings, 4..7 = string lights by
    rail piece (+ 8: the other bulbs lit), 8 / 9 = a present to carry, 16..18 = garland by shape, 19 = mistletoe, 20 + 8 * pose = fire. Returns a malloc'd model record, NULL on failure. */
 uint8_t *seasonal_model(int which, uint32_t *len) {

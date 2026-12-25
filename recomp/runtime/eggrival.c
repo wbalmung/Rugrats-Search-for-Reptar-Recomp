@@ -34,8 +34,9 @@
      same at once. ER_STEALCD between two thefts; after a shove she walks past him (er.ghost).
    - Clearly ahead (15 to under 10) she stops once and gloats (M_TAUNT). Her voice: er_say.
    - Egg Basket: eggs only count once they are
-     in the basket by the TV (the level's own object 794, only decoration on the disc). Counters: "in the basket(carried)".
-     She carries up to ER_CARRY. With no eggs left in the house she goes after the ones the player still carries.
+     in the basket right of the TV (the level's own object 794, only decoration on the disc; an arrow floats over it, hooks.c eb_arrow). Counters: "in the basket(carried)".
+     Hers go into a second basket on the other side of the TV (AB_*; user, 2026-12-24): our own object, drawn with the room
+     by hooks.c and solid like the first one (er_solid). She carries up to ER_CARRY. With no eggs left in the house she goes after the ones the player still carries.
    - The basket shows the eggs in it; in first person it is also carried in the view's corner (hooks.c eb_*).
 
    Route: er_node[] = a graph over the floor (made offline from the level's floors, walls and furniture, 384 units of
@@ -53,28 +54,28 @@
 
 #define ER_NSTOP 60
 #define ER_HIGH0 85              /* 85..90: stops for the high eggs */
-#define ER_BASKET 91             /* in front of the basket */
+#define ER_BASKET 91             /* in front of her basket */
 #define ER_NNODE 92              /* links of 85.. are only listed on their side (er_link) */
 static const struct { int32_t x, z; uint64_t see[2]; } er_node[ER_NNODE] = {
     { 8896, 3520, { 0x20000000001d0800ull, 0x0000000000000002ull } },
     { 7488, 12608, { 0x0000000000190c80ull, 0x0000000000000818ull } },
     { 39488, 16320, { 0x000e000000000000ull, 0x0000000000000200ull } },
-    { 1344, 21696, { 0x0000000000040480ull, 0x0000000000000808ull } },
+    { 1344, 21696, { 0x0000000000000480ull, 0x0000000000000808ull } },
     { 10944, 21696, { 0x0000000000001d00ull, 0x0000000000000000ull } },
     { 5440, 19904, { 0x0000000000102040ull, 0x0000000000000810ull } },
     { 7488, 19904, { 0x0000000000002020ull, 0x0000000000000000ull } },
     { 1216, 14016, { 0x000000000000080aull, 0x0000000000000898ull } },
     { 10560, 14656, { 0x0000002000000010ull, 0x0000000000000080ull } },
     { 39232, 12096, { 0x0000000400000000ull, 0x0000000000010000ull } },
-    { 1728, 10048, { 0x000000000004001aull, 0x0000000000000810ull } },
+    { 1728, 10048, { 0x000000000000001aull, 0x0000000000000810ull } },
     { 10944, 8384, { 0x0000000000000093ull, 0x0000000000000818ull } },
     { 1344, 5312, { 0x0000000000404010ull, 0x0000000000000032ull } },
     { 4928, 22720, { 0x0000000000000060ull, 0x0000000000000000ull } },
     { 1216, 704, { 0x2000000000599000ull, 0x0000000000000010ull } },
     { 5952, 1728, { 0x20000000001f4000ull, 0x0000000000000002ull } },
     { 11072, 704, { 0x200000000006c003ull, 0x0000000000000002ull } },
-    { 1856, -4800, { 0x2000000001158000ull, 0x0000000000000002ull } },
-    { 2752, -9408, { 0x2000000000138409ull, 0x0000000000000002ull } },
+    { 1856, -4800, { 0x2000000001118000ull, 0x0000000000000002ull } },
+    { 2752, -9408, { 0x2000000000118001ull, 0x0000000000000002ull } },
     { 10944, -8384, { 0x300000000010c003ull, 0x0000000000000100ull } },
     { 11072, -3776, { 0x20000000000ec023ull, 0x0000000000000002ull } },
     { 14656, -2240, { 0x9000000007c00000ull, 0x0000000000000100ull } },
@@ -147,7 +148,7 @@ static const struct { int32_t x, z; uint64_t see[2]; } er_node[ER_NNODE] = {
     { 50112, 8640, { 0x0670000000000000ull, 0x0000000000001404ull } },
     { 21056, 14656, { 0x4009f40000000000ull, 0x0000000000002200ull } },
     { 36032, -4160, { 0x0800000030000000ull, 0x0000000000000001ull } },
-    { 1600, -3264, { 0x2000000001500000ull, 0x0000000000000002ull } },
+    { 2752, -7616, { 0xa000000000158409ull, 0x0000000000000002ull } },
 };
 static int er_link(int u, int v) { return (er_node[u].see[v >> 6] >> (v & 63) | er_node[v].see[u >> 6] >> (u & 63)) & 1; }
 static int er_isstop(int s) { return s >= 0 && (s < ER_NSTOP || (s >= ER_HIGH0 && s < ER_BASKET)); }
@@ -175,6 +176,9 @@ void f_800514b0(void); void f_8008f8f4(void); void f_80090004(void); void f_8008
 #define ER_CARRY   5           /* Egg Basket: she goes to the basket with this many */
 #define ER_DROPR   1500.0      /* Egg Basket: the player's eggs go in from this near */
 #define BASKET_ID  794u
+#define AB_X       1950        /* her basket: left of the TV, in front of the plant; as high as the other one */
+#define AB_Z       -7300
+#define AB_R       740.0       /* the player gets this near to its middle, as to the other one (measured) */
 #define ER_SFX_IN  0x71u       /* eggs into the basket: the sound of picking one up (80051c08) */
 #define PLAYER_Y   779         /* the player's height, standing on the ground floor */
 #define ER_REACH   500.0       /* farthest an egg can be from its stop */
@@ -326,12 +330,12 @@ static void er_brief(uint8_t *d, uint32_t sum, int n, const char *const *line) {
 }
 void eggrival_brief(uint8_t *d) {
     static const struct { uint32_t sum; int n; const char *line[8]; } text[] = {
-        { 0xE9132A65u, 6, { "@00032", "@10025 Drop your", "eggs off at the basket by the TV,",      /* USA, Europe */
+        { 0xE9132A65u, 6, { "@00032", "@10025 Drop your", "eggs off at the basket right of the TV,",      /* USA, Europe */
             "or she'll steal them! The first to", "drop off 18 wins.", "Look out@50722" } },
-        { 0x8E3938EDu, 7, { "@00037", "@10020 Bring Deine", "in den Korb beim Fernseher, sonst",     /* Germany */
+        { 0x8E3938EDu, 7, { "@00037", "@10020 Bring Deine", "in den Korb rechts vom Fernseher, sonst",     /* Germany */
             "klaut sie sie Dir! Wer zuerst 18", "Eier im Korb hat, gewinnt.", "@50034", "@60009" } },
-        { 0x950F9FC8u, 7, { "@00034", "@10030 Lleva", "los tuyos a la cesta junto a la tele",        /* Spain */
-            "o te los robar\xe1. Gana el primero que", "meta 18 huevos. @51116", "@52805 @60017", "" } } };
+        { 0x950F9FC8u, 7, { "@00034", "@10030 Lleva", "los tuyos a la cesta a la derecha de",        /* Spain */
+            "la tele o te los robar\xe1. Gana el", "primero que meta 18 huevos.", "@51122", "@60017" } } };
     if (!er_on()) return;
     for (int i = 0; i < 3; i++) er_brief(d, text[i].sum, text[i].n, text[i].line);
 }
@@ -662,6 +666,15 @@ static void er_push(double ticks) {                     /* the player slides out
     er_call(f_8004a218, 0x80074030u, PLAYER, 0, 0, 0);
     er.push -= len;
 }
+static void er_solid(void) {                            /* her basket: the player goes around it, as around the other one */
+    const double px = (int32_t)mem_r32(PLAYER + 0x18), pz = (int32_t)mem_r32(PLAYER + 0x20), d = er_dist(AB_X, AB_Z, px, pz);
+    if (d >= AB_R || abs((int32_t)mem_r32(PLAYER + 0x1c) - PLAYER_Y) > 900) return;
+    const double ux = d > 1 ? (px - AB_X) / d : 1, uz = d > 1 ? (pz - AB_Z) / d : 0;
+    if (!er_clear(ux, uz, AB_R - d)) return;            /* not into a wall or the plant */
+    mem_w32(PLAYER + 0x18, (uint32_t)(int32_t)lround(AB_X + ux * AB_R));
+    mem_w32(PLAYER + 0x20, (uint32_t)(int32_t)lround(AB_Z + uz * AB_R));
+    er_call(f_8004a218, 0x80074030u, PLAYER, 0, 0, 0);
+}
 static int er_standing(void) {                          /* the player stands or walks on the ground floor */
     const uint8_t st = mem_r8(PLAYER + 0x18d);
     return (st == 0 || st == 2) && abs((int32_t)mem_r32(PLAYER + 0x1c) - PLAYER_Y) < 120;
@@ -774,10 +787,10 @@ static void er_step(double ticks) {
         if (er.t >= 2 * len) er_mode(M_WALK);
         break;
     }
-    case M_DROP: {                                      /* at the basket: her eggs go in */
-        const uint32_t b = er_basket_obj();
+    case M_DROP: {                                      /* at her basket: her eggs go in */
+        const uint32_t b = er_find();
         const double len = er_an[AN_PICK][0].len;
-        if (b && er_turn(atan2((int32_t)mem_r32(b + 0x18) - er.x, (int32_t)mem_r32(b + 0x20) - er.z) * 4096 / (2 * PI), ticks) >= 1) { er_sample(AN_IDLE, 0, AN_IDLE, want); break; }
+        if (er_turn(atan2(AB_X - er.x, AB_Z - er.z) * 4096 / (2 * PI), ticks) >= 1) { er_sample(AN_IDLE, 0, AN_IDLE, want); break; }
         er.anim = fmin(er.anim + ticks * 0.6, len);
         er_sample(AN_PICK, er.anim, -1, want);
         if (er.carry && er.anim >= er_an[AN_PICK][0].f[6].at) {
@@ -872,10 +885,18 @@ int eggrival_count(void) { return er.count; }
 int eggrival_mine(void) { return er_mine(); }
 /* no clock in this frame (hooks.c rt_hook_8007f5a8): the race is on and not decided */
 int eggrival_untimed(void) { return eggrival_contest() && er.mode != M_OFF && !er.over; }
-/* eggs to show in the basket: fp = the one carried in first person (what the player has on him), else the level's */
-int eggrival_fill(int fp) {
+/* eggs to show in a basket: 0 = the level's (the player's), 1 = the one carried in first person (what he has on him), 2 = hers */
+int eggrival_fill(int which) {
     if (mem_r32(0x800C5678u) != ER_DB) return 0;
-    return fp ? er_pcarry() : er.basket ? er.bank + er.count : 0;
+    return which == 1 ? er_pcarry() : which == 2 ? er.count : er.basket ? er.bank : 0;
+}
+/* her basket belongs to this room: the level's one (0 = not here, or no race), and where hers stands */
+uint32_t eggrival_basket(uint32_t room, double pos[3]) {
+    if (!eggrival_contest()) return 0;
+    const uint32_t b = er_basket_obj();
+    if (!b || mem_r8(b + 0x3b) != room) return 0;
+    pos[0] = AB_X; pos[1] = (int32_t)mem_r32(b + 0x1c); pos[2] = AB_Z;
+    return b;
 }
 void eggrival_round(void) {                             /* a new round begins (rt_hook_80079670) */
     const uint32_t hud = er.hud;
@@ -922,7 +943,7 @@ void eggrival_frame(void) {
         if (ticks > 40) ticks = 40;
         if (er.mode == M_OFF) er_start(obj);
         er_basket_mode();
-        if (ticks > 0) er_push(ticks);
+        if (ticks > 0) { er_push(ticks); er_solid(); }
         while (ticks > 0) { const double s = fmin(ticks, 10); er_step(s); ticks -= s; }
         er_place(obj);
         er_obj = obj;
