@@ -314,10 +314,22 @@ uint16_t host_pad_raw(int port) {
     if (pad_block && port == 0) b = 0;
     return (uint16_t)~b;
 }
+static int test_input2(void);
+int host_pad_present(int port) {
+    if (port == 0) return 1;
+    if (port != 1) return 0;
+    if (getenv("RUGRATS_INPUT2")) return 1;
+    /* an empty XInput slot is slow to ask: the answer is kept for a second */
+    static int have; static DWORD at; static int asked;
+    const DWORD now = GetTickCount();
+    if (!asked || now - at >= 1000) { XINPUT_STATE st; have = xget && xget(1, &st) == ERROR_SUCCESS; at = now; asked = 1; }
+    return have;
+}
 uint16_t host_pad_buttons(int port) {
     if (hooks_golf_holding()) return 0xFFFF;     /* Golf Reactions: hole end waits for the line, no input */
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
+    if (port == 1) b |= (uint16_t)test_input2();
     if (port == 0 && GetForegroundWindow() == wnd)
         for (int a = 0; a < BA_N; a++) if (keys[bind_key[a] & 255]) b |= (uint16_t)(1 << bind_def[a].bit);
     uint32_t p = pad_phys(port);
@@ -821,6 +833,28 @@ static int bench_input(int t) {
     else if (k < 300) m |= 1 << 4 | 1 << 7;
     else if (k < 500) m |= 1 << 4;
     else m |= 1 << 6 | 1 << 5;
+    return m;
+}
+
+/* RUGRATS_INPUT2=<t60>:<hex>[:<frames>],...: scripted presses on port 2 (tests; same form as RUGRATS_INPUT without
+   +times); while set, port 2 counts as plugged in */
+static int test_input2(void) {
+    static int n = -1, at[256], len[256], btn[256];
+    if (n < 0) {
+        n = 0;
+        const char *e = getenv("RUGRATS_INPUT2");
+        while (e && *e && n < 256) {
+            int a = 0, l = 6, used = 0; unsigned bt = 0;
+            if (sscanf(e, "%d:%x%n", &a, &bt, &used) < 2) break;
+            e += used;
+            if (*e == ':') { int u2 = 0; sscanf(e + 1, "%d%n", &l, &u2); e += 1 + u2; }
+            at[n] = a; btn[n] = (int)bt; len[n] = l; n++;
+            if (*e == ',') e++;
+        }
+    }
+    if (!test_frames) return 0;
+    int m = 0, t = (int)test_t60;
+    for (int i = 0; i < n; i++) if (t >= at[i] && t < at[i] + len[i]) m |= btn[i];
     return m;
 }
 

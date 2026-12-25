@@ -1,4 +1,5 @@
-/* SIO0: controller port (digital pad on port 1, nothing on port 2, no raw memory card access).
+/* SIO0: controller port (digital pad on port 1; port 2: Studio Tour only, a digital pad while the PC has a second
+   controller (host_pad_present), Reptar nothing; no raw memory card access).
    MDEC lives in mdec.c. */
 #include <stdlib.h>
 #include "hw.h"
@@ -38,10 +39,14 @@ static void transfer(uint8_t tx) {
     int ack = 0;
     if (!(s.ctrl & 2)) { s.rx = 0xFF; s.rx_full = 1; return; } /* not selected */
     if (s.step == 0) {
+#ifdef GAME_STUDIO   /* two player modes: port 2 answers while a second controller is there */
+        if (tx == 0x01 && (port == 0 || host_pad_present(1))) {
+#else
         if (tx == 0x01 && port == 0) {
-            s.device = 1; ack = 1; s.buttons = host_pad_buttons(0);
+#endif
+            s.device = 1; ack = 1; s.buttons = host_pad_buttons(port);
             static int nlog;
-            if (s.buttons != 0xFFFF && getenv("RUGRATS_PADLOG") && (nlog++ % 5) == 0) rt_logf("pad read %04x\n", s.buttons);
+            if (s.buttons != 0xFFFF && getenv("RUGRATS_PADLOG") && (nlog++ % 5) == 0) rt_logf("pad%d read %04x\n", port, s.buttons);
         }
         else s.device = 0;        /* 0x81 = memory card: none attached at the hardware level */
         rx = 0xFF;

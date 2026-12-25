@@ -331,7 +331,7 @@ static int touch_hit(const TouchBtn *b, float x, float y, float grow) {
 }
 
 /* ---- pause menu ---------------------------------------------------------------- */
-/* Opened by the small MENU button at the top centre (touch pad shown), F1, Android back, or a gamepad's L3+R3 (not Guide / PS: Steam's).
+/* Opened by the small MENU button at the top centre (touch pad shown), F1, Android back, or a gamepad's L3 or R3 (Android: both at once; not Guide / PS: Steam's).
    The game is paused while it is open (menu_loop: host_present does not return). Main page: Resume, Save state,
    Load state, the slot, Settings (and Quit on the desktop). Settings has the F1 menu's pages, built from the same
    rows (menu_items.h, shared with host_win32.c): each change applies at once and is written to rugrats.ini
@@ -1517,6 +1517,8 @@ uint16_t host_pad_raw(int port) {
     return (uint16_t)~b;
 }
 
+int host_pad_present(int port) { return port == 0 || (port == 1 && pads[1] != NULL); }
+
 uint16_t host_pad_buttons(int port) {
     if (hooks_golf_holding()) return 0xFFFF;     /* Golf Reactions: hole end waits for the line, no input */
     uint16_t b = pad_held(port);
@@ -1737,9 +1739,14 @@ static void pump(void) {
                 else if (bnd_wait == 2 && pb_from_sdl(b) >= 0) bind_pad_got(pb_from_sdl(b));
                 break;
             }
-            if ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && g &&
-                SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) {
-                menu_set_open(!menu_open);
+            if ((b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) && g) {
+                const bool both = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) &&
+                                  SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+#ifdef __ANDROID__
+                if (both) menu_set_open(!menu_open);
+#else
+                if (!both) menu_set_open(!menu_open);   /* either stick, as on Windows; the second of two doesn't close it again */
+#endif
                 break;
             }
             if (!menu_open) break;
