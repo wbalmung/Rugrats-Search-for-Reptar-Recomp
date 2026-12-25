@@ -74,7 +74,7 @@ SKIP_RUNTIME = set(build.HOST_FILES["win32"])   # Win32 host + DualSense HID: no
 
 MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{build.APK_PACKAGE}"
-    android:versionCode="2" android:versionName="1.1" android:installLocation="auto">
+    android:versionCode="3" android:versionName="1.1" android:installLocation="auto">
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
