@@ -190,9 +190,30 @@ static void pads_refresh(void) {
     SDL_free(ids);
 }
 
+#ifdef GAME_STUDIO
+/* Player 2 (Game/Input > Player 2, [input] player2): 0 auto = the second gamepad, 1 = the keyboard is player 2
+   (gamepad 2 too), 2 = the PlayStation gamepad is player 2 and the other one player 1 */
+static int is_sony(SDL_Gamepad *g) {
+    const SDL_GamepadType t = SDL_GetGamepadType(g);
+    return t == SDL_GAMEPAD_TYPE_PS3 || t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5;
+}
+static SDL_Gamepad *pad_for(int port) {
+    if (port < 0 || port > 1) return NULL;
+    if (opt.p2_input == 2) {
+        int s = pads[0] && is_sony(pads[0]) ? 0 : pads[1] && is_sony(pads[1]) ? 1 : -1;
+        if (s >= 0) return port == 1 ? pads[s] : pads[1 - s];
+    }
+    return pads[port];
+}
+static int kb_port(void) { return opt.p2_input == 1 ? 1 : 0; }
+#else
+static SDL_Gamepad *pad_for(int port) { return port >= 0 && port < 2 ? pads[port] : NULL; }
+static int kb_port(void) { return 0; }
+#endif
+
 /* physical controller inputs held (PB_* bits); the left stick also counts as the d-pad */
 static uint32_t pad_phys(int port) {
-    SDL_Gamepad *g = port >= 0 && port < 2 ? pads[port] : NULL;
+    SDL_Gamepad *g = pad_for(port);
     if (!g) return 0;
     uint32_t p = 0;
     static const struct { SDL_GamepadButton b; int pb; } m[] = {
@@ -1498,7 +1519,7 @@ static void pad_draw(SDL_Renderer *r) {
 static uint16_t pad_held(int port) {
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
-    if (port == 0 && has_focus()) {
+    if (port == kb_port() && has_focus()) {
         const bool *ks = SDL_GetKeyboardState(NULL);
         for (int a = 0; a < BA_N; a++) if (ks[bind_key[a]]) b |= (uint16_t)(1 << bind_def[a].bit);
     }
@@ -1517,7 +1538,7 @@ uint16_t host_pad_raw(int port) {
     return (uint16_t)~b;
 }
 
-int host_pad_present(int port) { return port == 0 || (port == 1 && pads[1] != NULL); }
+int host_pad_present(int port) { return port == 0 || (port == 1 && (kb_port() == 1 || pad_for(1) != NULL)); }
 
 uint16_t host_pad_buttons(int port) {
     if (hooks_golf_holding()) return 0xFFFF;     /* Golf Reactions: hole end waits for the line, no input */
@@ -1533,9 +1554,10 @@ uint16_t host_pad_buttons(int port) {
 /* stick of pad 0 (x right, y up, -1..1) with the radial dead zone host_win32.c uses */
 static void stick(SDL_GamepadAxis ax, SDL_GamepadAxis ay, float *fx, float *fy) {
     float px = 0, py = 0;
-    if (pads[0]) {
-        px = SDL_GetGamepadAxis(pads[0], ax) / 32767.0f;
-        py = -SDL_GetGamepadAxis(pads[0], ay) / 32767.0f;
+    SDL_Gamepad *g0 = pad_for(0);   /* player 1's */
+    if (g0) {
+        px = SDL_GetGamepadAxis(g0, ax) / 32767.0f;
+        py = -SDL_GetGamepadAxis(g0, ay) / 32767.0f;
     }
     float m = sqrtf(px * px + py * py);
     const float dz = 0.2f;
@@ -1555,7 +1577,7 @@ void host_rstick(float *x, float *y) {
     float fx = 0, fy = 0;
     *x = *y = 0;
     if (pad_block) return;
-    if (has_focus()) {   /* keys J/L (left/right) and I/K (up/down) */
+    if (kb_port() == 0 && has_focus()) {   /* keys J/L (left/right) and I/K (up/down): player 1's */
         const bool *ks = SDL_GetKeyboardState(NULL);
         if (ks[SDL_SCANCODE_J]) fx -= 1;
         if (ks[SDL_SCANCODE_L]) fx += 1;

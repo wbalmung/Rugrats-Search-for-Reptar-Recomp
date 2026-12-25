@@ -187,6 +187,8 @@ void config_load(void) {
     opt.renderer = ini_int("video", "renderer", 1) != 0;
     opt.late_present = ini_int("video", "overlap", 0) != 0;
     opt.analog_move = ini_int("input", "analog_move", 1) != 0;
+    opt.p2_input = ini_int("input", "player2", 0);
+    if (opt.p2_input < 0 || opt.p2_input > 2) opt.p2_input = 0;
     opt.rcam = ini_int("input", "rstick_camera", 1);
     if (opt.rcam < 0 || opt.rcam > 2) opt.rcam = 1;
     opt.rcam_invert = ini_int("input", "rstick_invert", 0) != 0;

@@ -178,6 +178,7 @@ typedef struct {
     int perspective;     /* 1 = perspective-correct textures on 3D polygons with known corner depths (hi-res only; needs depthfix) */
     int subpixel;        /* keep the GTE's sub-pixel screen positions for hi-res drawing (no wobble): 0 off, 1 near only, 2 all */
     int analog_move;     /* 1 = Analog Movement: left stick reaches the game as a DualShock stick, 360-degree movement (hooks.c rt_hook_8001acc0); 0 = stick = d-pad */
+    int p2_input;        /* Studio Tour, who is player 2 (port 2): 0 = auto (a second controller), 1 = the keyboard, 2 = PlayStation controllers */
     int rcam;            /* right-stick camera: 0 off, 1 on, 2 on + drifts back behind the player when released */
     int rcam_invert;     /* 1 = stick up looks down */
     int chatter;         /* idle voice lines: 0 original, 1 less often (2x gap), 2 rarely (4x), 3 off */

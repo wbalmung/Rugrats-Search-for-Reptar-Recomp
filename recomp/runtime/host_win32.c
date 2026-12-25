@@ -264,7 +264,24 @@ static void key_name(int vk, char *out, int n) {
     if (!sc || !GetKeyNameTextA((LONG)(sc << 16), out, n)) snprintf(out, n, "Key %d", vk);
 }
 
-/* physical controller inputs held (PB_* bits): XInput pad `port`, plus Sony pads over HID on port 0 */
+#ifdef GAME_STUDIO
+/* Player 2 (F1 > Game/Input > Player 2, [input] player2). Which Sony pad a port reads: the nth one found (ds_*_of),
+   -1 = all of them, -2 = none. Auto: with two or more, the second is player 2 (else XInput pad 2 is). Keyboard: the
+   keys are player 2, every controller but XInput pad 2 player 1. PlayStation: every Sony pad is player 2 (an Xbox
+   pad and a DualSense together; a Sony pad Steam also shows as an Xbox one would play both players in Auto). */
+static int sony_for(int port) {
+    if (port > 1) return -2;
+    if (opt.p2_input == 1) return port == 0 ? -1 : -2;
+    if (opt.p2_input == 2) return port == 1 ? -1 : -2;
+    return ds_count() >= 2 ? port : (port == 0 ? -1 : -2);
+}
+static int kb_port(void) { return opt.p2_input == 1 ? 1 : 0; }
+#else
+static int sony_for(int port) { return port == 0 ? -1 : -2; }   /* every Sony pad is the one player */
+static int kb_port(void) { return 0; }
+#endif
+
+/* physical controller inputs held (PB_* bits): XInput pad `port`, plus the Sony pads over HID sony_for() gives it */
 static uint32_t pad_phys(int port) {
     uint32_t p = 0;
     if (xget) {
@@ -288,14 +305,15 @@ static uint32_t pad_phys(int port) {
             if (w & XINPUT_GAMEPAD_X) p |= 1u << PB_SQUARE;
         }
     }
-    if (port == 0) { /* DualSense / DualShock 4 over HID (left stick already counts as the d-pad) */
+    const int sp = sony_for(port);
+    if (sp != -2) { /* DualSense / DualShock 4 over HID (left stick already counts as the d-pad) */
         static const struct { uint32_t ds; int pb; } m[] = {
             { DS_SHARE, PB_SELECT }, { DS_OPTIONS, PB_START }, { DS_UP, PB_UP }, { DS_RIGHT, PB_RIGHT },
             { DS_DOWN, PB_DOWN }, { DS_LEFT, PB_LEFT }, { DS_L2, PB_L2 }, { DS_R2, PB_R2 }, { DS_L1, PB_L1 },
             { DS_R1, PB_R1 }, { DS_TRIANGLE, PB_TRIANGLE }, { DS_CIRCLE, PB_CIRCLE }, { DS_CROSS, PB_CROSS },
             { DS_SQUARE, PB_SQUARE },
         };
-        uint32_t d = ds_buttons();
+        uint32_t d = ds_buttons_of(sp);
         for (int i = 0; i < (int)(sizeof m / sizeof m[0]); i++) if (d & m[i].ds) p |= 1u << m[i].pb;
     }
     return p;
@@ -307,7 +325,7 @@ int hooks_freecam_engaged(void);
 uint16_t host_pad_raw(int port) {
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
-    if (port == 0 && GetForegroundWindow() == wnd)
+    if (port == kb_port() && GetForegroundWindow() == wnd)
         for (int a = 0; a < BA_N; a++) if (keys[bind_key[a] & 255]) b |= (uint16_t)(1 << bind_def[a].bit);
     uint32_t p = pad_phys(port);
     for (int a = 0; a < BA_N; a++) if (p & (1u << bind_pad[a])) b |= (uint16_t)(1 << bind_def[a].bit);
@@ -319,6 +337,9 @@ int host_pad_present(int port) {
     if (port == 0) return 1;
     if (port != 1) return 0;
     if (getenv("RUGRATS_INPUT2")) return 1;
+#ifdef GAME_STUDIO
+    if (opt.p2_input == 1 || (sony_for(1) != -2 && ds_count() > 0)) return 1;   /* the keyboard, or a Sony pad, is player 2 */
+#endif
     /* an empty XInput slot is slow to ask: the answer is kept for a second */
     static int have; static DWORD at; static int asked;
     const DWORD now = GetTickCount();
@@ -330,7 +351,7 @@ uint16_t host_pad_buttons(int port) {
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
     if (port == 1) b |= (uint16_t)test_input2();
-    if (port == 0 && GetForegroundWindow() == wnd)
+    if (port == kb_port() && GetForegroundWindow() == wnd)
         for (int a = 0; a < BA_N; a++) if (keys[bind_key[a] & 255]) b |= (uint16_t)(1 << bind_def[a].bit);
     uint32_t p = pad_phys(port);
     for (int a = 0; a < BA_N; a++) if (p & (1u << bind_pad[a])) b |= (uint16_t)(1 << bind_def[a].bit);
@@ -934,7 +955,7 @@ void host_rstick(float *x, float *y) {
         for (int i = 0; i < n; i++)
             if (test_t60 >= from[i] && test_t60 < to[i]) { fx += sx[i]; fy += sy[i]; }
     }
-    if (GetForegroundWindow() == wnd) {
+    if (kb_port() == 0 && GetForegroundWindow() == wnd) {   /* the camera keys are player 1's */
         if (keys['J']) fx -= 1;
         if (keys['L']) fx += 1;
         if (keys['I']) fy += 1;
@@ -947,7 +968,7 @@ void host_rstick(float *x, float *y) {
     }
     {
         int dx, dy;
-        ds_rstick(&dx, &dy);
+        if (sony_for(0) != -2) ds_rstick_of(sony_for(0), &dx, &dy); else dx = dy = 0;   /* player 1's Sony pads */
         float qx = dx / 127.0f, qy = -dy / 127.0f;
         if (qx * qx + qy * qy > px * px + py * py) { px = qx; py = qy; }
     }
@@ -1016,7 +1037,7 @@ void host_lstick(float *x, float *y) {
     }
     {
         int dx, dy;
-        ds_lstick(&dx, &dy);
+        if (sony_for(0) != -2) ds_lstick_of(sony_for(0), &dx, &dy); else dx = dy = 0;
         float qx = dx / 127.0f, qy = -dy / 127.0f;
         if (qx * qx + qy * qy > px * px + py * py) { px = qx; py = qy; }
     }

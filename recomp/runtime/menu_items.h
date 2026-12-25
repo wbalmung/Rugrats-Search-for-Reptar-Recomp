@@ -42,6 +42,9 @@ static const int v_msaa[] = { 1, 2, 4, 8 };
 static const char *const rcam_names[] = { "Off", "On", "On, auto-center" };
 static const char *const rcam_inv_names[] = { "Normal", "Inverted" };
 static const int v_rcam[] = { 0, 1, 2 };
+#ifdef GAME_STUDIO
+static const char *const p2_names[] = { "Auto", "Keyboard", "PlayStation pad" };
+#endif
 static const char *const chatter_names[] = { "Original", "Less often", "Rarely", "Off" };
 static const int v_chatter[] = { 0, 1, 2, 3 };
 static const char *const viewext_names[] = { "Off", "Short", "Medium", "Full" };
@@ -319,6 +322,12 @@ static MenuItem menu_items[] = {
       NULL },
     { "Camera up/down", MI_CHOICE, &opt.rcam_invert, v_bool, 2, rcam_inv_names, NULL, NULL, "input", "rstick_invert", NULL,
       "Normal: stick up looks up. Inverted: stick up looks down.", T_GAME },
+#ifdef GAME_STUDIO
+    { "Player 2", MI_CHOICE, &opt.p2_input, v_rcam, 3, p2_names, NULL, NULL, "input", "player2", NULL,
+      "Who plays as player 2 in the multiplayer games. Auto: a second controller. Keyboard: the keyboard, while "
+      "controller 1 plays player 1. PlayStation pad: the PlayStation controller, with an Xbox controller or the keyboard as player 1.",
+      T_GAME },
+#endif
     { "Control Bindings...", MI_ACTION, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, ac_binds,  /* last on its page */
       "Choose the keyboard key and controller button for each PS1 button.", T_GAME },
 #ifndef GAME_STUDIO

@@ -198,21 +198,24 @@ void ds_start(void) {
     if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); }
 }
 
-uint32_t ds_buttons(void) {
+/* nth: which delivering controller, counted in slot order (the order they were found), -1 = every one */
+uint32_t ds_buttons_of(int nth) {
     uint32_t m = 0;
     AcquireSRWLockShared(&lock);
-    for (int i = 0; i < MAX_PADS; i++)
-        if (pads[i].live) m |= pads[i].buttons;
+    for (int i = 0, k = 0; i < MAX_PADS; i++)
+        if (pads[i].live && (nth < 0 || k++ == nth)) m |= pads[i].buttons;
     ReleaseSRWLockShared(&lock);
     return m;
 }
+uint32_t ds_buttons(void) { return ds_buttons_of(-1); }
 
 /* right stick of the controller pushed furthest, -128..127 each (x right, y down); 0 when none */
-void ds_rstick(int *x, int *y) {
+void ds_rstick(int *x, int *y) { ds_rstick_of(-1, x, y); }
+void ds_rstick_of(int nth, int *x, int *y) {
     int bx = 0, by = 0, best = -1;
     AcquireSRWLockShared(&lock);
-    for (int i = 0; i < MAX_PADS; i++)
-        if (pads[i].live) {
+    for (int i = 0, k = 0; i < MAX_PADS; i++)
+        if (pads[i].live && (nth < 0 || k++ == nth)) {
             int dx = pads[i].rx - 128, dy = pads[i].ry - 128, d = dx * dx + dy * dy;
             if (d > best) { best = d; bx = dx; by = dy; }
         }
@@ -222,11 +225,12 @@ void ds_rstick(int *x, int *y) {
 }
 
 /* left stick of the controller pushed furthest, -128..127 each (x right, y down); 0 when none (Debug Freecam) */
-void ds_lstick(int *x, int *y) {
+void ds_lstick(int *x, int *y) { ds_lstick_of(-1, x, y); }
+void ds_lstick_of(int nth, int *x, int *y) {
     int bx = 0, by = 0, best = -1;
     AcquireSRWLockShared(&lock);
-    for (int i = 0; i < MAX_PADS; i++)
-        if (pads[i].live) {
+    for (int i = 0, k = 0; i < MAX_PADS; i++)
+        if (pads[i].live && (nth < 0 || k++ == nth)) {
             int dx = pads[i].lx - 128, dy = pads[i].ly - 128, d = dx * dx + dy * dy;
             if (d > best) { best = d; bx = dx; by = dy; }
         }

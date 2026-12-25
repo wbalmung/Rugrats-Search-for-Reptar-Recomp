@@ -340,6 +340,9 @@ SETTINGS = [
      "Right stick (or J/L/I/K) turns the camera around the player. Auto-center: drifts back behind when released."),
     ("Game/Input", "Camera up/down", "input", "rstick_invert", 0, BOOL, ["Normal", "Inverted"],
      "Normal: stick up looks up. Inverted: stick up looks down."),
+    ("Game/Input", "Player 2", "input", "player2", 0, [0, 1, 2], ["Auto", "Keyboard", "PlayStation pad"],
+     "Who plays as player 2 in the multiplayer games. Auto: a second controller. Keyboard: the keyboard, while "
+     "controller 1 plays player 1. PlayStation pad: the PlayStation controller, with an Xbox controller or the keyboard as player 1."),
     ("Enhancements", "Extended View Distance", "video", "view_ext", 2, [0, 1, 2, 3], ["Off", "Short", "Medium", "Full"],
      "Hedge maze and Reptar 2010: how far rooms seen over walls are drawn. Lower = fewer polygons, faster; far parts can then be missing. Off: original."),
     ("Enhancements", "Smooth Cutscenes", "video", "cut_smooth", 1, BOOL, OFF_ON,
@@ -458,7 +461,8 @@ REPTAR_G = GameInfo("reptar", APP, "Search for Reptar", "Rugrats.exe", "rugrats"
                         "American, European, French, German, Italian, Dutch or Spanish one. The game is in the language "
                         "of the disc. It is checked (SHA1), then the PC version is built from it. The disc image is only "
                         "read, never changed."), 600, mods=True, ra=True, tos=True,
-                    hidden={("audio", "cutscenes")})   # Studio Tour's cutscene streams (Reptar's play as Dialogue)
+                    hidden={("audio", "cutscenes"),    # Studio Tour's cutscene streams (Reptar's play as Dialogue)
+                            ("input", "player2")})     # Studio Tour's two-player games
 # Studio Tour (games.py, recomp/studio/): its F1 menu leaves out the rows that need Reptar's game code (menu_items.h,
 # GAME_STUDIO); the launcher shows the same rows (--check compares both).
 STUDIO_HIDDEN = {("audio", "chatter"), ("audio", "voice_restore"), ("audio", "voice_hub"),
