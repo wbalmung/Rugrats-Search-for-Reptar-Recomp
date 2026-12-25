@@ -825,13 +825,26 @@ static void on_shortcut(int a) {
     else tell(err);
 }
 static void on_steam(int a) { if (!a) { bg_over = after_tell; bg_start(steam_restart_job, "Closing Steam..."); } }
+static void ask_steam_restart(const char *why) {
+    char b[600];
+    if (in_gamescope()) {   /* closing Steam would end the session */
+        tellf("%s\n\nLook in your library under Non-Steam. If it isn't there, switch to Desktop Mode, start this launcher there and press Add to Steam.", why);
+        return;
+    }
+    snprintf(b, sizeof b, "%s Its list can be changed while Steam is closed.\n\n"
+             "OK = close Steam, add the game, then start Steam again\nCancel = do nothing", why);
+    ask(b, "OK", "Cancel", NULL, 0, on_steam);
+}
+static void after_live(int ok) { if (ok) tell(bg.msg); else ask_steam_restart(bg.msg); }
 static void press_steam(void) {
     char d[PMAX];
     if (!steam_config(d)) { tell(bg.msg); return; }
     if (!steam_running()) { bg_over = after_tell; bg_start(steam_job, "Adding the game to Steam..."); return; }
-    if (in_gamescope()) { tell("Steam must be closed to add a game to its list, and that would end Gaming Mode. Switch to Desktop Mode, start this launcher there and press Add to Steam."); return; }
-    ask("Steam is running. It only reads its list of non-Steam games when it starts, and would undo the change when it closes.\n\n"
-        "OK = close Steam, add the game, then start Steam again\nCancel = do nothing", "OK", "Cancel", NULL, 0, on_steam);
+    const int has = steam_has();
+    if (has == 2) { tell("'" GAME_NAME "' is in your Steam library already (non-Steam games).\n\nIf you don't see it, restart Steam."); return; }
+    if (has == 1) { ask_steam_restart("Your Steam library has the game from another folder."); return; }   /* Steam would add a second one */
+    bg_over = after_live;
+    bg_start(steam_live_job, "Adding the game to Steam...");
 }
 static void run_uninstall(int purge) {
     char err[600];

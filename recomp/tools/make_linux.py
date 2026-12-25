@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -91,6 +92,19 @@ def one_dir(d, prefix):
     if not p:
         sys.exit(f"nothing named {prefix}* in recomp/thirdparty/{d} (see the top of make_linux.py)")
     return p
+
+
+def rpath_first(b):
+    """DT_RUNPATH -> DT_RPATH in an ELF64 program: our lib/ before Steam's LD_LIBRARY_PATH (installer.c rpath_first)"""
+    b = bytearray(b)
+    phoff, phsize, phnum = struct.unpack_from("<Q", b, 32)[0], *struct.unpack_from("<HH", b, 54)
+    for i in range(phnum):
+        kind, _, off, _, _, size = struct.unpack_from("<IIQQQQ", b, phoff + i * phsize)
+        for o in range(off, off + size, 16) if kind == 2 else ():
+            if struct.unpack_from("<q", b, o)[0] == 29:
+                struct.pack_into("<q", b, o, 15)
+                return bytes(b)
+    sys.exit("RugratsRecomp has no DT_RUNPATH")
 
 
 def our_sources():
@@ -176,6 +190,7 @@ def collect(work, dxc):
                              os.path.join(HERE, "chd2bin.c"), os.path.join(RC, "vendor", "libchdr", "unity.c")),
          "tools/upscale": cc("upscale", "x86_64-linux-musl", "-std=c11", os.path.join(HERE, "upscale.c"), "-lm"),
          "lib/libSDL3.so.0": read(lib)}
+    f["RugratsRecomp"] = rpath_first(f["RugratsRecomp"])
     for rel, data in src.items():
         n = rel.rsplit("/", 1)[-1]
         if re.fullmatch(r"recomp/runtime/[^/]+\.[ch]", rel) and n not in build.HOST_FILES["win32"]:

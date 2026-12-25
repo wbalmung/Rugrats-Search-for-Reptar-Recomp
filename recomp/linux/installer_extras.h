@@ -2,6 +2,7 @@
    settings file, control names, RetroAchievements login, shortcut, Steam, a moved disc image, HD textures, uninstall.
    No drawing here: a function returns 1, or 0 with the reason in its err / the job's msg. */
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <sys/utsname.h>
 #include "cJSON.h"
 #include "miniz.h"
@@ -249,17 +250,21 @@ static int write_icon(void) {   /* the picture for the shortcut and Steam */
     int ok = f && fwrite(icon_png, 1, sizeof icon_png, f) == sizeof icon_png;
     return f && !fclose(f) && ok;
 }
-static int make_shortcut(const char *to, char *err, size_t n) {
-    char p[PMAX], k[8], old[PMAX];
+static int write_desktop(const char *to) {   /* 0: errno says why */
+    char p[PMAX];
     write_icon();
     FILE *f = fopen(to, "w");
-    if (!f) { snprintf(err, n, "Can't make the shortcut: %s: %s", to, strerror(errno)); return 0; }
+    if (!f) return 0;
     fputs("[Desktop Entry]\nType=Application\nName=" GAME_NAME "\nComment=Native PC port\n", f);
     desk_exec(f, pj(p, game, "rugrats"));
     desk_path(f, "Path", game);
     desk_path(f, "Icon", pj(p, game, "rugrats.png"));
     fputs("Categories=Game;\nTerminal=false\n", f);
-    if (fclose(f) || chmod(to, 0755)) { snprintf(err, n, "Can't make the shortcut: %s: %s", to, strerror(errno)); return 0; }
+    return !fclose(f) && !chmod(to, 0755);
+}
+static int make_shortcut(const char *to, char *err, size_t n) {
+    char k[8], old[PMAX];
+    if (!write_desktop(to)) { snprintf(err, n, "Can't make the shortcut: %s: %s", to, strerror(errno)); return 0; }
     char *av[] = { "gio", "set", (char *)to, "metadata::trusted", "true", NULL };   /* GNOME's desktop asks for it */
     SDL_Process *pr = SDL_CreateProcess((const char *const *)av, false);
     if (pr) { SDL_WaitProcess(pr, true, NULL); SDL_DestroyProcess(pr); }
@@ -370,8 +375,13 @@ static int steam_start(const char *arg) {   /* on its own: it outlives the launc
     SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetBooleanProperty(p, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    SDL_Environment *env = SDL_CreateEnvironment(true);   /* started from Steam ourselves: not with the game's overlay and libraries */
+    SDL_UnsetEnvironmentVariable(env, "LD_LIBRARY_PATH");
+    SDL_UnsetEnvironmentVariable(env, "LD_PRELOAD");
+    SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
     SDL_Process *pr = SDL_CreateProcessWithProperties(p);
     SDL_DestroyProperties(p);
+    SDL_DestroyEnvironment(env);
     SDL_DestroyProcess(pr);   /* doesn't stop it */
     return pr != NULL;
 }
@@ -440,6 +450,44 @@ static int steam_add(int restarted) {
                  restarted ? "" : "\n\nIt shows up the next time Steam starts.");
 }
 static int steam_job(void) { return steam_add(0); }
+/* is the game in the list on disk: 2 = with this path, 1 = only an entry of that name (an older folder), 0 = no */
+static int steam_has(void) {
+    char dir[PMAX], vdf[PMAX], exe[PMAX], q[PMAX + 8];
+    size_t n = 0, i = 0;
+    int has = 0;
+    if (!steam_config(dir)) return 0;
+    unsigned char *raw = SDL_LoadFile(pj(vdf, dir, "shortcuts.vdf"), &n);
+    Vdf *top = NULL, *sc;
+    snprintf(q, sizeof q, "\"%s\"", pj(exe, game, "rugrats"));
+    if (raw && !vdf_parse(raw, n, &i, &top, 0) && (sc = vdf_get(top, "shortcuts")) && sc->t == V_MAP)
+        for (Vdf *x = sc->kid; x; x = x->next) {
+            Vdf *a = vdf_get(x->kid, "Exe"), *b = vdf_get(x->kid, "AppName");
+            if (a && a->s && (!strcmp(a->s, q) || !strcmp(a->s, exe))) has = 2;
+            else if (!has && b && b->s && !strcmp(b->s, GAME_NAME)) has = 1;
+        }
+    SDL_free(raw);
+    vdf_free(top);
+    return has;
+}
+/* Steam is running: it adds the game itself, at once, in Gaming Mode too. As SteamOS's own "Add to Steam"
+   (steamos-add-to-steam) does it: a .desktop file by a steam:// address, and a marker file in /tmp. 0 = Steam's list on
+   disk doesn't show it after a while */
+#define STEAM_MARK "/tmp/addnonsteamgamefile"
+static int steam_live_job(void) {
+    char d[PMAX], u[PMAX * 3 + 64] = "steam://addnonsteamgame/";
+    if (!write_desktop(pj(d, game, "rugrats-steam.desktop"))) return bgsay(0, "Can't write %s: %s", d, strerror(errno));
+    url_add(u, sizeof u, d);
+    FILE *f = fopen(STEAM_MARK, "a");
+    if (f) fclose(f);
+    utimensat(AT_FDCWD, STEAM_MARK, NULL, 0);
+    int has = 0;
+    if (steam_start(u)) for (int i = 0; i < 150 && (has = steam_has()) != 2; i++) SDL_Delay(100);
+    remove(d);
+    logs("Steam: %s", has == 2 ? "added while it was running" : "didn't add the game while it was running");
+    if (has != 2) return bgsay(0, "Steam didn't confirm that it added the game.");
+    return bgsay(1, "'%s' is in your Steam library now (non-Steam games).\n\nIn the Steam Deck's Gaming Mode: Library, then the "
+                    "Non-Steam tab.", GAME_NAME);
+}
 static int steam_restart_job(void) {
     if (!steam_start("-shutdown")) return bgsay(0, "Can't close Steam: %s", SDL_GetError());
     for (int i = 0; i < 600 && steam_running(); i++) SDL_Delay(100);
@@ -551,7 +599,7 @@ static int SDLCALL hd_thread(void *u) {
 /* ---- uninstall: only names we made. Settings and saves stay unless purge is set ---- */
 static int uninstall(int purge, char *err, size_t n) {
     static const char *const f[] = { "rugrats", "libSDL3.so.0", MARK, "rugrats.png", "rugrats.log", "rugrats.1.log", "rugrats.2.log",
-                                     "disc/rugrats.bin", "rugrats.ini", RA ".json" };
+                                     "disc/rugrats.bin", "rugrats-steam.desktop", "rugrats.ini", RA ".json" };
     char p[PMAX], k[8], l[PMAX * 2], exec[PMAX];
     for (size_t i = 0; i < sizeof f / sizeof *f - (purge ? 0 : 2); i++) {
         if (remove(pj(p, game, f[i])) && errno != ENOENT) { snprintf(err, n, "Can't delete %s: %s", p, strerror(errno)); return 0; }

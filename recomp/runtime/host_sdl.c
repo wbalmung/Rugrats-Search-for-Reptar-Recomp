@@ -211,6 +211,64 @@ static SDL_Gamepad *pad_for(int port) { return port >= 0 && port < 2 ? pads[port
 static int kb_port(void) { return 0; }
 #endif
 
+static int pad_holds(int b) {
+    for (int i = 0; i < 2; i++) if (pads[i] && SDL_GetGamepadButton(pads[i], (SDL_GamepadButton)b)) return 1;
+    return 0;
+}
+/* Steam's desktop layout (Steam Deck in Desktop Mode, controller_base/desktop_neptune.vdf) sends most controller buttons a
+   second time as keys: A Enter, B and Menu Esc, Y Space, View Tab, L1 Ctrl, R1 Alt, d-pad and left stick the arrows (X
+   opens Steam's own keyboard, R2 is a left click). SDL reads the controller itself, so those keys are copies: A paused
+   the game (Enter = START), Menu twice quit it, View fast-forwarded, R1 + A left fullscreen. A key that goes down while
+   its button is held, or within 150 ms of it, is a copy until it is released. The button always counts. */
+static struct { SDL_Scancode sc; int btn; uint64_t last, down; int copy; } twins[] = {
+    { SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_SOUTH, 0, 0, 0 }, { SDL_SCANCODE_ESCAPE, SDL_GAMEPAD_BUTTON_EAST, 0, 0, 0 },
+    { SDL_SCANCODE_ESCAPE, SDL_GAMEPAD_BUTTON_START, 0, 0, 0 }, { SDL_SCANCODE_SPACE, SDL_GAMEPAD_BUTTON_NORTH, 0, 0, 0 },
+    { SDL_SCANCODE_TAB, SDL_GAMEPAD_BUTTON_BACK, 0, 0, 0 }, { SDL_SCANCODE_LCTRL, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0, 0, 0 },
+    { SDL_SCANCODE_LALT, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0, 0, 0 },
+    /* the arrows last (TW_ARROWS): in the menu nav_twin sorts them out */
+    { SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP, 0, 0, 0 }, { SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0, 0, 0 },
+    { SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0, 0, 0 }, { SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0, 0, 0 },
+};
+enum { TW_N = sizeof twins / sizeof twins[0], TW_ARROWS = TW_N - 4 };
+static int twin_btn(int i) {   /* the button (or the left stick that way) is held */
+    if (pad_holds(twins[i].btn)) return 1;
+    if (i < TW_ARROWS) return 0;
+    const int d = i - TW_ARROWS;   /* up, down, left, right */
+    for (int k = 0; k < 2; k++) {
+        const int v = pads[k] ? SDL_GetGamepadAxis(pads[k], d < 2 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_LEFTX) : 0;
+        if (d & 1 ? v > 4000 : v < -4000) return 1;
+    }
+    return 0;
+}
+static int twin_near(int i, uint64_t now) { return twin_btn(i) || (twins[i].last && now - twins[i].last < 150); }
+static void twins_update(void) {   /* after each round of events */
+    const bool *ks = SDL_GetKeyboardState(NULL);
+    const uint64_t now = SDL_GetTicks();
+    for (int i = 0; i < TW_N; i++) {
+        if (!ks[twins[i].sc]) twins[i].down = 0, twins[i].copy = 0;
+        else {
+            const int first = !twins[i].down;
+            if (first) twins[i].down = now ? now : 1;
+            if (now - twins[i].down < 50 && twin_near(i, now)) twins[i].copy = 1;
+            else if (first && i < TW_ARROWS && (pads[0] || pads[1])) twins[i].copy = 2;   /* the button may come next frame */
+            else if (twins[i].copy == 2) twins[i].copy = 0;
+        }
+        if (twin_btn(i)) twins[i].last = now;
+    }
+}
+static int key_is_copy(SDL_Scancode sc) {   /* a key press event (not the arrows) */
+    const uint64_t now = SDL_GetTicks();
+    for (int i = 0; i < TW_ARROWS; i++) if (twins[i].sc == sc && twin_near(i, now)) return 1;
+    return 0;
+}
+static int key_held(SDL_Scancode sc) {
+    if (!SDL_GetKeyboardState(NULL)[sc]) return 0;
+    /* player 2 on the keyboard, player 1 on the controller: both may well hold the same direction */
+    const int n = kb_port() == 0 ? TW_N : TW_ARROWS;
+    for (int i = 0; i < n; i++) if (twins[i].sc == sc && twins[i].copy) return 0;
+    return 1;
+}
+
 /* physical controller inputs held (PB_* bits); the left stick also counts as the d-pad */
 static uint32_t pad_phys(int port) {
     SDL_Gamepad *g = pad_for(port);
@@ -888,6 +946,35 @@ static void menu_nav(int k) {
         if (top + rh > menu_scroll + view) menu_scroll = top + rh - view;
     }
 }
+/* nav: Steam's desktop layout (Steam Deck in Desktop Mode) sends the controller's d-pad, stick, A and B a second time as
+   arrow keys, Enter and Esc. Whichever comes first does the menu action (menu_nav's 0..5); the other kind of device is
+   then ignored for it until the first one has let go and 150 ms are over. Only a press that counted blocks the other:
+   both can be held already when the first of the two events is read. */
+static int pad_stick_dir = -1;   /* the left stick as a direction, 0..3 */
+static struct { int pad; uint64_t t; } nav_by[6];   /* who did the action last (pad: 1 controller, 0 keyboard), when */
+static int nav_twin(int pad, int k) {
+    static const int btn[6] = { SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+                                SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST };
+    static const int key[6] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+                                SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE };
+    const uint64_t now = SDL_GetTicks();
+    if (nav_by[k].t && nav_by[k].pad != pad) {
+        const int held = pad ? SDL_GetKeyboardState(NULL)[key[k]] : pad_holds(btn[k]) || (k < 4 && pad_stick_dir == k);
+        if (held || now - nav_by[k].t < 150) return 1;
+    }
+    nav_by[k].pad = pad; nav_by[k].t = now;
+    return 0;
+}
+static void menu_nav_from(int pad, int k) { if (!nav_twin(pad, k)) menu_nav(k); }
+/* the left stick moves in the menu: one step per push */
+static void menu_stick(SDL_Gamepad *g) {
+    const int x = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY);
+    const int ax = SDL_abs(x), ay = SDL_abs(y), m = SDL_max(ax, ay);
+    if (m < 12000) { pad_stick_dir = -1; return; }
+    if (m < 20000 || pad_stick_dir >= 0) return;
+    pad_stick_dir = ay >= ax ? (y > 0) : 2 + (x > 0);
+    if (menu_open) menu_nav_from(1, pad_stick_dir);
+}
 /* a controller button while the bindings wait for one (SDL button -> PB_*); -1 = not one we bind */
 static int pb_from_sdl(int b) {
     switch (b) {
@@ -1424,10 +1511,11 @@ static void touch_draw(SDL_Renderer *r, int cw, int ch) {
     else if (touch_visible() && touch_mode != 2) pad_draw(r);
     ra_toast_draw(r);
     ra_edit_strip(r);
-    if (!menu_open && !touch_visible()) return;   /* desktop without touch: messages and fps stay in the title */
+    const int tv = touch_visible();
+    if (!menu_open && !tv && !fullscreen && !show_fps) return;   /* a window without touch: messages are in the title */
     float ts = text_scale(t_u * 0.032f);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    const char *m = menu_open ? NULL : toast_text();   /* the menu shows its own in the hint area */
+    const char *m = menu_open || !(tv || fullscreen) ? NULL : toast_text();   /* the menu shows its own in the hint area */
     if (m) {
         SDL_FRect bg = { (sa_l + sa_r) / 2 - 8 * ts * (strlen(m) + 2) / 2, menu_open ? sa_b - 22 * ts : sa_t + t_u * 0.13f,
                          8 * ts * (strlen(m) + 2), 16 * ts };   /* under the menu panel while it is open */
@@ -1438,7 +1526,14 @@ static void touch_draw(SDL_Renderer *r, int cw, int ch) {
     if (show_fps && !menu_open) {
         char b[16];
         snprintf(b, sizeof b, "%d fps", fps_shown);
-        text(r, (sa_l + sa_r) / 2 + 0.12f * t_u, sa_t + 0.055f * t_u, ts, -1, b, 200);
+        if (tv) text(r, (sa_l + sa_r) / 2 + 0.12f * t_u, sa_t + 0.055f * t_u, ts, -1, b, 200);   /* beside the MENU button */
+        else {
+            const float w = 8 * ts * (float)strlen(b), m8 = 8 * ts;
+            SDL_FRect bg = { sa_r - w - 2 * m8, sa_t + m8 * 0.5f, w + m8, 1.75f * m8 };
+            SDL_SetRenderDrawColor(r, 0, 0, 0, 130);
+            SDL_RenderFillRect(r, &bg);
+            text(r, bg.x + m8 * 0.5f, bg.y + bg.h / 2, ts, -1, b, 230);
+        }
     }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
@@ -1520,8 +1615,7 @@ static uint16_t pad_held(int port) {
     uint16_t b = 0;
     if (port == 0) b |= (uint16_t)test_input();
     if (port == kb_port() && has_focus()) {
-        const bool *ks = SDL_GetKeyboardState(NULL);
-        for (int a = 0; a < BA_N; a++) if (ks[bind_key[a]]) b |= (uint16_t)(1 << bind_def[a].bit);
+        for (int a = 0; a < BA_N; a++) if (key_held(bind_key[a])) b |= (uint16_t)(1 << bind_def[a].bit);
     }
     uint32_t p = pad_phys(port);
     for (int a = 0; a < BA_N; a++) if (p & (1u << bind_pad[a])) b |= (uint16_t)(1 << bind_def[a].bit);
@@ -1664,7 +1758,7 @@ static void set_fullscreen(int on) {
 }
 
 static void on_key(const SDL_KeyboardEvent *k) {
-    if (k->repeat) return;
+    if (k->repeat || key_is_copy(k->scancode)) return;
     SDL_Keycode c = k->key;
     if ((c == SDLK_RETURN && (k->mod & SDL_KMOD_ALT)) || c == SDLK_F11) { set_fullscreen(!fullscreen); return; }
     if (menu_open && menu_page == MP_BINDS && bnd_wait) {   /* the bindings page waits for a key */
@@ -1683,12 +1777,12 @@ static void on_key(const SDL_KeyboardEvent *k) {
     }
     if (c == SDLK_F1) { menu_set_open(!menu_open); return; }
     if (menu_open) {
-        if (c == SDLK_UP) menu_nav(0);
-        else if (c == SDLK_DOWN) menu_nav(1);
-        else if (c == SDLK_LEFT) menu_nav(2);
-        else if (c == SDLK_RIGHT) menu_nav(3);
-        else if (c == SDLK_RETURN || c == SDLK_SPACE || c == SDLK_KP_ENTER) menu_nav(4);
-        else if (c == SDLK_ESCAPE || c == SDLK_BACKSPACE || c == SDLK_AC_BACK) menu_nav(5);
+        if (c == SDLK_UP) menu_nav_from(0, 0);
+        else if (c == SDLK_DOWN) menu_nav_from(0, 1);
+        else if (c == SDLK_LEFT) menu_nav_from(0, 2);
+        else if (c == SDLK_RIGHT) menu_nav_from(0, 3);
+        else if (c == SDLK_RETURN || c == SDLK_SPACE || c == SDLK_KP_ENTER) menu_nav_from(0, 4);
+        else if (c == SDLK_ESCAPE || c == SDLK_BACKSPACE || c == SDLK_AC_BACK) menu_nav_from(0, 5);
         return;
     }
     if (c == SDLK_AC_BACK) { menu_set_open(1); return; }   /* Android back button / gesture */
@@ -1732,7 +1826,13 @@ static void pump(void) {
         case SDL_EVENT_WINDOW_FOCUS_LOST: pad_block = 1; break;   /* keys held while leaving must not stick */
         case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP:
         case SDL_EVENT_FINGER_CANCELED: touch_event(&e); break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION: {
+            static int r2_click;   /* R2 = left click in Steam's desktop layout: not where the pointer happens to be */
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
+                r2_click = 0;
+                for (int i = 0; i < 2; i++) if (pads[i] && SDL_GetGamepadAxis(pads[i], SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12900) r2_click = 1;
+            }
+            if (r2_click) break;
             /* the menu by mouse (not mouse events SDL makes from touches, nor with touch=1, where the mouse
                already sends finger events) */
             if (menu_open && touch_mode != 1 && e.button.which != SDL_TOUCH_MOUSEID) {
@@ -1741,6 +1841,7 @@ static void pump(void) {
                     menu_touch(e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : 2, e.button.x * tw / (float)win_w(), e.button.y * th / (float)win_h());
             }
             break;
+        }
         case SDL_EVENT_MOUSE_WHEEL:
             if (menu_open) {
                 menu_scroll -= e.wheel.y * t_u * 0.105f;
@@ -1752,10 +1853,15 @@ static void pump(void) {
             if (menu_open && menu_page == MP_BINDS && bnd_wait == 2 && e.gaxis.value > 12900 &&
                 (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
                 bind_pad_got(e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? PB_L2 : PB_R2);
+            if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
+                SDL_Gamepad *g = SDL_GetGamepadFromID(e.gaxis.which);
+                if (g) menu_stick(g);
+            }
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
             SDL_Gamepad *g = SDL_GetGamepadFromID(e.gbutton.which);
             int b = e.gbutton.button;
+            for (int i = 0; i < TW_N; i++) if (twins[i].btn == b) twins[i].last = SDL_GetTicks();   /* a tap over before twins_update */
             if (menu_open && menu_page == MP_BINDS && bnd_wait) {   /* the bindings page waits for a button */
                 if (b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) bnd_wait = 0;
                 else if (bnd_wait == 2 && pb_from_sdl(b) >= 0) bind_pad_got(pb_from_sdl(b));
@@ -1772,17 +1878,19 @@ static void pump(void) {
                 break;
             }
             if (!menu_open) break;
-            if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_nav(0);
-            else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_nav(1);
-            else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_nav(2);
-            else if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_nav(3);
-            else if (b == SDL_GAMEPAD_BUTTON_SOUTH) menu_nav(4);
-            else if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_START) menu_nav(5);
+            if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_nav_from(1, 0);
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_nav_from(1, 1);
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_nav_from(1, 2);
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_nav_from(1, 3);
+            else if (b == SDL_GAMEPAD_BUTTON_SOUTH) menu_nav_from(1, 4);
+            else if (b == SDL_GAMEPAD_BUTTON_EAST) menu_nav_from(1, 5);
+            else if (b == SDL_GAMEPAD_BUTTON_START) menu_nav(5);
             break;
         }
         default: break;
         }
     }
+    twins_update();
 }
 
 void host_init(void) {
@@ -1838,8 +1946,7 @@ void host_init(void) {
 
 /* VSync when the display refresh equals the frame rate (59/60 Hz counts as 60), else clock pacing (host_win32.c) */
 static int want_vsync(void) {
-    const bool *ks = SDL_GetKeyboardState(NULL);
-    if (!opt.vsync || (has_focus() && ks[SDL_SCANCODE_TAB]) || (test_frames && !test_paced) || display_hz <= 0) return 0;
+    if (!opt.vsync || (has_focus() && key_held(SDL_SCANCODE_TAB)) || (test_frames && !test_paced) || display_hz <= 0) return 0;
     return abs(display_hz - PRESENT_FPS) <= 1;
 }
 
@@ -2103,7 +2210,6 @@ void host_present(void) {
         if (!test_paced) return;
     }
     /* pace to opt.fps (NTSC 59.94 Hz scaled the same way) unless fast-forward (Tab held) or VSync paced it */
-    const bool *ks = SDL_GetKeyboardState(NULL);
     if (sync) {
         /* the present waited for the display, unless it didn't (minimized, or a driver that forces VSync off): then the
            clock is the floor, at most 2 frames ahead (vsync_floor in host_win32.c) */
@@ -2117,7 +2223,7 @@ void host_present(void) {
             if (left_ns > 2000000) SDL_DelayNS(left_ns - 1500000);
             last_frame = SDL_GetPerformanceCounter();
         }
-    } else if (!(has_focus() && ks[SDL_SCANCODE_TAB])) {
+    } else if (!(has_focus() && key_held(SDL_SCANCODE_TAB))) {
         uint64_t target = last_frame + pf * 1001 / ((uint64_t)PRESENT_FPS * 1000), now;
         for (;;) {
             now = SDL_GetPerformanceCounter();

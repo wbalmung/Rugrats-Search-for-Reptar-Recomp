@@ -42,6 +42,10 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | Esc | quit, after a "Quit Rugrats?" Yes/No prompt (No is pre-selected; game paused while it shows). The F1 menu's Quit game row uses the same prompt. Test: `RUGRATS_MENU=<frame> RUGRATS_MENU_ESC=1` (cancel) / `=2` (quit) |
 | Tab (hold) | fast forward |
 
+Steam Deck in Desktop Mode: Steam also sends the controller's buttons as keys (A = Enter, B and Menu = Esc, Y = Space,
+View = Tab, R1 = Alt, d-pad and left stick = arrows). `host_sdl.c` (`twins`) drops those copies, so only the button
+counts. X also opens Steam's on-screen keyboard; only Steam can change that (its desktop layout, or Gaming Mode).
+
 Saves: `build/saves/card1.mcd` (standard 128 KB memory card image, emulator compatible).
 
 ## Pipeline
@@ -132,7 +136,10 @@ right half = camera). Off: the sticks are drawn at their rest places. Bright = o
 needed). Both carry a Linux version of `recomplauncher.json`. The app in them (`recomp/linux/`) is `launcher.py`'s twin in C: the same window
 (Play, Settings, Mods, control bindings, RetroAchievements, Steam, shortcut, uninstall), also with a controller. `make_linux.py` takes the
 settings, bindings and pictures from `launcher.py` / `brand.py`; a change to a page itself has to be made in `installer_ui.h` too. Only
-on Windows: Studio Tour, the AI texture pack, TempleOS, Discord status. "Make HD textures" needs `python3` on the player's system. It checks the disc,
+on Windows: Studio Tour, the AI texture pack, TempleOS, Discord status. *Add to Steam* with Steam running does what SteamOS's
+`steamos-add-to-steam` does (`steam://addnonsteamgame/<.desktop file>` and the marker `/tmp/addnonsteamgamefile`), then waits until
+`shortcuts.vdf` shows the game. Launcher and game carry DT_RPATH, not DT_RUNPATH (`rpath_first`): Steam's `LD_LIBRARY_PATH` would
+otherwise give them Steam's SDL3. "Make HD textures" needs `python3` on the player's system. It checks the disc,
 translates it with `tools/recomp.c`, compiles with the carried Zig (`zig cc`, glibc 2.31 or newer) and starts the game. The
 game folder is `~/.local/share/RugratsRecomp/game` (`$RECOMPLAUNCHER_DATA/game` under RecompLauncher). Without a window:
 `RugratsRecomp --prepare --game=<disc> --dir=<folder>` and `--play --dir=<folder>`. The script needs, in

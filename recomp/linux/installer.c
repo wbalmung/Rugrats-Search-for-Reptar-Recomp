@@ -21,6 +21,7 @@
           RugratsRecomp --prepare [--game=<disc>] --dir=<folder>    RecompLauncher's setup step (no window)
           RugratsRecomp --play --dir=<folder> [game args]           start the built game (exit 2: nothing built)
    The two command lines behave like launcher.py's prepare() and play(). */
+#include <elf.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <errno.h>
@@ -378,6 +379,28 @@ static int compile_all(void) {
     for (int i = 0; i < nt; i++) SDL_WaitThread(t[i], NULL);
     return !SDL_GetAtomicInt(&job_failed) && !SDL_GetAtomicInt(&cancel);
 }
+/* The program's library path as DT_RPATH instead of DT_RUNPATH: it then comes before LD_LIBRARY_PATH, which Steam fills with
+   its own libraries (an SDL3 too) for the games it starts. Zig ignores --disable-new-dtags. make_linux.py: rpath_first() */
+static int rpath_first(const char *path) {
+    Elf64_Ehdr h;
+    Elf64_Phdr p;
+    Elf64_Dyn d;
+    int done = 0;
+    FILE *f = fopen(path, "r+b");
+    if (f && fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.e_ident, ELFMAG, SELFMAG))
+        for (int i = 0; i < h.e_phnum && !done; i++) {
+            if (fseek(f, (long)(h.e_phoff + (Elf64_Off)i * sizeof p), SEEK_SET) || fread(&p, sizeof p, 1, f) != 1) break;
+            if (p.p_type != PT_DYNAMIC) continue;
+            for (Elf64_Off o = p.p_offset; o < p.p_offset + p.p_filesz; o += sizeof d) {
+                if (fseek(f, (long)o, SEEK_SET) || fread(&d, sizeof d, 1, f) != 1 || d.d_tag == DT_NULL) break;
+                if (d.d_tag != DT_RUNPATH) continue;
+                d.d_tag = DT_RPATH;
+                done = !fseek(f, (long)o, SEEK_SET) && fwrite(&d, sizeof d, 1, f) == 1;
+                break;
+            }
+        }
+    return f && !fclose(f) && done;
+}
 static int link_game(void) {
     char out[PMAX], lib[PMAX], *log = NULL;
     static char *av[600];
@@ -389,6 +412,7 @@ static int link_game(void) {
     av[n++] = "-lm"; av[n++] = "-ldl"; av[n++] = "-pthread"; av[n++] = "-Wl,-rpath,$ORIGIN"; av[n++] = "-s"; av[n] = NULL;
     int rc = run(av, &log, NULL);
     if (rc) { log_all(log); fail("Linking the game failed. The log below says why."); }
+    else if (!rpath_first(out)) logs("(library path not changed: the game may use Steam's SDL)");
     free(log);
     return rc == 0;
 }
