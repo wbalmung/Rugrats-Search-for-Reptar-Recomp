@@ -1243,8 +1243,19 @@ void hubrooms_state(StateIO *s) {
    RUGRATS_SEASPOS=x,y,z,yaw (degrees about y) moves / turns them (tests; applies when the house loads). */
 uint8_t *seasonal_model(int which, uint32_t *len);
 int seasonal_on(void);
-static const uint16_t seas_obj[2] = { 24, 25 }, seas_bank[2] = { 631, 607 };   /* tree, presents (seasonal.c) */
 static double seas_pos[4] = { 1600, 1024, 15915, 150.6 };   /* by the wall (x 0; the skirt reaches 1520); was 2595 */   /* yaw: the models' front (+z) toward the save's camera */
+/* Tree, presents under it, the two presents to carry (seasonal.c). The last two use definitions of small things Tommy
+   can pick up (+40 = 1) that the house does not have: the game's own spawner then makes them so. */
+#define SEAS_NM 4
+static const uint16_t seas_obj[SEAS_NM] = { 24, 25, SEAS_GIFT0, SEAS_GIFT1 }, seas_bank[SEAS_NM] = { 631, 607, 551, 977 };
+static const uint8_t seas_mdl[SEAS_NM] = { 0, 1, 8, 9 };
+/* Where the presents to carry lie (x, floor y, z, degrees): RUGRATS_GIFTPOS=k,x,y,z,yaw moves one (tests). Each has a
+   Reptar bar: two more bar records (835), copies of the house's own seven, so their numbers are 7 and 8 (the game numbers
+   bars in spawn order). hooks.c (gq_*) hides them until the present reaches the tree. */
+static double gift_pos[2][4] = { { 26500, 1024, 13500, 20 }, { 18600, -5120, 12600, -25 } };
+int seasonal_gift_half(int k);
+#define SEAS_BAR 835
+void seasonal_tree_pos(int32_t p[3]) { for (int i = 0; i < 3; i++) p[i] = (int32_t)lround(seas_pos[i]); }
 /* The toy guitar (object 396) spawns at 1790,952,16996, inside the tree's blocker: moved to the open floor behind the tree, to its right (seen from the doorway). */
 #define GUITAR_OBJ 396
 #define GUITAR_X   1790
@@ -1257,14 +1268,17 @@ static int seas_build(int full) {
     const int fi[2] = { F_LP, F_MOD };
     uint8_t *base[2] = { 0 }, sub[2][4];
     uint32_t bn[2];
-    uint8_t *mdl[2] = { 0 };
-    uint32_t ml[2];
+    uint8_t *mdl[SEAS_NM] = { 0 };
+    uint32_t ml[SEAS_NM], mtot = 0;
     int ok = 0;
     for (int i = 0; i < 2; i++) { free(sv[i].d); sv[i].d = NULL; }
     {
         const char *e = getenv("RUGRATS_SEASPOS");
         double p[4];
         if (e && sscanf(e, "%lf,%lf,%lf,%lf", &p[0], &p[1], &p[2], &p[3]) == 4) memcpy(seas_pos, p, sizeof p);
+        int gk;
+        if ((e = getenv("RUGRATS_GIFTPOS")) && sscanf(e, "%d,%lf,%lf,%lf,%lf", &gk, &p[0], &p[1], &p[2], &p[3]) == 5 && (gk == 0 || gk == 1))
+            memcpy(gift_pos[gk], p, sizeof p);
     }
     for (int i = 0; i < 2; i++) {
         if (full) {
@@ -1274,11 +1288,11 @@ static int seas_build(int full) {
             memcpy(base[i], vf[fi[i]].d, bn[i]); memcpy(sub[i], vf[fi[i]].sub, 4);
         } else if (!(base[i] = disc_file(hub_id[fi[i]], &bn[i], sub[i]))) goto out;
     }
-    for (int k = 0; k < 2; k++) if (!(mdl[k] = seasonal_model(k, &ml[k]))) goto out;
+    for (int k = 0; k < SEAS_NM; k++) { if (!(mdl[k] = seasonal_model(seas_mdl[k], &ml[k]))) goto out; mtot += ml[k]; }
     {   /* spawn records */
         const uint32_t n = rd32(base[0]);
         if (4 + 96 * n != bn[0]) { rt_logf("seasonal: spawn list not as expected\n"); goto out; }
-        uint8_t *lp = malloc(bn[0] + 2 * 96);
+        uint8_t *lp = malloc(bn[0] + (SEAS_NM + 2) * 96);
         if (!lp) goto out;
         memcpy(lp, base[0], bn[0]);
         int moved = 0;
@@ -1292,15 +1306,26 @@ static int seas_build(int full) {
         const double h = seas_pos[3] / 57.29578 / 2;
         const char *only = getenv("RUGRATS_SEASONLY");   /* debug: 0 = tree only, 1 = presents only */
         int ns = 0;
-        for (int k = 0; k < 2; k++) {
+        for (int k = 0; k < SEAS_NM; k++) {
             if (only && atoi(only) != k) continue;
             uint8_t *r = lp + bn[0] + 96 * ns++;
             memset(r, 0, 96);
-            const int32_t v[5] = { 1, seas_obj[k], (int32_t)lround(seas_pos[0]), (int32_t)lround(seas_pos[1]), (int32_t)lround(seas_pos[2]) };
+            const double *at = k < 2 ? seas_pos : gift_pos[k - 2], a = k < 2 ? h : at[3] / 57.29578 / 2;
+            const int32_t v[5] = { 1, seas_obj[k], (int32_t)lround(at[0]), (int32_t)lround(at[1]) - (k < 2 ? 0 : seasonal_gift_half(k - 2)), (int32_t)lround(at[2]) };
             memcpy(r, v, 20);
-            wr32(r + 28, (uint32_t)(int32_t)lround(sin(h) * 4096));
-            wr32(r + 36, (uint32_t)(int32_t)lround(cos(h) * 4096));
+            wr32(r + 28, (uint32_t)(int32_t)lround(sin(a) * 4096));
+            wr32(r + 36, (uint32_t)(int32_t)lround(cos(a) * 4096));
         }
+        uint32_t nb = 0, b0 = 0;
+        for (uint32_t i = 0; i < n; i++)
+            if (rd32(lp + 4 + 96 * i) == 1 && rd32(lp + 8 + 96 * i) == SEAS_BAR && !nb++) b0 = i;
+        if (nb == SEAS_BAR0 && !only) {
+            for (int k = 0; k < 2; k++) {                /* the last halfword but one, +72: their number */
+                uint8_t *r = lp + bn[0] + 96 * ns++;
+                memcpy(r, lp + 4 + 96 * b0, 96);
+                wr16(r + 72, (uint16_t)(SEAS_BAR0 + k));
+            }
+        } else rt_logf("seasonal: %u Reptar bars in the house (expected %d), none added\n", nb, SEAS_BAR0);
         wr32(lp, n + ns);
         sv[0].d = lp; sv[0].n = bn[0] + ns * 96u;
     }
@@ -1310,21 +1335,21 @@ static int seas_build(int full) {
         const uint32_t n = rd32(M + 4), b0 = 8 + 4 * n;
         uint32_t xo, xl;
         if (b0 > bn[1]) goto out;
-        for (int k = 0; k < 2; k++) if (bank_rec(M, bn[1], seas_bank[k], &xo, &xl)) { rt_logf("seasonal: bank id %u taken\n", seas_bank[k]); goto out; }
-        const uint32_t rl = bn[1] - b0, tot = 8 + 4 * (n + 2) + rl + ml[0] + ml[1];
+        for (int k = 0; k < SEAS_NM; k++) if (bank_rec(M, bn[1], seas_bank[k], &xo, &xl)) { rt_logf("seasonal: bank id %u taken\n", seas_bank[k]); goto out; }
+        const uint32_t rl = bn[1] - b0, tot = 8 + 4 * (n + SEAS_NM) + rl + mtot;
         uint8_t *md = malloc(tot);
-        uint32_t *ents = malloc(4 * (n + 2));
+        uint32_t *ents = malloc(4 * (n + SEAS_NM));
         if (!md || !ents) { free(md); free(ents); goto out; }
         for (uint32_t i = 0; i < n; i++) ents[i] = rd32(M + 8 + 4 * i);
-        ents[n] = (uint32_t)seas_bank[0] << 21 | rl;
-        ents[n + 1] = (uint32_t)seas_bank[1] << 21 | (rl + ml[0]);
-        for (uint32_t a = 1; a < n + 2; a++)
+        for (uint32_t k = 0, at = rl; k < SEAS_NM; at += ml[k++]) {
+            ents[n + k] = (uint32_t)seas_bank[k] << 21 | at;
+            memcpy(md + 8 + 4 * (n + SEAS_NM) + at, mdl[k], ml[k]);
+        }
+        for (uint32_t a = 1; a < n + SEAS_NM; a++)
             for (uint32_t b = a; b > 0 && (ents[b - 1] >> 21) > (ents[b] >> 21); b--) { const uint32_t t = ents[b]; ents[b] = ents[b - 1]; ents[b - 1] = t; }
-        wr32(md, 0xc0de0001u); wr32(md + 4, n + 2);
-        memcpy(md + 8, ents, 4 * (n + 2));
-        memcpy(md + 8 + 4 * (n + 2), M + b0, rl);
-        memcpy(md + 8 + 4 * (n + 2) + rl, mdl[0], ml[0]);
-        memcpy(md + 8 + 4 * (n + 2) + rl + ml[0], mdl[1], ml[1]);
+        wr32(md, 0xc0de0001u); wr32(md + 4, n + SEAS_NM);
+        memcpy(md + 8, ents, 4 * (n + SEAS_NM));
+        memcpy(md + 8 + 4 * (n + SEAS_NM), M + b0, rl);
         free(ents);
         sv[1].d = md; sv[1].n = tot;
     }
@@ -1337,7 +1362,8 @@ static int seas_build(int full) {
             full ? "merged" : "original", seas_pos[0], seas_pos[1], seas_pos[2], seas_pos[3]);
     ok = 1;
 out:
-    for (int i = 0; i < 2; i++) { free(base[i]); free(mdl[i]); }
+    for (int i = 0; i < 2; i++) free(base[i]);
+    for (int k = 0; k < SEAS_NM; k++) free(mdl[k]);
     if (!ok) { for (int i = 0; i < 2; i++) { free(sv[i].d); sv[i].d = NULL; } rt_logf("seasonal: decorations not added\n"); }
     return ok;
 }

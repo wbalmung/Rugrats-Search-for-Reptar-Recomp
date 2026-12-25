@@ -1382,6 +1382,25 @@ would get the round blocker (and keep Tommy away from the door): each is drawn a
 portrait, so they have no collision and follow the option at once, also in older quick saves. The CPU renderer has only
 the game's own back-to-front face order, where e.g. the door's big panels covered parts of the wreath; there they are
 drawn up to 100..900 units nearer the eye and smaller by the same factor (same pixels, sorted before what they hang on).
+Light snow outside (same option; `snow_*` in hooks.c, `seasonal_yard_snow` / `seasonal_pane_snow` in seasonal.c): flakes
+fall in the backyard's air, also seen through the two glass doors, and on the panes of the ten other windows, which are
+pictures on the walls (cut at the bars and the frame). Built anew for every frame from the game's clock, so nothing is in
+quick saves. The front door's fan window and the garage door's panes have none, and the
+house's windows seen from the backyard neither. `RUGRATS_SNOW=0` turns only the snow off.
+The sky is grey and snow lies on the lawn, the hedge tops, the big tree, the red roof along the house and the neighbours' roofs (`win_frame` in hooks.c, checked once a frame while in the hub): only colours
+change, in the lawn's two palettes, the roof's, the nine with the hedges' light leaves, the tree's, the eight of the clouds and neighbours' roofs, and the sky gradient's table (0x800B9884). The game's own palettes
+are read from the user's disc to compare with, so what a level load or a quick save brings is recognised and swapped either
+way, and with the option off the yard is the original again. `RUGRATS_WINTER=0` / `1` overrides this part.
+The same code gives the Reptar on the living room TV a Santa hat: 8 rows of the TV's 32 x 32 picture (568,256, palette
+45e0) are redrawn, with two of its three nearly equal sky blues turned into the hat's red and white (`hat_load`).
+Two more presents lie in other rooms, a red one in the kitchen and a green one in the bedroom upstairs with the shelf of
+yellow boxes (`gift_pos` in hubrooms.c, `gq_*` in hooks.c). They are real objects (258 / 650, two pick-up definitions the house does not use, with our models),
+so Circle lifts them and Tommy carries and throws them like the toys. Within 2500 units of the trunk, carried or put
+down, one goes in a poof (`seasonal_poof`, a Reptar bar's sparkles, sound 0x0c) and a Reptar bar comes out in front of the tree. The bars are real ones, numbers 7
+and 8 of the house, so the game counts them and the memory card remembers them: a present whose bar was taken does not
+come back; one brought without taking the bar does when the house loads again. Like the tree they come and go with the
+next load of the house. `RUGRATS_GIFTPOS=k,x,y,z,yaw` places one (k 0 / 1, y = floor), `RUGRATS_GIFTLOG=1` logs, `RUGRATS_GIFTSND=<hex>`
+tries another sound.
 
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game

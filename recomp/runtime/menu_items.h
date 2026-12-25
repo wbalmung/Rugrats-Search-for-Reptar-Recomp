@@ -252,7 +252,8 @@ static MenuItem menu_items[] = {
     { "Seasonal Decorations", MI_CHOICE, &opt.seasonal, v_bool, 2, off_on, NULL, NULL, "game", "seasonal", NULL,
       "On: a Christmas tree with presents underneath stands in the house's living room (from the next time the house "
       "loads: enter and leave a level), a fire and stockings at its fireplace, lights on the stair banister, a wreath on the "
-      "front door, garlands around the doorways and a mistletoe. Off: no decorations.", T_ENH },
+      "front door, garlands around the doorways, a mistletoe, and light snow, a grey sky and a snowy yard outside. Two more presents "
+      "lie in other rooms: carry one to the tree for a Reptar bar. Off: none of it.", T_ENH },
     { "Egg Hunt Enhancements", MI_CHOICE, &opt.egg_angelica, v_bool, 2, off_on, NULL, NULL, "game", "egg_angelica", NULL,
       "On: a race with Angelica, no clock: the first to drop off 18 eggs at the basket by the TV wins. She steals eggs you "
       "carry, and shoves. 7(2) = 7 in it, 2 carried. Also mirror, lamp and cupboard fixes, and toys to pick up. Off: original.", T_ENH },

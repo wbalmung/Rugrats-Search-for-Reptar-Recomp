@@ -213,7 +213,7 @@ typedef struct {
                             presents in the house's living room (our own models, seasonal.c; added by hubrooms.c when the
                             house loads, with or without Hub World Enhancements) and a wreath on the inside of the
                             front door, stockings and a fire at the fireplace, lights on the banister, garlands around the
-                            doorways and a mistletoe (hooks.c decor[], at once). 0 = none. RUGRATS_SEASONAL overrides it. */
+                            doorways and a mistletoe (hooks.c decor[], at once), light snow outside (snow_*), grey sky, snow on lawn, hedges, tree and roofs, a Santa hat on the TV's Reptar (win_frame), two presents to carry to the tree for a Reptar bar each (gq_*). 0 = none. RUGRATS_SEASONAL overrides it. */
     int cookie_fixes;    /* Cookie Race Fixes (F1 Enhancements, ini [game] cookie_fixes, default 1). 1 = Fixed: Cookie
                             Race's (db 13) bathroom as in the house (textured toilet, sink cabinet, ...); crbath.c.
                             0 = original. RUGRATS_CRBATH overrides it. */
@@ -262,6 +262,10 @@ int hooks_movie_active(void);       /* 1 while the movie player (8008b448) runs 
 
 /* mods.c (see recomp/MODDING.md) */
 void mods_init(const char *exe_dir, const char *ini);
+/* Seasonal Decorations' presents to carry (hubrooms.c seas_build, hooks.c gq_*): object numbers, their first Reptar bar */
+#define SEAS_GIFT0 258
+#define SEAS_GIFT1 650
+#define SEAS_BAR0  7
 void mods_vblank(void);
 int mods_count(void);
 int mods_active(void);

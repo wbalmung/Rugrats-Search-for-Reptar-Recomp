@@ -36,7 +36,10 @@
    Garlands around the doorways and a mistletoe in the opening between the front room and the living room (2026-12-24,
    user): the same way; three garland shapes (doorway, wide opening, kitchen arch), each used on several doorways.
 
-   A fire in the living room's fireplace (2026-12-24, user): the same way, eight poses shown in a loop. */
+   A fire in the living room's fireplace (2026-12-24, user): the same way, eight poses shown in a loop.
+
+   Light snow outside (2026-12-24, user): flakes in the backyard's air and on the window panes, built anew every frame
+   (seasonal_yard_snow / seasonal_pane_snow; hooks.c snow_*). */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -79,13 +82,14 @@ static void shade(const double n[3], const uint8_t rgb[3], int emissive, uint8_t
     double k = emissive ? 0.85 + 0.15 * fabs(d) : 0.55 + 0.45 * (d > 0 ? d : 0) + 0.1 * (d < 0 ? -d : 0) * 0.5;
     for (int c = 0; c < 3; c++) { double v = rgb[c] * k; out[c] = (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v); }
 }
-/* face with corners a..(d) in perimeter order; out = a point inside the piece (orients the face outward) */
+/* face with corners a..(d) in perimeter order; out = a point inside the piece (orients the face outward), at size 1.0 like
+   the corners given to vtx (until 2026-12-24 it was not scaled with them: holes in the tree's ornaments) */
 static void face(Mdl *m, int n, const int *p, const double out[3], const uint8_t rgb[3], int ds, int emissive) {
     if (m->nf >= MAXF) return;
     double e1[3], e2[3], nr[3], cen[3] = { 0, 0, 0 };
     sub3(m->v[p[1]], m->v[p[0]], e1); sub3(m->v[p[2]], m->v[p[0]], e2); cross3(e1, e2, nr);
     for (int k = 0; k < n; k++) for (int c = 0; c < 3; c++) cen[c] += m->v[p[k]][c] / (double)n;
-    const double dir[3] = { cen[0] - out[0], cen[1] - out[1], cen[2] - out[2] };
+    const double dir[3] = { cen[0] - out[0] * vscale, cen[1] - out[1] * vscale, cen[2] - out[2] * vscale };
     double s = nr[0] * dir[0] + nr[1] * dir[1] + nr[2] * dir[2];   /* > 0: this perimeter's normal points outward */
     int q[4];
     for (int k = 0; k < n; k++) q[k] = p[k];
@@ -189,33 +193,78 @@ static void build_tree(Mdl *m) {
     star(m, -2280, 175, 72, 34, M_PI / 2);
 }
 
-static void build_presents(Mdl *m) {
-    /* box colour, ribbon colour; placed around the tree's front (local +z) at its skirt's edge */
-    static const struct { double a, r, w, d, h, yaw; uint8_t box[3], rib[3]; } p[] = {
-        {  0.05, 640, 360, 300, 260,  0.20, { 200,  28,  36 }, { 245, 200,  60 } },
-        {  0.75, 700, 280, 280, 330, -0.35, {  40, 140,  70 }, { 220,  30,  40 } },
-        { -0.70, 690, 400, 260, 200,  0.55, {  50,  90, 220 }, { 240, 240, 240 } },
-        {  1.45, 640, 240, 240, 200,  0.10, { 240, 190,  50 }, { 200,  30,  40 } },
-        { -1.40, 620, 300, 220, 270, -0.20, { 150,  60, 190 }, { 225, 225, 235 } },
-        { -0.35, 980, 220, 200, 170,  0.80, { 235, 235, 235 }, {  40, 140,  70 } },
-    };
-    for (size_t i = 0; i < sizeof p / sizeof p[0]; i++) {
-        const double cx = p[i].r * sin(p[i].a), cz = p[i].r * cos(p[i].a), e = 7, rw = p[i].w * 0.16;
-        box(m, cx, 0, cz, p[i].w, p[i].d, p[i].h, p[i].yaw, p[i].box);
-        box(m, cx, 0, cz, p[i].w + 2 * e, rw, p[i].h + e, p[i].yaw, p[i].rib);   /* ribbons, over the top and down */
-        box(m, cx, 0, cz, rw, p[i].d + 2 * e, p[i].h + e, p[i].yaw, p[i].rib);
-        {   /* bow: two loops leaning out from the top centre, double sided */
-            const double c = cos(p[i].yaw), s = sin(p[i].yaw), top = -(p[i].h + e), L = p[i].w * 0.24;
-            const int k0 = vtx(m, cx, top - 4, cz);
-            int lp[4];
-            for (int k = 0; k < 4; k++) {
-                const double lx = (k < 2 ? -L : L), lz = (k & 1 ? 0.35 : -0.35) * L;
-                lp[k] = vtx(m, cx + lx * c - lz * s, top - L * 0.55, cz + lx * s + lz * c);
-            }
-            const double o[3] = { cx, top + 50, cz };
-            tri(m, k0, lp[0], lp[1], o, p[i].rib, 1, 0);
-            tri(m, k0, lp[2], lp[3], o, p[i].rib, 1, 0);
+/* a wrapped box: as box(), with the two ribbons (rw wide) as parts of its faces. Ribbons laid over the box (7 out)
+   flickered while walking (2026-12-24, user): too close to the box for the depth test. Here nothing overlaps. */
+static void gift(Mdl *m, double cx, double cz, double w, double d, double h, double rw, double yaw, const uint8_t rgb[3], const uint8_t rib[3]) {
+    const double c = cos(yaw), s = sin(yaw), gx[4] = { -w / 2, -rw / 2, rw / 2, w / 2 }, gz[4] = { -d / 2, -rw / 2, rw / 2, d / 2 };
+    int v[2][4][4];                      /* top / bottom, z, x (the bottom only around the edge) */
+    for (int b = 0; b < 2; b++)
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 4; i++)
+                if (!b || i % 3 == 0 || j % 3 == 0) v[b][j][i] = vtx(m, cx + gx[i] * c - gz[j] * s, b ? 0 : -h, cz + gx[i] * s + gz[j] * c);
+    const double o[3] = { cx, -h / 2, cz };
+    for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++) quad(m, v[0][j][i], v[0][j][i + 1], v[0][j + 1][i + 1], v[0][j + 1][i], o, i == 1 || j == 1 ? rib : rgb, 0, 0);
+    for (int i = 0; i < 3; i++)
+        for (int e = 0; e < 4; e += 3) {
+            quad(m, v[1][e][i], v[1][e][i + 1], v[0][e][i + 1], v[0][e][i], o, i == 1 ? rib : rgb, 0, 0);
+            quad(m, v[1][i][e], v[1][i + 1][e], v[0][i + 1][e], v[0][i][e], o, i == 1 ? rib : rgb, 0, 0);
         }
+}
+typedef struct { double w, d, h; uint8_t box[3], rib[3]; } Wrap;
+static void wrapped(Mdl *m, double cx, double cz, double yaw, const Wrap *g) {   /* a present: the box and its bow */
+    const double e = 7;
+    gift(m, cx, cz, g->w, g->d, g->h, g->w * 0.16, yaw, g->box, g->rib);
+    /* bow: two loops leaning out from the top centre, double sided */
+    const double c = cos(yaw), s = sin(yaw), top = -(g->h + e), L = g->w * 0.24;
+    const int k0 = vtx(m, cx, top - 4, cz);
+    int lp[4];
+    for (int k = 0; k < 4; k++) {
+        const double lx = (k < 2 ? -L : L), lz = (k & 1 ? 0.35 : -0.35) * L;
+        lp[k] = vtx(m, cx + lx * c - lz * s, top - L * 0.55, cz + lx * s + lz * c);
+    }
+    const double o[3] = { cx, top + 50, cz };
+    tri(m, k0, lp[0], lp[1], o, g->rib, 1, 0);
+    tri(m, k0, lp[2], lp[3], o, g->rib, 1, 0);
+}
+static void build_presents(Mdl *m) {
+    /* placed around the tree's front (local +z) at its skirt's edge; size, box colour, ribbon colour */
+    static const struct { double a, r, yaw; Wrap g; } p[] = {
+        {  0.05, 640,  0.20, { 360, 300, 260, { 200,  28,  36 }, { 245, 200,  60 } } },
+        {  0.75, 700, -0.35, { 280, 280, 330, {  40, 140,  70 }, { 220,  30,  40 } } },
+        { -0.70, 690,  0.55, { 400, 260, 200, {  50,  90, 220 }, { 240, 240, 240 } } },
+        {  1.45, 640,  0.10, { 240, 240, 200, { 240, 190,  50 }, { 200,  30,  40 } } },
+        { -1.40, 620, -0.20, { 300, 220, 270, { 150,  60, 190 }, { 225, 225, 235 } } },
+        { -0.35, 980,  0.80, { 220, 200, 170, { 235, 235, 235 }, {  40, 140,  70 } } },
+    };
+    for (size_t i = 0; i < sizeof p / sizeof p[0]; i++) wrapped(m, p[i].r * sin(p[i].a), p[i].r * cos(p[i].a), p[i].yaw, &p[i].g);
+}
+/* The presents to carry to the tree (hooks.c gq_*): one each, the box's middle = the origin, as the house's toys */
+static const Wrap carry_g[2] = {
+    { 330, 300, 270, { 200,  28,  36 }, { 240, 240, 240 } },
+    { 310, 310, 300, {  36, 130,  64 }, { 245, 200,  60 } },
+};
+static void build_carry(Mdl *m, int k) {
+    wrapped(m, 0, 0, 0, &carry_g[k]);
+    for (int i = 0; i < m->nv; i++) m->v[i][1] = (int16_t)(m->v[i][1] + lround(carry_g[k].h / 2 * vscale));
+}
+int seasonal_gift_half(int k) { return (int)lround(carry_g[k].h / 2 * PRESENT_SCALE); }   /* its middle above the floor */
+
+/* The poof a delivered present goes in, t = 0..1 of its time: ten puffs (20-sided) that fly apart, swell and shrink away.
+   Origin = where the present was. */
+static void build_poof(Mdl *m, double t) {
+    static const uint8_t col[3][3] = { { 255, 255, 255 }, { 236, 240, 250 }, { 255, 246, 226 } };
+    static const int tr[20][3] = { {0,11,5},{0,5,1},{0,1,7},{0,7,10},{0,10,11},{1,5,9},{5,11,4},{11,10,2},{10,7,6},{7,1,8},
+                                   {3,9,4},{3,4,2},{3,2,6},{3,6,8},{3,8,9},{4,9,5},{2,4,11},{6,2,10},{8,6,7},{9,8,1} };
+    const double out = 1 - (1 - t) * (1 - t), size = t < 0.25 ? 0.45 + 2.2 * t : (1 - t) / 0.75, g = 1.618034, l = sqrt(1 + g * g);
+    for (int k = 0; k < 10; k++) {
+        const double y = 1 - (k + 0.5) / 5, r = sqrt(1 - y * y), a = k * 2.399963, R = (185 + 55 * (k % 3)) * size, D = 130 + 400 * out;
+        const double c[3] = { D * r * cos(a), -D * 0.75 * y - 130 * out, D * r * sin(a) };
+        const double p[12][3] = { {-1,g,0},{1,g,0},{-1,-g,0},{1,-g,0},{0,-1,g},{0,1,g},{0,-1,-g},{0,1,-g},{g,0,-1},{g,0,1},{-g,0,-1},{-g,0,1} };
+        int v[12];
+        if (R < 4) continue;
+        for (int i = 0; i < 12; i++) v[i] = vtx(m, c[0] + R * p[i][0] / l, c[1] + R * p[i][1] / l, c[2] + R * p[i][2] / l);
+        for (int i = 0; i < 20; i++) tri(m, v[tr[i][0]], v[tr[i][1]], v[tr[i][2]], c, col[k % 3], 0, 0);
     }
 }
 
@@ -536,17 +585,43 @@ static void build_fire(Mdl *m, int pose) {
 
 static void w16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static uint8_t *pack(const Mdl *m, uint32_t *len, uint32_t *radius);
+uint8_t *seasonal_poof(double t, uint32_t *len) {   /* NULL = nothing (left) to draw */
+    Mdl *m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    uint32_t R;
+    build_poof(m, t < 0 ? 0 : t > 1 ? 1 : t);
+    uint8_t *r = m->nf ? pack(m, len, &R) : NULL;
+    free(m);
+    return r;
+}
+
 /* which: 0 = tree, 1 = presents, 2 = front door wreath, 3 = stockings, 4..7 = string lights by
-   rail piece (+ 8: the other bulbs lit), 16..18 = garland by shape, 19 = mistletoe, 20 + 8 * pose = fire. Returns a malloc'd model record, NULL on failure. */
+   rail piece (+ 8: the other bulbs lit), 8 / 9 = a present to carry, 16..18 = garland by shape, 19 = mistletoe, 20 + 8 * pose = fire. Returns a malloc'd model record, NULL on failure. */
 uint8_t *seasonal_model(int which, uint32_t *len) {
     Mdl *m = calloc(1, sizeof *m);
     if (!m) return NULL;
-    vscale = which == 0 ? TREE_SCALE : which == 1 ? PRESENT_SCALE : which == 2 ? WREATH_SCALE : 1;
-    if (which == 0) build_tree(m); else if (which == 1) build_presents(m); else if (which == 2) build_wreath(m);
+    vscale = which == 0 ? TREE_SCALE : which == 1 || which == 8 || which == 9 ? PRESENT_SCALE : which == 2 ? WREATH_SCALE : 1;
+    if (which == 0) build_tree(m); else if (which == 8 || which == 9) build_carry(m, which - 8); else if (which == 1) build_presents(m); else if (which == 2) build_wreath(m);
     else if (which >= 20) build_fire(m, (which - 20) >> 3); else if (which == 19) build_mistletoe(m); else if (which >= 16) build_garland(m, which - 16);
     else if (which == 3) build_stockings(m); else build_lights(m, which & 3, which >> 3);
     vscale = 1;
     if (m->nv >= MAXV || m->nf >= MAXF) { rt_logf("seasonal: model %d too big (%d vertices, %d faces)\n", which, m->nv, m->nf); free(m); return NULL; }
+    uint32_t R = 0, n = 0;
+    uint8_t *r = pack(m, &n, &R);
+    if (r) {
+        int nq = 0;
+        for (int i = 0; i < m->nf; i++) nq += m->f[i].n == 4;
+        *len = n;
+        rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which >= 20 ? "fire" : which == 19 ? "mistletoe" : which >= 16 ? "garland" : which == 8 || which == 9 ? "present to carry" : which >= 4 ? "lights" : which == 3 ? "stockings" : which == 2 ? "wreath" : which ? "presents" : "tree",
+                m->nv, m->nf - nq, nq, R, n);
+    }
+    free(m);
+    return r;
+}
+
+/* a finished model in the game's format; offsets, not addresses */
+static uint8_t *pack(const Mdl *m, uint32_t *len, uint32_t *radius) {
     int mn[3] = { 32767, 32767, 32767 }, mx[3] = { -32768, -32768, -32768 };
     double rad = 0;
     for (int i = 0; i < m->nv; i++) {
@@ -563,7 +638,7 @@ uint8_t *seasonal_model(int which, uint32_t *len) {
     const uint32_t nc = 1, vo = 0x24 + 16, co = vo + 8u * m->nv, fo = co + 4 * nc;
     const uint32_t n = fo + (nt ? 4 : 0) + 12u * nt + (nq ? 4 : 0) + 12u * nq + 4;
     uint8_t *r = calloc(1, n);
-    if (!r) { free(m); return NULL; }
+    if (!r) return NULL;
     const uint32_t R = (uint32_t)ceil(rad) + 1;
     w32(r + 4, 0x441800u + 4 * nc);
     w32(r + 8, 1u << 16 | R);
@@ -588,11 +663,90 @@ uint8_t *seasonal_model(int which, uint32_t *len) {
         }
     }
     w16(a, 0xff); w16(a + 2, 1);
-    *len = n;
-    rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which >= 20 ? "fire" : which == 19 ? "mistletoe" : which >= 16 ? "garland" : which >= 4 ? "lights" : which == 3 ? "stockings" : which == 2 ? "wreath" : which ? "presents" : "tree",
-            m->nv, nt, nq, R, n);
-    free(m);
+    *len = n; *radius = R;
     return r;
+}
+
+/* ---- Snow ---- */
+static double rnd(uint32_t k, uint32_t c) {                 /* 0..1, fixed per flake k and property c */
+    uint32_t h = k * 2654435761u ^ (c + 1) * 0x9E3779B1u;
+    h ^= h >> 15; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
+    return h / 4294967296.0;
+}
+static double wrap(double v, double l) { v = fmod(v, l); return v < 0 ? v + l : v; }
+#define FLAKES 63                                           /* per model: four corners each, a byte per corner number */
+
+/* The air of the backyard. The flakes live in a box that repeats in the world and is read around the point 5000 ahead of
+   the eye, so they stay where they are when the camera moves. Only those in view and inside lim (min x y z, max x y z)
+   are built, facing the eye, smaller toward the box's edges and right in front of the eye. t = seconds. Fills up to max
+   models around *org; returns how many. */
+int seasonal_yard_snow(const double eye[3], const double fwd[3], double t, const int32_t lim[6], int32_t org[3], uint8_t **rec, uint32_t *len, int max) {
+    static const double L[3] = { 12000, 8000, 12000 };
+    static const uint8_t col[2][3] = { { 252, 252, 255 }, { 222, 230, 246 } };
+    Mdl *m = calloc(1, sizeof *m);
+    int n = 0;
+    uint32_t R;
+    if (!m) return 0;
+    for (int c = 0; c < 3; c++) org[c] = (int32_t)lround(eye[c] + 5000 * fwd[c]);
+    for (uint32_t k = 0; k < 1050 && n < max; k++) {
+        const double ph = 6.2832 * rnd(k, 4), w = 0.7 + 0.8 * rnd(k, 5);
+        const double at[3] = { rnd(k, 0) * L[0] + 160 * t + 130 * sin(w * t + ph), rnd(k, 1) * L[1] + (620 + 330 * rnd(k, 3)) * t,
+                               rnd(k, 2) * L[2] + 130 * cos(0.8 * w * t + ph) };
+        double p[3], d[3], size = 22 + 20 * rnd(k, 6), edges = 1, dep = 0, dd = 0;
+        int in = 1;
+        for (int c = 0; c < 3; c++) {
+            const double q = wrap(at[c] - org[c] + L[c] / 2, L[c]) - L[c] / 2, edge = (L[c] / 2 - fabs(q)) / 1200;
+            if (edge < 1) edges *= edge;
+            p[c] = q; d[c] = org[c] + q - eye[c]; dep += d[c] * fwd[c]; dd += d[c] * d[c];
+            if (org[c] + q < lim[c] || org[c] + q > lim[c + 3]) in = 0;
+        }
+        if (!in || dep < 350 || dd - dep * dep > (dep + 300) * (dep + 300)) continue;
+        size = fmin(fmax(size, dep * 0.0055), dep * 0.013) * edges;   /* seen neither as a blob nor as less than a dot */
+        if (size < 3) continue;
+        const double h = hypot(d[0], d[2]), l = sqrt(dd);
+        if (h < 1) continue;
+        const double r[3] = { d[2] / h * size, 0, -d[0] / h * size };
+        const double u[3] = { d[0] * d[1] / (h * l) * size, -h / l * size, d[2] * d[1] / (h * l) * size };
+        const int a = vtx(m, p[0] + u[0], p[1] + u[1], p[2] + u[2]), b = vtx(m, p[0] + r[0], p[1], p[2] + r[2]);
+        const int e = vtx(m, p[0] - u[0], p[1] - u[1], p[2] - u[2]), f = vtx(m, p[0] - r[0], p[1], p[2] - r[2]);
+        const double o[3] = { p[0] + d[0], p[1] + d[1], p[2] + d[2] };
+        quad(m, a, b, e, f, o, col[k & 1], 1, 1);
+        if (m->nf == FLAKES) { if ((rec[n] = pack(m, &len[n], &R))) n++; m->nv = m->nf = 0; }
+    }
+    if (m->nf && n < max && (rec[n] = pack(m, &len[n], &R))) n++;
+    free(m);
+    return n;
+}
+
+/* One window of the house: cols x rows tiles of 1024, its panes a picture on the wall. Origin = the middle of the top
+   edge, on the wall, front toward +z. Flakes only show on the glass, cut at the bars and the frame, bluish as the picture
+   is nearly white; dim = the picture is in shadow: white ones. */
+uint8_t *seasonal_pane_snow(int cols, int rows, int dim, uint32_t seed, double t, uint32_t *len) {
+    static const uint8_t col[3][3] = { { 150, 186, 226 }, { 172, 204, 236 }, { 190, 216, 242 } }, white[3] = { 232, 238, 246 };
+    Mdl *m = calloc(1, sizeof *m);
+    uint32_t R;
+    if (!m) return NULL;
+    int n = cols * rows * 7;
+    if (n > FLAKES) n = FLAKES;
+    for (uint32_t k = 0; k < (uint32_t)n; k++) {
+        const uint32_t s = seed * 100 + k;
+        const double W = cols * 1024.0, H = rows * 1024.0, size = 15 + 17 * rnd(s, 3);
+        const double x = wrap(rnd(s, 0) * W + 40 * t + 50 * sin((0.7 + rnd(s, 4)) * t + 6.2832 * rnd(s, 5)), W);
+        const double y = wrap(rnd(s, 1) * H + (190 + 9 * size) * t, H);
+        const int c = (int)(x / 1024), r = (int)(y / 1024);
+        const int mid = cols == 4;                          /* the wide window has a thicker bar in its middle */
+        const double x0 = c * 1024 + (c == 0 ? 165 : mid && c == 2 ? 34 : 14), x1 = (c + 1) * 1024 - (c == cols - 1 ? 165 : mid && c == 1 ? 34 : 14);
+        const double y0 = r * 1024 + (r == 0 ? 165 : 26), y1 = (r + 1) * 1024 - (r == rows - 1 ? 235 : 58);
+        const double q[4][2] = { { x, y - size }, { x + size, y }, { x, y + size }, { x - size, y } };
+        int v[4];
+        if (x + size <= x0 || x - size >= x1 || y + size <= y0 || y - size >= y1) continue;
+        for (int j = 0; j < 4; j++) v[j] = vtx(m, fmin(fmax(q[j][0], x0), x1) - W / 2, fmin(fmax(q[j][1], y0), y1), 45);
+        const double o[3] = { x - W / 2, y, -1000 };
+        quad(m, v[0], v[1], v[2], v[3], o, dim ? white : col[k % 3], 1, 1);
+    }
+    uint8_t *rec = m->nf ? pack(m, len, &R) : NULL;
+    free(m);
+    return rec;
 }
 
 int seasonal_on(void) {

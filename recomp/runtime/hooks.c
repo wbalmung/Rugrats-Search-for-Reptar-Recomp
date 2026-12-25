@@ -69,6 +69,7 @@ int rt_hook_8001c408(void) { n_trans++; return 0; }
 
 static uint32_t n_step, step_hist[10], n_pace, pace_min[4];
 static uint32_t game_ticks; /* 1/300 s units of game time this window */
+static uint64_t snow_ticks; /* the same, never reset: the clock of the snow (Seasonal Decorations) */
 
 /* ---- real-time game step ------------------------------------------------
    Original: 8001ceb4 waits for >= 2 vblanks (it assumes VSync(0) always waits a full vblank,
@@ -275,7 +276,7 @@ int rt_hook_8001ce48(void) {
     uint32_t d = cpu.r[4];
     n_step++;
     if (!opt.fixed_timestep) {
-        step_hist[d < 9 ? d : 9]++; game_ticks += d * 5;
+        step_hist[d < 9 ? d : 9]++; game_ticks += d * 5; snow_ticks += d * 5;
         { void hooks_dmg_tick(uint32_t t); hooks_dmg_tick(d * 5); }
         if (REGION_PAL) return pal_step(d);
         return 0;
@@ -299,7 +300,7 @@ int rt_hook_8001ce48(void) {
         if (force > 0) { ticks = (uint32_t)force; secs = (uint32_t)force * 4096 / 300; }
     }
     step_hist[ticks < 9 ? ticks : 9]++;
-    game_ticks += ticks;
+    game_ticks += ticks; snow_ticks += ticks;
     { void hooks_dmg_tick(uint32_t t); hooks_dmg_tick(ticks); }
 
     step_store(ticks, secs);
@@ -1293,7 +1294,8 @@ int rt_hook_80019a04(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); retur
 int rt_hook_80019da4(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); return 0; }
 int rt_hook_8001a058(void) { file_read((uint32_t)usa_file((int)cpu.r[4])); return 0; }
 static int hubblk_done;   /* hub alphabet block shown this level load (hooks_hubblock_frame) */
-int rt_hook_80046340(void) { hubblk_done = 0; hubrooms_pool(cpu.r[4]); return 0; }
+void hooks_gifts_reset(void);
+int rt_hook_80046340(void) { hubblk_done = 0; hooks_gifts_reset(); hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);
 /* Cutscene Music (opt.cine_music, user 2026-11-28; game bug, HANDOFF Session log). 8006ee14 = the game's music stop:
    for the level's sequences (music block gp+0x4b8: +8 SEP id, +0xa / +0xb seq, -1 = none) it calls libsnd SsSepStop
@@ -1530,6 +1532,8 @@ void hooks_state(StateIO *s) {
     hooks_egg_state(s);
     if (st_loading(s) && !st_has(s, "hubblk_done")) hubblk_done = 0;   /* older state: show it on load */
     ST(s, hubblk_done);
+    void hooks_gifts_state(StateIO *s);
+    hooks_gifts_state(s);
     void eggrival_state(StateIO *s);
     st_prefix(s, "eggrival");
     eggrival_state(s);
@@ -4037,6 +4041,7 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void eggrival_frame(void); eggrival_frame(); }   /* Angelica in Egg Hunt (eggrival.c) */
     if (!lbl_inside) { void hooks_hubblock_frame(void); hooks_hubblock_frame(); }   /* Hub World Enhancements: alphabet block */
     if (!lbl_inside) { void hooks_gate_frame(void); hooks_gate_frame(); }   /* Hub World Enhancements: baby gate */
+    if (!lbl_inside) { void hooks_gifts_frame(void); hooks_gifts_frame(); }   /* Seasonal Decorations: presents to bring to the tree */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
     if (!lbl_inside) { void posefile_frame(void); posefile_frame(); }   /* Pose Kit preview (posefile.c), after the posed parents */
@@ -7777,8 +7782,114 @@ static void lit_frame(void) {
     }
     if (night_log) rt_logf("night: f%u lit kitchen pictures %s\n", present_count, want ? "on" : "off");
 }
+/* ---- Winter sky and lawn in the hub (Seasonal Decorations, 2026-12-24, user) ------------------------------------------
+   While the option is on in the hub, the backyard's lawn palettes (5d9d, and 625d = lawn with a flower; colours 10..15 are the grass) get a
+   dusting of snow, so do the hedge tops (the light leaf green 206020 in the palettes of the hedges, of the fence
+   whose pictures hold the hedges' upper edge, and of the hedge ends), the red roof along the house (5bdd) and the tips of the big tree's
+   branches (509d, colours 0..3; the shaded parts stay green), and the sky turns grey: the clouds' two yellows in its eight palettes (which also hold the
+   neighbours' roofs, brown: snow too), and the gradient behind them (a
+   colour table of the EXE's data). The game's own palettes are read from the disc (the hub's sheet, as above), so every
+   frame can tell from the picture memory alone what is there: ours is put in where the game's is found and the other way
+   round. That covers level loads, the option and quick saves without state fields. RUGRATS_WINTER=0 / 1 overrides. */
+int seasonal_on(void);
+#define WIN_N 22
+static const uint16_t win_clut[WIN_N] = { 0x5d9d, 0x625d, 0x5bdd,
+                                          0x7b1c, 0x7b5c, 0x7b9c, 0x7bdc, 0x7a1c, 0x7a5c, 0x7a9c, 0x7adc, 0x5f1d, 0x509d, 0x45e0,
+                                          0x7d1c, 0x7d5c, 0x7d9c, 0x7ddc, 0x7e1c, 0x7e5c, 0x7e9c, 0x7edc };
+static uint16_t win_px[WIN_N][2][16];    /* [0] the game's, [1] ours */
+static uint8_t win_key[WIN_N];           /* a colour that differs */
+static uint16_t win_rgb(const uint8_t c[3], uint16_t old) { return (uint16_t)(c[0] >> 3 | c[1] >> 3 << 5 | c[2] >> 3 << 10 | (old & 0x8000)); }
+/* Reptar on the living room TV wears a Santa hat: the TV's picture is a 32 x 32 tile (4 bits, at 568,256, palette 45e0).
+   Its colours 3, 4 and 5 are nearly the same sky blue, so 4 and 5 become 3 and are the hat's white and red. */
+#define HAT_X 568
+#define HAT_Y 256
+static uint16_t hat_px[2][8 * 32];       /* [0] the game's, [1] with the hat */
+static int hat_load(uint32_t lba, uint32_t size) {
+    static const char hat[8][14] = {     /* from column 14, row 1: r red, d dark red, w white */
+        "     rrr     ",
+        "   rrrrrr    ",
+        "  drrrrrrr   ",
+        " ww drrrrrr  ",
+        "www drrrrrrr ",
+        " ww wwwwwwww ",
+        "   wwwwwwwwww",
+        "   w        w" };
+    for (int j = 0; j < 32; j++) {
+        uint8_t row[16];
+        if (!arch_file_read(lba, size, ((HAT_Y - 256u + (unsigned)j) * 576u + HAT_X) * 2u, row, 16)) return 0;
+        for (int i = 0; i < 8; i++) hat_px[0][j * 8 + i] = (uint16_t)(row[2 * i] | row[2 * i + 1] << 8);
+        for (int i = 0; i < 32; i++) {
+            const char h = j >= 1 && j < 9 && i >= 14 && i < 27 ? hat[j - 1][i - 14] : ' ';
+            int v = hat_px[0][j * 8 + i / 4] >> i % 4 * 4 & 15;
+            if (v == 4 || v == 5) v = 3;
+            if (h != ' ') v = h == 'w' ? 4 : h == 'r' ? 5 : 13;
+            hat_px[1][j * 8 + i / 4] |= (uint16_t)(v << i % 4 * 4);
+        }
+    }
+    return 1;
+}
+static int win_load(void) {
+    static const uint8_t snow[6][3] = { { 184, 200, 200 }, { 168, 192, 192 }, { 152, 176, 176 }, { 136, 168, 160 }, { 152, 184, 176 }, { 120, 152, 136 } };
+    static const uint8_t hedge[3] = { 208, 220, 228 };
+    static const uint8_t roof[8][3] = { { 224, 230, 236 }, { 216, 222, 230 }, { 208, 214, 222 }, { 200, 206, 216 },
+                                        { 192, 198, 208 }, { 176, 176, 190 }, { 160, 136, 152 }, { 144, 104, 120 } };   /* two colours each */
+    static const uint8_t tree[2][3] = { { 200, 212, 220 }, { 168, 188, 192 } };
+    static const uint8_t far[2][3] = { { 200, 206, 216 }, { 224, 228, 236 } };
+    static const uint8_t hat_w[3] = { 248, 248, 248 }, hat_r[3] = { 208, 16, 32 };
+    static const uint8_t cloud[2][3] = { { 224, 228, 234 }, { 184, 190, 202 } };       /* inside, edge */
+    const uint32_t lba = mem_r32(FILE_SLOT(LIT_RAWF)), size = mem_r32(FILE_SLOT(LIT_RAWF) + 4);
+    if (size != 576u * 256u * 2u) { rt_logf("winter: sheet file has %u bytes\n", size); return -1; }
+    for (int k = 0; k < WIN_N; k++) {
+        uint8_t row[32];
+        const unsigned x = (win_clut[k] & 0x3fu) * 16, y = win_clut[k] >> 6;
+        if (!arch_file_read(lba, size, ((y - 256u) * 576u + x) * 2u, row, 32)) { rt_logf("winter: sheet file not readable\n"); return -1; }
+        win_key[k] = 255;
+        for (int i = 0; i < 16; i++) {
+            const uint16_t o = (uint16_t)(row[2 * i] | row[2 * i + 1] << 8);
+            const int cr = o & 31, cg = o >> 5 & 31, cb = o >> 10 & 31;
+            win_px[k][0][i] = win_px[k][1][i] = o;
+            if (k < 2) { if (i >= 10) win_px[k][1][i] = win_rgb(snow[i - 10], o); }
+            else if (k == 2) win_px[k][1][i] = win_rgb(roof[i / 2], o);
+            else if (k < 12) { if (cr == 4 && cg == 12 && cb == 4) win_px[k][1][i] = win_rgb(hedge, o); }
+            else if (k == 12) { if (i < 4) win_px[k][1][i] = win_rgb(tree[i / 2], o); }
+            else if (k == 13) { if (i == 4 || i == 5) win_px[k][1][i] = win_rgb(i == 4 ? hat_w : hat_r, o); }
+            else if (cr >= 22 && cr < 30 && cr > cg && cg > cb + 3) win_px[k][1][i] = win_rgb(far[cr >= 24], o);
+            else if (cr >= 30 && cg >= 24 && cg - cb >= 7) win_px[k][1][i] = win_rgb(cloud[cg < 28], o);
+            if (win_px[k][1][i] != o) win_key[k] = (uint8_t)i;
+        }
+        if (win_key[k] == 255) { rt_logf("winter: palette %04x is not as expected\n", win_clut[k]); return -1; }
+    }
+    if (!hat_load(lba, size)) { rt_logf("winter: TV picture not readable\n"); return -1; }
+    return 1;
+}
+static void win_frame(void) {
+    static const struct { uint32_t was, is; } sky[2] = { { 0xff96beu, 0xbeb0a8u }, { 0xffc8c8u, 0xdad2ceu } };   /* top, horizon */
+    static int state, env = -2, on;
+    if (env == -2) { const char *e = getenv("RUGRATS_WINTER"); env = e ? atoi(e) != 0 : -1; }
+    const int hub = (int32_t)mem_r32(0x800C5678u) == 1, want = hub && seasonal_on() && env != 0;
+    if (!want && !on && !hub) return;
+    if (!state) state = win_load();
+    if (state != 1) return;
+    on = want;
+    for (int k = 0; k < WIN_N; k++) {
+        const int x = (win_clut[k] & 0x3f) * 16, y = win_clut[k] >> 6;
+        if (gpu_px_get(x + win_key[k], y) != win_px[k][!want][win_key[k]]) continue;
+        int same = 1;
+        for (int i = 0; i < 16; i++) same &= gpu_px_get(x + i, y) == win_px[k][!want][i];
+        if (same) gpu_vram_patch(x, y, 16, 1, win_px[k][want]);
+    }
+    if (gpu_px_get(HAT_X + 5, HAT_Y + 3) == hat_px[!want][3 * 8 + 5]) {       /* a place the hat covers */
+        int same = 1;
+        for (int i = 0; i < 8 * 32 && same; i++) same = gpu_px_get(HAT_X + i % 8, HAT_Y + i / 8) == hat_px[!want][i];
+        if (same) gpu_vram_patch(HAT_X, HAT_Y, 8, 32, hat_px[want]);
+    }
+    for (uint32_t a = 0x800B9884u; a < 0x800B98A4u; a += 4)
+        for (int j = 0; j < 2; j++)
+            if ((mem_r32(a) & 0xffffffu) == (want ? sky[j].was : sky[j].is)) { mem_w32(a, want ? sky[j].is : sky[j].was); break; }
+}
 static void night_frame(void) {
     night_init();
+    win_frame();
     lit_frame();
     const int db = (int)mem_r32(0x800C5678u);
     if (db != night_lastdb) {                             /* level change: VRAM belongs to the new level */
@@ -8545,34 +8656,38 @@ static const struct { uint8_t m, face; int32_t box[4], pos[3]; double near; } de
 };
 #define DECOR_MESH(m) (DECOR_RAM + 0x2000u + (uint32_t)(m) * 0x2000u)
 #define DECOR_OBJ(k) (DECOR_RAM + (uint32_t)(k) * 0x100u)
-static int decor_room(int k, uint32_t room) {   /* is this room number decor k's room? by its box, as port_room */
-    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu), r = tbl + room * 0x70u;
-    if ((tbl >> 24) != 0x80u || room >= n || n > 128) return 0;
+static uint32_t room_rec(uint32_t room) {   /* a room's record in the loaded level; 0 = none */
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu);
+    return (tbl >> 24) != 0x80u || room >= n || n > 128 ? 0 : tbl + room * 0x70u;
+}
+static int box_room(const int32_t box[4], uint32_t room) {   /* is this the room with that box? as port_room */
     static const uint8_t at[4] = { 0x10, 0x18, 0x20, 0x28 };
-    for (int i = 0; i < 4; i++) if ((int32_t)mem_r32(r + at[i]) != decor[k].box[i]) return 0;
+    const uint32_t r = room_rec(room);
+    if (!r) return 0;
+    for (int i = 0; i < 4; i++) if ((int32_t)mem_r32(r + at[i]) != box[i]) return 0;
     return 1;
 }
+static int decor_room(int k, uint32_t room) { return box_room(decor[k].box, room); }
 /* Place it for this view. With the GPU renderer: where it hangs. The CPU renderer has only the game's own order (faces
    sorted by distance): e.g. the door's big panels came out in front of parts of the wreath. There it is drawn up to
    `near` units nearer the eye (cam +0x14) and smaller by the same factor: the same pixels, sorted before what it
    hangs on. */
-static void decor_place(int k, uint32_t cam) {
-    const uint32_t o = DECOR_OBJ(k);
+static void obj_place(uint32_t o, const int32_t pos[3], int f, double near, uint32_t cam) {
     double e[3], d = 0, s = 1;
-    for (uint32_t i = 0; i < 3; i++) { e[i] = (int32_t)mem_r32(cam + 0x14 + 4 * i); d += (decor[k].pos[i] - e[i]) * (decor[k].pos[i] - e[i]); }
+    for (uint32_t i = 0; i < 3; i++) { e[i] = (int32_t)mem_r32(cam + 0x14 + 4 * i); d += (pos[i] - e[i]) * (pos[i] - e[i]); }
     d = sqrt(d);
-    if (!gpu_hw_on() && d > 1) { s = 1 - decor[k].near / d; if (s < 0.5) s = 0.5; }
+    if (!gpu_hw_on() && d > 1) { s = 1 - near / d; if (s < 0.5) s = 0.5; }
     for (uint32_t i = 0; i < 3; i++) {
-        mem_w32(o + 0x18 + 4 * i, (uint32_t)(int32_t)lround(e[i] + s * (decor[k].pos[i] - e[i])));
+        mem_w32(o + 0x18 + 4 * i, (uint32_t)(int32_t)lround(e[i] + s * (pos[i] - e[i])));
         mem_w16(o + 4 + 8 * i, 0);
     }
     /* matrix (3 x 3 halfwords from +4, rows): turned about y so the front points along `face` */
     const uint16_t one = (uint16_t)lround(4096 * s), neg = (uint16_t)-one;
-    const int f = decor[k].face;
     mem_w16(o + 0x0c, one);
     if (f == FACE_PZ || f == FACE_NZ) { mem_w16(o + 0x04, f == FACE_PZ ? one : neg); mem_w16(o + 0x14, f == FACE_PZ ? one : neg); }
     else { mem_w16(o + 0x08, f == FACE_PX ? neg : one); mem_w16(o + 0x10, f == FACE_PX ? one : neg); }
 }
+static void decor_place(int k, uint32_t cam) { obj_place(DECOR_OBJ(k), decor[k].pos, decor[k].face, decor[k].near, cam); }
 static int decor_want(int k, uint32_t room) {
     static struct { uint8_t *rec; uint32_t len, sum; int state; } md[sizeof decor_model][8];   /* state 0 = not built yet, 1 = built, -1 = failed */
     if (!decor_room(k, room)) return 0;
@@ -8610,8 +8725,219 @@ static int decor_want(int k, uint32_t room) {
     return 1;
 }
 
-void f_80033818(void);
+/* Light snow outside (Seasonal Decorations, 2026-12-24, user). The glass doors look out on the real backyard, so its snow is
+   real too: flakes in its air (seasonal.c seasonal_yard_snow), drawn once a frame with the first backyard room. The other
+   windows are pictures on the walls: flakes on their panes (seasonal_pane_snow), drawn with their room. Both are built
+   anew for every frame from the game's clock, so nothing is kept in save states. RUGRATS_SNOW=0 / 1 overrides. */
+#define SNOW_RAM   0x807C0000u       /* 0x100 per object, from + 0x2000 the models, 0x1000 each (up to 0x807D8000) */
+#define SNOW_YARD  12                /* models for the backyard; 9 are the most seen, a full set would make flakes blink */
+#define SNOW_MAX   0x1000u
+int seasonal_yard_snow(const double eye[3], const double fwd[3], double t, const int32_t lim[6], int32_t org[3], uint8_t **rec, uint32_t *len, int max);
+uint8_t *seasonal_pane_snow(int cols, int rows, int dim, uint32_t seed, double t, uint32_t *len);
+/* room box, facing, tiles across and down, middle of the top edge on the wall, 1 = in shadow */
+static const struct { int32_t box[4]; uint8_t face, cols, rows; int32_t pos[3]; int dim; } snow_win[] = {
+    { R_LIVE1,                           FACE_PZ, 2, 3, {  6144, -3072, -10240 } },
+    { { 21504, 6144, 32768, 20480 },     FACE_NZ, 2, 3, { 25600, -3072,  20480 } },
+    { { -2048, -10240, 12288, -1024 },   FACE_PZ, 2, 2, {  5120, -9216, -10240 } },
+    { { 15360, -10240, 29696, -1024 },   FACE_PZ, 4, 3, { 22528, -9216, -10240 } },
+    { { 30720, -10240, 40960, 3072 },    FACE_PZ, 2, 2, { 33792, -9216, -10240 } },
+    { { 30720, -10240, 40960, 3072 },    FACE_NX, 2, 2, { 40960, -9216,  -3072 } },
+    { { 24576, 10240, 40960, 18432 },    FACE_NZ, 2, 2, { 32768, -8192,  18432 } },
+    { { -2048, 10240, 13312, 18432 },    FACE_NZ, 2, 2, {     0, -9216,  18432 } },
+    { { -2048, 10240, 13312, 18432 },    FACE_NZ, 2, 2, { 10240, -9216,  18432 } },
+    { { -2048, 5120, 7168, 10240 },      FACE_PX, 2, 2, { -2048, -9216,   9216 }, 1 },
+};
+#define SNOW_WIN ((int)(sizeof snow_win / sizeof snow_win[0]))
 void f_80031b84(void);
+static void snow_draw(int slot, uint8_t *rec, uint32_t len, const int32_t pos[3], int face, double near, uint32_t cam, uint32_t rect, uint32_t room) {
+    const uint32_t o = SNOW_RAM + (uint32_t)slot * 0x100u, mesh = SNOW_RAM + 0x2000u + (uint32_t)slot * SNOW_MAX;
+    if (len <= SNOW_MAX) {
+        uint32_t w = 1; memcpy(rec, &w, 4);
+        w = 0; memcpy(rec + 4, &w, 4);
+        for (int i = 0xc; i <= 0x1c; i += 4) {
+            if (i == 0x10) continue;
+            w = mesh + arch_rd32(rec + i); memcpy(rec + i, &w, 4);
+        }
+        for (uint32_t i = 0; i < len; i++) mem_w8(mesh + i, rec[i]);
+        for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(o + i, 0);
+        mem_w32(o + 0x40, 0x80031b84u); mem_w32(o + 0x88, mesh); mem_w16(o + 0x96, 569);
+        mem_w8(o + 0x3b, (uint8_t)room);
+        mem_w32(o + 0x60, mem_r32(0x800C3F24u) - 1u);    /* not drawn yet this frame */
+        obj_place(o, pos, face, near, cam);
+        cpu.r[4] = o; cpu.r[5] = cam; cpu.r[6] = rect;
+        f_80031b84();
+    }
+    free(rec);
+}
+/* bit 0 = a backyard room, bit 1 + w = window w's room */
+static uint32_t snow_want(uint32_t room) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_SNOW"); env = e ? atoi(e) : -1; }
+    if (!env) return 0;
+    const uint32_t rec = room_rec(room);
+    if (!rec) return 0;
+    uint32_t m = (int32_t)mem_r32(rec + 0x18) >= 23552 && (int32_t)mem_r32(rec + 0x28) == 46080;
+    for (int w = 0; w < SNOW_WIN; w++) if (box_room(snow_win[w].box, room)) m |= 2u << w;
+    return m;
+}
+static void snow_room(uint32_t m, uint32_t cam, uint32_t rect, uint32_t room) {
+    static uint32_t yard_stamp, win_stamp[SNOW_WIN];
+    const uint32_t stamp = mem_r32(0x800C3F24u);
+    const double t = (double)snow_ticks / 300.0;
+    if (m & 1 && yard_stamp != stamp) {
+        static const int32_t lim[6] = { -6000, -11200, 24700, 54100, 1300, 45900 };
+        double eye[3], f[3], l = 0;
+        int32_t org[3];
+        uint8_t *rec[SNOW_YARD]; uint32_t len[SNOW_YARD];
+        yard_stamp = stamp;
+        for (uint32_t i = 0; i < 3; i++) { eye[i] = (int32_t)mem_r32(cam + 0x14 + 4 * i); f[i] = (int16_t)mem_r16(cam + 12 + 2 * i); l += f[i] * f[i]; }
+        if (l > 0) {
+            for (int i = 0; i < 3; i++) f[i] /= sqrt(l);
+            const int n = seasonal_yard_snow(eye, f, t, lim, org, rec, len, SNOW_YARD);
+            for (int i = 0; i < n; i++) snow_draw(i, rec[i], len[i], org, FACE_PZ, 0, cam, rect, room);
+        }
+    }
+    for (int w = 0; w < SNOW_WIN; w++) {
+        if (!(m >> (w + 1) & 1) || win_stamp[w] == stamp) continue;
+        uint32_t len = 0;
+        win_stamp[w] = stamp;
+        uint8_t *rec = seasonal_pane_snow(snow_win[w].cols, snow_win[w].rows, snow_win[w].dim, (uint32_t)w + 1, t, &len);
+        if (rec) snow_draw(SNOW_YARD + w, rec, len, snow_win[w].pos, snow_win[w].face, 60, cam, rect, room);
+    }
+}
+
+/* ---- Presents to bring to the tree (Seasonal Decorations, 2026-12-24, user) ------------------------------------------
+   Two presents lie in other rooms of the house (hubrooms.c seas_build: real objects, picked up, carried and thrown like
+   the toys). Brought to the tree (carried there, or put down / thrown there and come to rest) one goes in a poof and a
+   Reptar bar takes its place in front of the tree. The bars are real ones of the house (object 835, numbers 7 and 8 of
+   db 1; the house's own are 0..6): out of every room list until then, afterwards the game's own pickup counts and
+   remembers them (0x800C56C0 + 4 * db). A present whose bar has been taken does not come back; one delivered without
+   taking the bar does, with the next load of the house.
+   gq.st per present: 0 not looked up, 1 waiting, 2 poof running, 3 its bar is out, 4 nothing (left) to do.
+   Hidden = as the game's 80078bc4 does it: out of its room's list, room 255. RUGRATS_GIFTLOG=1 logs, RUGRATS_GIFTSND=<hex>
+   tries another sound (0x0c = a noisy puff of half a second). */
+static struct { uint32_t pres[2], bar[2]; int32_t st[2], left[2], pos[2][3]; } gq;
+#define GQ_NEAR  2500                    /* this close to the trunk counts as brought */
+#define GQ_POOF  220                     /* 1/300 s */
+#define GQ_BAR_AT 80                     /* the bar comes out this long before the poof is over */
+static const int32_t gq_barpos[2][2] = { { 1950, -1250 }, { 2250, 500 } };   /* from the trunk: x, z */
+void f_8001a810(void); void f_80057244(void); void f_800514b0(void);
+void seasonal_tree_pos(int32_t p[3]);
+static uint32_t gq_find(int id, int num) {   /* in the rooms' object lists */
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || n > 128) return 0;
+    for (uint32_t r = 0; r < n; r++) {
+        int g = 0;
+        for (uint32_t e = mem_r32(tbl + r * 0x70 + 0x48); e && g < 512; e = mem_r32(e + 4), g++) {
+            const uint32_t o = mem_r32(e + 8);
+            if (o && mem_r16(o + 150) == id && (num < 0 || mem_r8(o + 0xa8) == num)) return o;
+        }
+    }
+    return 0;
+}
+static void gq_hide(uint32_t o) {
+    const uint32_t r = room_rec(mem_r8(o + 59));
+    if (r) gcall(0x80078c38u, f_8001a810, r + 0x48, o, 0, 0);
+    mem_w8(o + 59, 0xff);
+}
+static void gq_sound(int id) { gcall(0x8004f690u, f_8006f26c, (uint32_t)id, 0, 0, 0); }
+static void gq_step(int k, int ticks) {
+    static int lg = -1, snd = -1;
+    if (lg < 0) { lg = getenv("RUGRATS_GIFTLOG") != NULL; const char *e = getenv("RUGRATS_GIFTSND"); snd = e ? (int)strtol(e, NULL, 16) : 0x0c; }
+    const int id = k ? SEAS_GIFT1 : SEAS_GIFT0, taken = mem_r32(0x800C56C0u + 4) >> (SEAS_BAR0 + k) & 1;
+    const uint32_t P = RCAM_PLAYER;
+    if (!gq.st[k]) {
+        const uint32_t p = gq_find(id, -1), b = gq_find(835, SEAS_BAR0 + k);
+        if (!p) return;                              /* a house without them (option off, an older quick save) */
+        gq.pres[k] = p; gq.bar[k] = b;
+        if (taken) gq_hide(p);
+        if (b) gq_hide(b);
+        gq.st[k] = taken || !b ? 4 : 1;
+        if (lg) rt_logf("gifts: %d present %08x flags %08x bar %08x taken %d\n", k, p, mem_r32(p), b, taken);
+        return;
+    }
+    const uint32_t p = gq.pres[k], b = gq.bar[k];
+    if (gq.st[k] == 4) return;
+    if (!p || !b || mem_r16(p + 150) != id || mem_r16(b + 150) != 835) { memset(&gq, 0, sizeof gq); return; }
+    int32_t tree[3];
+    seasonal_tree_pos(tree);
+    if (gq.st[k] == 1) {
+        const int held = mem_r32(P + 0x1f0) == p;
+        if (!held && (mem_r32(p + 0x44) || mem_r8(p + 59) == 0xff || mem_r32(P + 0x1ec) == p)) return;   /* flying, or being lifted */
+        if (held && mem_r8(P + 0x18c)) return;       /* only between Tommy's actions */
+        const uint32_t w = held ? P : p;
+        const double dx = (int32_t)mem_r32(w + 24) - tree[0], dz = (int32_t)mem_r32(w + 32) - tree[2], dy = (int32_t)mem_r32(w + 28) - tree[1];
+        if (dx * dx + dz * dz > (double)GQ_NEAR * GQ_NEAR || dy < -1500 || dy > 500) return;
+        if (held) {                                  /* out of his hands: as the end of the game's put-down (80060e78) */
+            gcall(0x8005a3e4u, f_8001a810, P + 0x100, p, 0, 0);
+            if (mem_r32(P + 0xf4) == p) mem_w32(P + 0xf4, 0);
+            if (mem_r32(P + 0xf8) == p) mem_w32(P + 0xf8, 0);
+            mem_w32(P + 0x1f0, 0);
+            gcall(0x80060e8cu, f_80057244, P, 0x11, 0, 0);
+            gcall(0x80078cbcu, f_8004a34c, p, 0, 0, 0);   /* into its room, for what follows */
+        }
+        for (int i = 0; i < 3; i++) gq.pos[k][i] = (int32_t)mem_r32(p + 24 + 4 * (uint32_t)i);
+        cpu.r[29] -= 64;                             /* it keeps its argument in the caller's frame */
+        mem_w16(p + 150, 835);                       /* for a bar's sparkles: the other pickups' picture is not in the house */
+        gcall(0x80048aa0u, f_800514b0, p, 0, 0, 0);  /* the pickup's sparkles; takes it out of the room */
+        mem_w16(p + 150, (uint16_t)id);
+        cpu.r[29] += 64;
+        mem_w8(p + 59, 0xff);
+        gq_sound(snd);
+        gq.st[k] = 2; gq.left[k] = GQ_POOF;
+        if (lg) rt_logf("gifts: %d delivered (%s) at %d %d %d\n", k, held ? "carried" : "put down", gq.pos[k][0], gq.pos[k][1], gq.pos[k][2]);
+        return;
+    }
+    if (mem_r8(p + 59) != 0xff) gq_hide(p);
+    if (gq.left[k] > 0) gq.left[k] -= ticks;
+    if (gq.st[k] == 2 && gq.left[k] <= GQ_BAR_AT) {
+        mem_w32(b + 24, (uint32_t)(tree[0] + gq_barpos[k][0]));
+        mem_w32(b + 28, (uint32_t)(tree[1] - 422));   /* as high as the house's own bars */
+        mem_w32(b + 32, (uint32_t)(tree[2] + gq_barpos[k][1]));
+        gcall(0x80078cbcu, f_8004a34c, b, 0, 0, 0);
+        gq.st[k] = 3;
+        if (lg) rt_logf("gifts: %d bar out, room %d\n", k, mem_r8(b + 59));
+    }
+    if (gq.st[k] == 3 && taken && gq.left[k] <= 0) gq.st[k] = 4;
+}
+void hooks_gifts_frame(void) {
+    static uint64_t last;
+    const uint64_t d = snow_ticks - last;
+    last = snow_ticks;
+    if (mem_r32(0x800C5678u) != 1) { memset(&gq, 0, sizeof gq); return; }
+    if (hooks_cutscene_running()) return;
+    uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    for (int k = 0; k < 2; k++) gq_step(k, d > 30 ? 30 : (int)d);
+    memcpy(cpu.r, save, sizeof cpu.r);
+    cpu.hi = hi; cpu.lo = lo;
+}
+void hooks_gifts_reset(void) { memset(&gq, 0, sizeof gq); }
+void hooks_gifts_state(StateIO *s) {
+    if (st_loading(s) && !st_has(s, "gq")) hooks_gifts_reset();
+    ST(s, gq);
+}
+/* the poof: drawn with the room it is in; it borrows the last window's snow slot (a room upstairs) */
+uint8_t *seasonal_poof(double t, uint32_t *len);
+static int gq_poof(uint32_t room) {
+    int m = 0;
+    const uint32_t r = gq.left[0] > 0 || gq.left[1] > 0 ? room_rec(room) : 0;
+    if (r && mem_r32(0x800C5678u) == 1)
+        for (int k = 0; k < 2; k++)
+            if (gq.left[k] > 0 && gq.pos[k][0] >= (int32_t)mem_r32(r + 0x10) && gq.pos[k][0] < (int32_t)mem_r32(r + 0x20) &&
+                gq.pos[k][1] >= (int32_t)mem_r32(r + 0x14) && gq.pos[k][1] < (int32_t)mem_r32(r + 0x24) &&
+                gq.pos[k][2] >= (int32_t)mem_r32(r + 0x18) && gq.pos[k][2] < (int32_t)mem_r32(r + 0x28)) m |= 1 << k;
+    return m;
+}
+static void gq_poof_draw(int m, uint32_t cam, uint32_t rect, uint32_t room) {
+    for (int k = 0; k < 2; k++) {
+        uint32_t len = 0;
+        uint8_t *rec = m >> k & 1 ? seasonal_poof(1 - gq.left[k] / (double)GQ_POOF, &len) : NULL;
+        if (rec) snow_draw(SNOW_YARD + SNOW_WIN - 1, rec, len, gq.pos[k], FACE_PZ, 400, cam, rect, room);
+    }
+}
+
+void f_80033818(void);
 int rt_hook_80033818(void) {
     static int in, lg = -1, run[ARCH_N] = { -1, -1 }, ok[ARCH_N], draws[ARCH_N];
     if (in) return 0;
@@ -8619,7 +8945,9 @@ int rt_hook_80033818(void) {
     uint32_t dec = 0;                                    /* the decorations in this room, one bit each */
     if ((int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on())
         for (int k = 0; k < DECOR_N; k++) if (decor_want(k, cpu.r[4])) dec |= 1u << k;
-    if (portrait || dec) {
+    const uint32_t snow = (int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on() ? snow_want(cpu.r[4]) : 0;
+    const int poof = gq_poof(cpu.r[4]);
+    if (portrait || dec || snow || poof) {
         static int pdraws;
         const uint32_t cam = cpu.r[5], rect = cpu.r[6], room = cpu.r[4];
         if (portrait) mem_w8(PORT_OBJ + 0x3b, (uint8_t)room);          /* its room */
@@ -8636,6 +8964,8 @@ int rt_hook_80033818(void) {
             cpu.r[4] = DECOR_OBJ(k); cpu.r[5] = cam; cpu.r[6] = rect;
             f_80031b84();
         }
+        if (snow) snow_room(snow, cam, rect, room);
+        if (poof) gq_poof_draw(poof, cam, rect, room);
         in = 0;
         if (portrait && port_lg && pdraws < 3) { pdraws++; rt_logf("portrait: drawn with the front room (frame stamp %08x)\n", mem_r32(PORT_OBJ + 0x60)); }
         return 1;

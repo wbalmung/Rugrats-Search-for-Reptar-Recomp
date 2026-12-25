@@ -380,10 +380,12 @@ SETTINGS = [
      "an alphabet block is back on the living room floor, the kitchen has Egg Hunt's third dining chair and high chair, the laundry room has its second shelf, and the playpen gate there opens and shuts. "
      "Applies when the house loads."),
     ("Enhancements", "Seasonal Decorations", "game", "seasonal", 1, BOOL, OFF_ON,
-     "On: a Christmas tree with a few presents underneath stands in the house's living room, "
+     "On: a Christmas tree with a few presents underneath stands in the house's living room (two more lie in other rooms: "
+     "carry one to the tree and it turns into a Reptar bar), "
      "a fire burns in its fireplace with four stockings above it, string lights are wound around the stair banister, a "
      "wreath hangs on the inside of the front door, garlands frame the doorways and a mistletoe hangs between the front "
-     "room and the living room (our own models, drawn by the game like its other furniture). "
+     "room and the living room (our own models, drawn by the game like its other furniture). Outside it snows lightly: in "
+     "the backyard and behind the windows, under a grey sky and with snow on the lawn, the hedges, the big tree and the roofs. Reptar wears a Santa hat on the TV. "
      "The tree applies when the house loads."),
     ("Enhancements", "Egg Hunt Enhancements", "game", "egg_angelica", 1, BOOL, OFF_ON,
      "On: Egg Hunt is a race against Angelica with no clock. Drop your eggs off at the basket by the living room TV: the first with "
