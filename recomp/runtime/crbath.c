@@ -772,6 +772,52 @@ static int want_cr(void) {
     if (env == -2) { const char *e = getenv("RUGRATS_CRBATH"); env = e ? atoi(e) != 0 : -1; }
     return env >= 0 ? env : opt.cookie_fixes;
 }
+/* ---- Black patch in the upstairs hallway (2026-12-24, user; part of Cookie Race Fixes) ----
+   The strip of wall over the wallpaper is plain pink tiles. In the short hallway to the parents' room (room 13, world x
+   29696) the last one, z 3072..5120, y -10240..-9216, is one double-width tile whose texture entry (0x135, used by
+   nothing else) has wrong coordinates: u 4c..3e / 4c..58 where the picture is 58..5f, so 83% of it is black and it
+   looked like a hole at the top of the wall. It gets its neighbour's entry, 0xe5 (the same plain colour). Done in RAM (room mesh as
+   in hooks.c hooks_ltbl_walltile), so also in save states; put back while the option is off. */
+void crbath_wall_frame(void) {
+    static uint32_t face, corners;
+    if (mem_r32(0x800C5678u) != 13) { face = 0; return; }
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || n <= 13 || n > 128) return;
+    const uint16_t want = want_cr() ? 0xe5 : 0x135;
+    if (!face || mem_r32(face) != corners || (mem_r16(face + 4) != 0xe5 && mem_r16(face + 4) != 0x135)) {
+        face = 0;
+        const uint32_t r = tbl + 13u * 0x70u;
+        if (mem_r32(r) != 28160u || (int32_t)mem_r32(r + 4) != -7680 || mem_r32(r + 8) != 2048u) return;
+        uint32_t p = mem_r32(r + 0x40);
+        for (int k = 0; k < 64 && !face && (p >> 24) == 0x80u && !(p & 3); k++, p = mem_r32(p)) {
+            const uint32_t c = mem_r32(p + 8);
+            if ((c >> 24) != 0x80u || (c & 3)) continue;
+            const uint32_t nv = mem_r32(c + 0x14), fo = mem_r32(c + 0x18);
+            if (nv > 256 || fo > 0x4000 || (fo & 3)) continue;
+            uint32_t a = c + fo;
+            for (int g = 0; g < 8 && !face; g++) {
+                const uint32_t hd = mem_r32(a), t = hd & 0xffff, cnt = hd >> 16;
+                a += 4;
+                if (t != 0x61 && t != 0x60) break;
+                for (uint32_t i = 0; i < cnt && !face; i++, a += 8) {
+                    const uint16_t tx = mem_r16(a + 4);
+                    if (t != 0x61 || (tx != 0x135 && tx != 0xe5)) continue;
+                    unsigned seen = 0;                   /* which of the tile's four corners the face has */
+                    for (uint32_t q = 0; q < 4; q++) {
+                        const uint32_t ix = mem_r8(a + q), v = c + 0x1c + 12 * ix;
+                        const int x = (int16_t)mem_r16(v), y = (int16_t)mem_r16(v + 2), z = (int16_t)mem_r16(v + 4);
+                        if (ix < nv && x == 1536 && (y == -2560 || y == -1536) && (z == 1024 || z == 3072))
+                            seen |= 1u << ((y == -1536) + 2 * (z == 3072));
+                    }
+                    if (seen == 15) { face = a; corners = mem_r32(a); }
+                }
+            }
+        }
+        if (!face) return;
+    }
+    if (mem_r16(face + 4) != want) mem_w16(face + 4, want);
+}
+
 static int want_egg(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("RUGRATS_EGGFIX"); env = e ? atoi(e) != 0 : -1; }

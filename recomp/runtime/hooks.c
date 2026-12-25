@@ -4050,6 +4050,7 @@ int rt_hook_80072bf0(void) {
                        void hooks_sky_rooms_log(void); hooks_sky_rooms_log();
                        void hooks_garage_sky(void); hooks_garage_sky();
                        void hooks_ltbl_walltile(void); hooks_ltbl_walltile();
+                       void crbath_wall_frame(void); crbath_wall_frame();   /* crbath.c: Cookie Race hallway */
                        void hooks_ltbl_doghouse(void); hooks_ltbl_doghouse(); void hooks_flowers(void); hooks_flowers(); }   /* "Let There Be Light" Fixes (furniture) */
     if (lbl_inside || !opt.fixed_timestep) return 0;
     lbl_inside = 1;
@@ -6978,13 +6979,16 @@ int rt_hook_8007412c(void) {
    that the object stays in its state and walks on. At 30 fps (10 ticks per frame) the first frame passes: unchanged.
    The player's probe already runs with ticks raised to 10 (rt_hook_80064a34, ledge-hop loop fix), so it looks a 30 fps
    step ahead: the frame's real ticks come from the game's tick ring 0x800CE0B8[gp+154] (written by rt_hook_8001ce48).
+   Player only (2026-12-24, issue 9: Angelica raced down the Cookie Race stairs in 2.5 s, PCSX-Redux 6.6 s). The other
+   characters' floor check runs only about every 10 ticks (every 4th frame at 120 fps) with the frame's real ticks, so
+   their firing frames were never consecutive: every hop was held and they walked down through the air at full speed.
    RUGRATS_HOPFIX=0 = original; RUGRATS_HOPLOG=1 logs held / passed hops. */
 void f_800645d8(void);
 int rt_hook_800645d8(void) {
     static int on = -1, lg, inside;
     static uint32_t h_obj[8], h_acc[8], h_stamp[8];
     if (on < 0) { const char *e = getenv("RUGRATS_HOPFIX"); on = e ? atoi(e) != 0 : 1; { const char *g = getenv("RUGRATS_HOPLOG"); lg = g ? atoi(g) : 0; } }
-    if (inside || !on || !opt.fixed_timestep) return 0;
+    if (inside || !on || !opt.fixed_timestep || cpu.r[4] != PROBE_PLAYER) return 0;
     const uint32_t obj = cpu.r[4];
     const uint8_t st0 = mem_r8(obj + 0x18c);
     inside = 1; f_800645d8(); inside = 0;

@@ -1575,6 +1575,9 @@ path near the end of the race) is moved onto the path, 1200 in front of where th
 32479; `crbath.c`, same option). Applies when Cookie Race loads (a save made inside the race keeps the old spot).
 The kitchen's cookie bowl (object 67) and the grey tray beside it (object 66) are spawned 162 and 90 units above the table
 top (on a real PS1 too); the merged DB13LP.BIN puts them at y -910 and -635 so they sit on the table.
+The black patch at the top of the upstairs hallway's wall (room 13, by the parents' room) is one double-width tile whose
+texture entry (0x135, used by nothing else) has wrong coordinates, mostly over a black part of the sheet. It gets its
+neighbour's plain pink entry 0xe5, in RAM (`crbath_wall_frame`), so this part also works in save states and at once.
 `RUGRATS_CRBATH=0/1` overrides the option (Hub World Enhancements does not affect it); `RUGRATS_CRLOG=1`, `RUGRATS_CRDUMP=<dir>` (merged files: game data, never
 share them). A save state keeps the level it was saved with until Cookie Race loads again.
 
@@ -1793,7 +1796,9 @@ collision (`8005ee78`, `80066014` result 2) finds ground at once, so a full land
 and the real hop a few frames later: two hop + land animations per step (28 instead of 12 on the hub stairs; 60 fps:
 some steps). The hook lets the walk -> hop change through only once the consecutive frames it fired add up to 10 real
 ticks (tick ring `0x800CE0B8[gp+154]`, since gp+156 reads 10 inside the probe, see above); until then the object keeps
-its state and walks on. 30 fps: passes on the first frame (unchanged).
+its state and walks on. 30 fps: passes on the first frame (unchanged). Player only since 2026-12-24: other
+characters' floor check runs about every 10 ticks, so above 30 fps their hops were held for good and Angelica ran down
+the Cookie Race stairs in 2.5 s (PCSX-Redux and now every frame rate: about 6.6 s).
 
 Spinning props seen from another room (2026-11-21, always on; `RUGRATS_SPINFAR=0` = original, `RUGRATS_FANLOG=1` also
 logs these as "spinfar"): the room system deactivates the objects of rooms the player has left (`80049e5c`: removes the
