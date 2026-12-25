@@ -1675,6 +1675,24 @@ void host_rstick(float *x, float *y) {
     float fx = 0, fy = 0;
     *x = *y = 0;
     if (pad_block) return;
+    if (test_frames) {   /* tests: RUGRATS_RSTICK=<t60 from>:<t60 to>:<x>:<y>,... (as host_win32.c); + in front: times count from the state load */
+        static int n = -1, rel, from[16], to[16];
+        static float sx[16], sy[16];
+        if (n < 0) {
+            const char *e = getenv("RUGRATS_RSTICK");
+            n = 0;
+            if (e && *e == '+') { rel = 1; e++; }
+            while (e && *e && n < 16) {
+                int used = 0;
+                if (sscanf(e, "%d:%d:%f:%f%n", &from[n], &to[n], &sx[n], &sy[n], &used) < 4 || !used) break;
+                n++;
+                e += used;
+                if (*e == ',') e++;
+            }
+        }
+        const double t = rel ? test_load_t60 < 0 ? -1 : test_t60 - test_load_t60 : test_t60;
+        for (int i = 0; i < n; i++) if (t >= from[i] && t < to[i]) { fx += sx[i]; fy += sy[i]; }
+    }
     if (kb_port() == 0 && has_focus()) {   /* keys J/L (left/right) and I/K (up/down): player 1's */
         const bool *ks = SDL_GetKeyboardState(NULL);
         if (ks[SDL_SCANCODE_J]) fx -= 1;
@@ -2149,7 +2167,7 @@ void host_present(void) {
     static int prof = -1;
     static uint64_t p_end, p_show0, p_sum[3], p_max[3];
     static int p_n;
-    if (prof < 0) prof = getenv("RUGRATS_PROF") != NULL;
+    if (prof < 0) { const char *e = getenv("RUGRATS_PROF"); prof = !e ? 0 : atoi(e) > 1 ? atoi(e) : 120; }   /* 2 and up = that many frames per line */
     static uint64_t w_start;   /* this frame's work began when the last pacing sleep ended */
     uint64_t p0 = prof ? SDL_GetTicksNS() : 0;
     if (prof && p_end) { uint64_t d = p0 - p_end; p_sum[0] += d; if (d > p_max[0]) p_max[0] = d; }
@@ -2245,7 +2263,7 @@ void host_present(void) {
     if (prof) {
         p_end = w_start;
         uint64_t d = p_end - p_show0; p_sum[2] += d; if (d > p_max[2]) p_max[2] = d;
-        if (++p_n == 120) {
+        if (++p_n == prof) {
             unsigned fl = 0, pa = 0, co = 0, dn = 0;
 #ifdef PLAT_SDLGPU
             extern unsigned gsdl_n_flush, gsdl_n_pass, gsdl_n_copy, gsdl_n_down;
@@ -2254,8 +2272,8 @@ void host_present(void) {
 #endif
             rt_logf("prof: f%d game %.2f (max %.1f) show %.2f (max %.1f) wait %.2f ms, vsync %d, %d fps target; per frame "
                     "%.1f flushes %.1f passes %.1f copies %.2f downloads\n", frame_no,
-                    p_sum[0] / 120e6, p_max[0] / 1e6, p_sum[1] / 120e6, p_max[1] / 1e6, p_sum[2] / 120e6, sync, PRESENT_FPS,
-                    fl / 120.0, pa / 120.0, co / 120.0, dn / 120.0);
+                    p_sum[0] / (prof * 1e6), p_max[0] / 1e6, p_sum[1] / (prof * 1e6), p_max[1] / 1e6, p_sum[2] / (prof * 1e6), sync, PRESENT_FPS,
+                    fl / (double)prof, pa / (double)prof, co / (double)prof, dn / (double)prof);
             p_n = 0; memset(p_sum, 0, sizeof p_sum); memset(p_max, 0, sizeof p_max);
         }
     }

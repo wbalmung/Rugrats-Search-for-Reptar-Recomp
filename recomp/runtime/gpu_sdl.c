@@ -462,6 +462,7 @@ static int make_targets(int s, int f) {
     return 1;
 }
 
+static void ord_drop(void);
 int hw_begin(int s) {
     const int want = gpu_msaa();
     if (S == s && rt && ns_req == want) return 1;
@@ -477,6 +478,7 @@ int hw_begin(int s) {
         f--;
     }
     S = s; F = f; SI = s * f; W = 1024 * SI; H = 512 * SI; WS = 1024 * s; HS = 512 * s;
+    ord_drop();
     nverts = nruns = nsegs = ninst = 0;
     rd_x0 = 1 << 30; rd_x1 = -1;
     {   /* clear: colour and depth 0 */
@@ -739,22 +741,42 @@ static int hider_before(int ta, const float *ra, const int *t, int before) {
         }
     return 0;
 }
-/* shaders, states and levels of every run; returns the number of levels */
-static int order_runs(int rtest, int ez, int ozon, int ro) {
+/* what the order depends on besides the runs */
+typedef struct { int rtest, ez, ozon, ro, wnt, span, ps, zhid; float kd, ko, kp; } OrdPar;
+static OrdPar ord;                /* of the runs ordered so far */
+static int ord_i, ord_lev, ord_full;   /* runs ordered, levels, te full */
+static OrdPar ord_params(void) {
     static int zhid = -1;
     if (zhid < 0) { const char *e = getenv("RUGRATS_ZHIDE"); zhid = e ? atoi(e) != 0 : 1; }
-    const int ozb = oz_batch();
-    int nlev = 0, full = 0;
-    nte = 0;
-    if (ozon && ozb >= 2) memset(tile_head, -1, sizeof tile_head);
-    for (int i = 0; i < nruns; i++) {
+    OrdPar p;
+    memset(&p, 0, sizeof p);
+    /* room test: a depth-only pass of this batch's room pieces and fills first (gpu_d3d11.c hw_flush) */
+    p.rtest = gpu_room_test() && dtex;
+    /* early-Z depth check (see ps_pw in gpu_sdl.hlsl): only with the room test pass */
+    p.ez = p.rtest && early_z() && fs[SH_PW] && fs[SH_TOE] && fs[SH_OWE] && fs[SH_OCE] && fs[SH_OME];
+    p.ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH] && gpu_objsort_on();
+    p.ro = p.ozon && fs[SH_RT] && fs[SH_RH] && fs[SH_R] && fs[SH_OM] && fs[SH_OMH] && gpu_room_obj();   /* room over object */
+    p.wnt = gpu_room_obj_wnt(); p.span = gpu_room_obj_span(); p.ps = gpu_propsort(); p.zhid = zhid;
+    p.kd = gpu_depth_k(); p.ko = gpu_objsort_k(); p.kp = gpu_posed_k();
+    return p;
+}
+static void order_begin(const OrdPar *p) {
+    ord = *p;
+    ord_i = ord_lev = ord_full = nte = 0;
+    if (p->ozon && oz_batch() >= 2) memset(tile_head, -1, sizeof tile_head);
+}
+/* shaders, states and levels of the runs up to `end`, going on from ord_i */
+static void order_runs(int end) {
+    const int rtest = ord.rtest, ez = ord.ez, ozon = ord.ozon, ro = ord.ro, zhid = ord.zhid, ozb = oz_batch();
+    int nlev = ord_lev, full = ord_full;
+    for (int i = ord_i; i < end; i++) {
         const int dmode = runs[i].dm;
         const int tst = dmode == HW_DM_TEST || dmode == HW_DM_TW || (rtest && dmode == HW_DM_WRITE);
         const int wr = !rtest && (dmode == HW_DM_WRITE || dmode == HW_DM_WNT || dmode == HW_DM_CLEAR);
         const int hud = dmode == HW_DM_HUD, htst = dmode == HW_DM_HTEST || (rtest && dmode == HW_DM_WNT);
         const int ds = ez && runs[i].deco ? DS_PRE : tst || htst ? DS_TEST : wr || hud ? DS_WRITE : DS_OFF;
         const int obj = dmode == HW_DM_TEST || dmode == HW_DM_TW;
-        const int room = ro && (dmode == HW_DM_WRITE || (dmode == HW_DM_WNT && gpu_room_obj_wnt()));   /* skips nearer object pixels */
+        const int room = ro && (dmode == HW_DM_WRITE || (dmode == HW_DM_WNT && ord.wnt));   /* skips nearer object pixels */
         const int sh = ez ? (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TOE : room ? SH_R : SH_MAIN)
                           : (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TO : tst ? (room ? SH_RT : SH_TEST) : room ? SH_R : SH_MAIN);
         const SDL_Rect sc = { runs[i].x0 * SI, runs[i].y0 * SI, (runs[i].x1 - runs[i].x0 + 1) * SI, (runs[i].y1 - runs[i].y0 + 1) * SI };
@@ -765,12 +787,12 @@ static int order_runs(int rtest, int ez, int ozon, int ro) {
         /* oz draw after the colour draw, with the same depth test: TW stores (MAX), room / fills clear (where painted) */
         const int m = dmode;
         if (ozon && !runs[i].sub && (m == HW_DM_TW || m == HW_DM_WRITE || m == HW_DM_WNT || m == HW_DM_CLEAR)) {
-            const int rm = ro && (m == HW_DM_WRITE || (m == HW_DM_WNT && gpu_room_obj_wnt()));   /* room mark (MAX) instead of a clear */
+            const int rm = ro && (m == HW_DM_WRITE || (m == HW_DM_WNT && ord.wnt));   /* room mark (MAX) instead of a clear */
             rs[i].zp = (int8_t)(m == HW_DM_TW ? (ez ? SH_OWE : SH_OW) : (m == HW_DM_WNT && rtest) ? (rm ? SH_OMH : SH_OCH) :
                                 rm ? (ez ? SH_OME : SH_OM) : ez ? SH_OCE : SH_OC);
             rs[i].zt = m == HW_DM_TW || (rtest && (m == HW_DM_WRITE || m == HW_DM_WNT));
             rs[i].bl = m == HW_DM_TW || rm ? BL_MAX : BL_OPAQUE;
-            rs[i].span = rm && gpu_room_obj_span();   /* second mark (MIN): object values nearer than the whole polygon */
+            rs[i].span = rm && ord.span;   /* second mark (MIN): object values nearer than the whole polygon */
             rs[i].oz = 1;
         }
         const int test = sh == SH_TO || sh == SH_TOE, needs = test || sh == SH_R || sh == SH_RT || sh == SH_RH || ds == DS_WRITE;
@@ -831,7 +853,75 @@ static int order_runs(int rtest, int ez, int ozon, int ro) {
             }
         }
     }
-    return nlev;
+    if (end > ord_i) ord_i = end;
+    ord_lev = nlev; ord_full = full;
+}
+/* A run's place depends only on the runs before it, so a second thread orders them while the game still adds more
+   (2026-12-25: 2 of the 10 ms a frame took in the living room while the camera turns, more on a Steam Deck). The last
+   run may still grow (hw_add), so it only gets those before it (ord_pub). hw_flush takes the lock and orders what is
+   left itself: it waits for one bite at most, never for the thread to wake up. Same results as without the thread.
+   RUGRATS_ORDTHREAD=0 = all in hw_flush. */
+#define ORD_BITE 32
+#define ORD_WAKE 64
+static plat_mutex ord_mx = PLAT_MUTEX_INIT, ord_wm = PLAT_MUTEX_INIT;   /* the order's data; only for the thread's sleep */
+static plat_cond ord_wake = PLAT_COND_INIT;
+static int ord_live;              /* a batch is being ordered ahead (under ord_mx) */
+static int ord_pub;               /* runs that are complete (atomic) */
+static int ord_main(void *arg) {
+    (void)arg;
+    for (int left = 0;;) {
+        if (!left) {              /* (a wake-up missed here only means waiting for the next one) */
+            plat_lock(&ord_wm);
+            plat_cond_wait(&ord_wake, &ord_wm);
+            plat_unlock(&ord_wm);
+        }
+        plat_lock(&ord_mx);
+        left = 0;
+        if (ord_live) {
+            const int pub = __atomic_load_n(&ord_pub, __ATOMIC_ACQUIRE), end = ord_i + ORD_BITE < pub ? ord_i + ORD_BITE : pub;
+            order_runs(end);
+            left = pub - ord_i >= ORD_BITE;
+        }
+        plat_unlock(&ord_mx);
+    }
+    return 0;
+}
+static int ord_thread(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("RUGRATS_ORDTHREAD");
+        on = !(e && !atoi(e)) && plat_thread_start(ord_main, NULL, 0) == 1;
+    }
+    return on;
+}
+static void ord_drop(void) {      /* the batch is gone or taken over */
+    plat_lock(&ord_mx);
+    ord_live = 0;
+    __atomic_store_n(&ord_pub, 0, __ATOMIC_RELEASE);
+    plat_unlock(&ord_mx);
+}
+static void ord_added(int k) {    /* run k was just started: those before it are complete */
+    if (!k) {
+        const OrdPar p = ord_params();
+        if (!p.ozon || oz_batch() < 2 || !ord_thread()) return;
+        plat_lock(&ord_mx);
+        order_begin(&p);
+        __atomic_store_n(&ord_pub, 0, __ATOMIC_RELEASE);
+        ord_live = 1;
+        plat_unlock(&ord_mx);
+    } else if (ord_live) {        /* (only this thread changes it) */
+        __atomic_store_n(&ord_pub, k, __ATOMIC_RELEASE);
+        if (k % ORD_WAKE == 0) { plat_lock(&ord_wm); plat_cond_broadcast(&ord_wake); plat_unlock(&ord_wm); }
+    }
+}
+static int order_all(const OrdPar *p) {   /* the rest of the batch; returns the number of levels */
+    plat_lock(&ord_mx);
+    if (!ord_live || memcmp(p, &ord, sizeof ord)) order_begin(p);   /* (an option changed since the batch began) */
+    ord_live = 0;
+    __atomic_store_n(&ord_pub, 0, __ATOMIC_RELEASE);
+    order_runs(nruns);
+    plat_unlock(&ord_mx);
+    return ord_lev;
 }
 
 /* garlands and lights (OID_DECOR): their faces store object depth but never look at each other's (GLD in the
@@ -853,7 +943,7 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
         else if (!merge) break;
     float bb[4];
     tri_box(v, n, bb);
-    int join = K >= 0 && K == nruns - 1 && (dm != HW_DM_TW || deco);
+    int started = 0, join = K >= 0 && K == nruns - 1 && (dm != HW_DM_TW || deco);
     if (!join && K >= 0 && merge) join = seg_clear(K, dm == HW_DM_TW && !deco, v, n, bb);
     memcpy(verts + nverts, v, (size_t)n * sizeof *v);
     int semi = 0;
@@ -873,6 +963,7 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
         runs[K].n = n;
         run_seg0[K] = run_segl[K] = -1;
         memcpy(run_bb[K], bb, sizeof bb);
+        started = 1;
     }
     const int l = run_segl[K];
     if (l >= 0 && l == nsegs - 1 && segs[l].first + segs[l].n == nverts) {
@@ -886,6 +977,7 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
         run_segl[K] = nsegs++;
     }
     nverts += n;
+    if (started) ord_added(K);
 }
 
 /* models kept on the GPU (gpu_d3d11.h). Drawn as an OID_DECOR run: sorted by the depth buffer, which it also writes */
@@ -1088,19 +1180,13 @@ void hw_flush(void) {
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) return;
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
-    if (!cb) { nverts = nruns = nsegs = ninst = 0; return; }
-    /* room test: a depth-only pass of this batch's room pieces and fills first (gpu_d3d11.c hw_flush) */
-    const int rtest = gpu_room_test() && dtex;
-    /* early-Z depth check (see ps_pw in gpu_sdl.hlsl): only with the room test pass */
-    const int ez = rtest && early_z() && fs[SH_PW] && fs[SH_TOE] && fs[SH_OWE] && fs[SH_OCE] && fs[SH_OME];
-    /* object sort fix (oz, see ps_to): objects test it, TW stores into it, room pieces and fills clear it */
+    if (!cb) { ord_drop(); nverts = nruns = nsegs = ninst = 0; return; }
     /* only DM_TW (opt.objsort) ever stores oz: without it the clears and the oz tests do nothing, so skip them all (on
        Android, where objsort is off by default, that is ~30 render passes a frame less). oz starts empty again when
        it comes back on. */
     static int ozon_was = 1;
-    const int ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH] && gpu_objsort_on();
-    const int ro = ozon && fs[SH_RT] && fs[SH_RH] && fs[SH_R] && fs[SH_OM] && fs[SH_OMH] && gpu_room_obj();   /* room over object */
-    const int nlev = order_runs(rtest, ez, ozon, ro);
+    const OrdPar op = ord_params();
+    const int rtest = op.rtest, ez = op.ez, ozon = op.ozon, nlev = order_all(&op);
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
     if (dirty_y0 <= dirty_y1) {
         const Uint32 off = (Uint32)dirty_y0 * 2048u, size = (Uint32)(dirty_y1 - dirty_y0 + 1) * 2048u;
