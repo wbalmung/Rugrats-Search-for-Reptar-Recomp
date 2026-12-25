@@ -36,6 +36,8 @@ void spu_cut_next(int voice, int samples, int fade) {
 static uint32_t xfer_addr;
 static uint32_t endx;
 static int16_t cd_ring[16384 * 2];
+static uint8_t cd_cut[16384];   /* 1 = that ring frame is cutscene audio (GAME_CD_CUT): opt.vol_cut, else opt.vol_voice */
+int spu_cd_cut;                  /* set by cdrom.c for the sector it hands over next */
 static uint32_t cd_w, cd_r;
 enum { CD_PRIME = 1024 };
 static int cd_prime = CD_PRIME;
@@ -450,7 +452,8 @@ static void mix(int16_t *out, int frames) {
     int resv = (int8_t)mem_r8(GAME_SPU_RESERVED);   /* game.h: 0x800EAD8C in Reptar */
     if (resv < 1 || resv > 24) resv = 14;
     const int32_t g_mus = opt.vol_music * 32768 / 100, g_sfx = opt.vol_sfx * 32768 / 100;
-    const int32_t g_cd = hooks_movie_active() ? 32768 : opt.vol_voice * 32768 / 100;
+    const int mv = hooks_movie_active();
+    const int32_t g_vo = mv ? 32768 : opt.vol_voice * 32768 / 100, g_ct = mv ? 32768 : opt.vol_cut * 32768 / 100;
     if (cut_req_voice >= 0 && (cut_req_ttl -= frames) <= 0) cut_req_voice = -1;
     for (int f = 0; f < frames; f++) {
         int32_t L = 0, Rr = 0, revL = 0, revR = 0;
@@ -535,6 +538,7 @@ static void mix(int16_t *out, int frames) {
         int cd_has = cd_r != cd_w;
         if (!cd_has) cd_prime = CD_PRIME;
         else if (cd_prime > 0) { cd_prime--; cd_has = 0; }
+        const int32_t g_cd = cd_cut[cd_r & 16383] ? g_ct : g_vo;
         /* CD into reverb (SPUCNT bit 2) */
         if ((cnt & 5) == 5 && cd_has) {
             revL += (((cd_ring[(cd_r & 16383) * 2] * cdl) >> 15) * g_cd) >> 15;
@@ -628,6 +632,7 @@ void spu_cd_audio(const int16_t *lr, int frames, int rate) {
         for (int ch = 0; ch < 2; ch++)
             cd_ring[(cd_w & 16383) * 2 + ch] =
                 cubic(tmp[i * 2 + ch], tmp[(i + 1) * 2 + ch], tmp[(i + 2) * 2 + ch], tmp[(i + 3) * 2 + ch], pos);
+        cd_cut[cd_w & 16383] = (uint8_t)spu_cd_cut;
         cd_w++;
         pos += step;
     }

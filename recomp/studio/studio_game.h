@@ -18,6 +18,10 @@
 #define GAME_LAYER_ENV \
     { { 0x0D0ADCu, 0x0D0BC4u, 0x0D0C94u, 0x0D0D64u, 0x0D0E34u, 0x0D0F04u, 0x0D0FD4u }, \
       { 0x0D0B50u, 0x0D0C20u, 0x0D0CF0u, 0x0D0DC0u, 0x0D0E90u, 0x0D0F60u, 0x0D1030u } }
+/* XA cutscene audio (F1 Cutscenes volume): DATA/CINEMAT/CINEPAK*.BIN, 26 files in one run of the disc (LBA 70250 to
+   150274, nothing else between). Their tracks are the in-engine scenes' and level flyovers' premixed sound; voice lines
+   are DATA/AXA/SPEECH.ISF (Dialogue). Level music is libsnd (Music). */
+#define GAME_CD_CUT(lba) ((lba) >= 70250u && (lba) < 150274u)
 /* libsnd reserved voice byte (SsSetReservedVoice; Reptar's libsnd variables + 0xC618; reads 14 at boot) */
 #define GAME_SPU_RESERVED 0x800F73A4u
 /* MemAlloc failure break (in 800228fc, Reptar's 800218ac) and its message buffer */

@@ -167,8 +167,9 @@ void config_load(void) {
     opt.vol_music = ini_int("audio", "music", 100);
     opt.vol_sfx = ini_int("audio", "sfx", 100);
     opt.vol_voice = ini_int("audio", "dialogue", 100);
-    { int *vv[3] = { &opt.vol_music, &opt.vol_sfx, &opt.vol_voice };
-      for (int i = 0; i < 3; i++) { if (*vv[i] < 0) *vv[i] = 0; if (*vv[i] > 100) *vv[i] = 100; } }
+    opt.vol_cut = ini_int("audio", "cutscenes", 100);
+    { int *vv[4] = { &opt.vol_music, &opt.vol_sfx, &opt.vol_voice, &opt.vol_cut };
+      for (int i = 0; i < 4; i++) { if (*vv[i] < 0) *vv[i] = 0; if (*vv[i] > 100) *vv[i] = 100; } }
     opt.fullscreen = ini_int("video", "fullscreen", 0);
     opt.vsync = ini_int("video", "vsync", 1);
     opt.smooth = ini_int("video", "smooth", 0);
@@ -377,7 +378,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_KITCHENARCH"))) opt.kitchen_arch = atoi(e) != 0;
     if ((e = getenv("RUGRATS_LTBLSTAIRS"))) opt.ltbl_stairs = atoi(e) != 0;
     if ((e = getenv("RUGRATS_FINALLEVEL"))) opt.final_level = atoi(e) != 0;
-    if ((e = getenv("RUGRATS_VOLS"))) sscanf(e, "%d,%d,%d", &opt.vol_music, &opt.vol_sfx, &opt.vol_voice); /* music,sfx,dialogue */
+    if ((e = getenv("RUGRATS_VOLS"))) sscanf(e, "%d,%d,%d,%d", &opt.vol_music, &opt.vol_sfx, &opt.vol_voice, &opt.vol_cut); /* music,sfx,dialogue[,cutscenes] */
     if ((e = getenv("RUGRATS_SKIPINTRO"))) opt.skip_intro = atoi(e) != 0;
 }
 

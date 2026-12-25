@@ -367,7 +367,7 @@ static void xa_decode(const uint8_t *sec) {
         frames = nm;
         for (int i = 0; i < frames; i++) out[i * 2] = out[i * 2 + 1] = mono[i];
     }
-    if (!c.muted) spu_cd_audio(out, frames, rate);
+    if (!c.muted) { extern int spu_cd_cut; spu_cd_cut = GAME_CD_CUT(c.pos - 1); spu_cd_audio(out, frames, rate); }
 }
 
 /* Over-fed XA streams. The house intro (DATA/CINEMAT/OPEN.BIN) is read at 2x in one go, and 4 of every 5 sectors

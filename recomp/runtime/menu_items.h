@@ -176,9 +176,11 @@ static MenuItem menu_items[] = {
 #ifndef GAME_STUDIO
     { "Dialogue", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
       "Spoken lines in play and in-game cutscenes. Movies follow only the master volume.", T_AUDIO },
-#else   /* Studio Tour: the CD holds music as well as voices */
-    { "CD audio", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
-      "Sound from the CD: in this game both spoken lines and much of the music. Movies follow only the master volume.", T_AUDIO },
+#else   /* Studio Tour: voice lines and the cutscene streams are separate files on the CD */
+    { "Dialogue", MI_CHOICE, &opt.vol_voice, v_vol, 11, NULL, "%d%%", NULL, "audio", "dialogue", NULL,
+      "Spoken lines in play. Cutscenes have their own volume; movies follow only the master volume.", T_AUDIO },
+    { "Cutscenes", MI_CHOICE, &opt.vol_cut, v_vol, 11, NULL, "%d%%", NULL, "audio", "cutscenes", NULL,
+      "Sound of the in-game scenes and level flyovers: music and voices mixed together on the disc.", T_AUDIO },
 #endif
     { "Clean Sound", MI_CHOICE, &opt.clean, v_bool, 2, off_on, NULL, NULL, "audio", "clean", NULL,
       "On: music and effects keep their treble and loud moments don't distort. Off: muffled, as the PS1 plays them.", T_AUDIO },

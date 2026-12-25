@@ -299,6 +299,8 @@ SETTINGS = [
     ("Audio", "Sound effects", "audio", "sfx", 100, VOL, _pct, "Effects and ambient sounds."),
     ("Audio", "Dialogue", "audio", "dialogue", 100, VOL, _pct,
      "Spoken lines in play and in-game cutscenes. Movies follow only the master volume."),
+    ("Audio", "Cutscenes", "audio", "cutscenes", 100, VOL, _pct,
+     "Sound of the in-game scenes and level flyovers: music and voices mixed together on the disc."),
     ("Audio", "Clean Sound", "audio", "clean", 1, BOOL, OFF_ON,
      "On: music and effects keep their treble and loud moments don't distort. Off: muffled, as the PS1 plays them."),
     ("Audio", "Chatter Frequency", "audio", "chatter", 0, [0, 1, 2, 3], ["Original", "Less often", "Rarely", "Off"],
@@ -455,7 +457,8 @@ REPTAR_G = GameInfo("reptar", APP, "Search for Reptar", "Rugrats.exe", "rugrats"
                         "The game itself is not included. Pick your own disc image of Rugrats: Search for Reptar: the "
                         "American, European, French, German, Italian, Dutch or Spanish one. The game is in the language "
                         "of the disc. It is checked (SHA1), then the PC version is built from it. The disc image is only "
-                        "read, never changed."), 600, mods=True, ra=True, tos=True)
+                        "read, never changed."), 600, mods=True, ra=True, tos=True,
+                    hidden={("audio", "cutscenes")})   # Studio Tour's cutscene streams (Reptar's play as Dialogue)
 # Studio Tour (games.py, recomp/studio/): its F1 menu leaves out the rows that need Reptar's game code (menu_items.h,
 # GAME_STUDIO); the launcher shows the same rows (--check compares both).
 STUDIO_HIDDEN = {("audio", "chatter"), ("audio", "voice_restore"), ("audio", "voice_hub"),
@@ -499,8 +502,8 @@ STUDIO_G = GameInfo("studio", games.STUDIO.name, "Studio Tour", games.STUDIO.exe
                         "never changed."), 500,
                     discs=[DiscInfo(n, h, games.STUDIO.boots[0], 0) for h, (n, _, _) in games.STUDIO.discs.items()],
                     hidden=STUDIO_HIDDEN,
-                    relabel={("audio", "dialogue"): ("CD audio", "Sound from the CD: in this game both spoken lines "
-                                                     "and much of the music. Movies follow only the master volume."),
+                    relabel={("audio", "dialogue"): ("Dialogue", "Spoken lines in play. Cutscenes have their own volume; "
+                                                     "movies follow only the master volume."),
                              ("input", "first_person"): (
                                  "First Person Camera", "On: the camera sits at the player's eye level; the right stick "
                                  "(J L I K) looks around and turns the player. One player, on foot. Karts, lining up "
@@ -596,7 +599,7 @@ def check_table():
     ok = True
     raw = src[start:src.index("\n};", start)]
     raw = re.sub(r"#ifdef __ANDROID__\n.*?#else\n(.*?)#endif\n", r"\1", raw, flags=re.S)   # the PC branch
-    for g, keep in ((REPTAR_G, body), (STUDIO_G, studio_rows(raw))):
+    for g, keep in ((REPTAR_G, studio_rows(body, False)), (STUDIO_G, studio_rows(raw))):
         game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', keep))
         mine = {(r[2], r[3]) for r in g.settings}
         for s, k in sorted(game - mine):
@@ -608,15 +611,17 @@ def check_table():
     return ok
 
 
-def studio_rows(body):
-    """menu_items[] as Studio Tour's build sees it: the branches of #ifdef / #ifndef / #if ... GAME_STUDIO it does not
-    compile are dropped (other conditions keep both branches, as for Reptar)."""
+def studio_rows(body, studio=True):
+    """menu_items[] as Studio Tour's build sees it (studio=False: as Reptar's): the branches of #ifdef / #ifndef /
+    #if ... GAME_STUDIO it does not compile are dropped (other conditions keep both branches)."""
+    studio_build = studio
     out, stack = [], []   # per open #if: (about GAME_STUDIO, this branch is dropped)
     for line in body.split("\n"):
         t = line.strip()
         if t.startswith("#if"):
             studio = "GAME_STUDIO" in t
-            stack.append((studio, studio and (t.startswith("#ifndef") or "!defined GAME_STUDIO" in t)))
+            neg = t.startswith("#ifndef") or "!defined GAME_STUDIO" in t
+            stack.append((studio, studio and (neg if studio_build else not neg)))
         elif t.startswith("#else"):
             if stack and stack[-1][0]:
                 stack[-1] = (True, not stack[-1][1])

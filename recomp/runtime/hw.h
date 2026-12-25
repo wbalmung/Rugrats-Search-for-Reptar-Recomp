@@ -164,6 +164,7 @@ typedef struct {
     int vol_music;       /* 0..100: SPU voices the libsnd sequencer owns (0 .. reserved count - 1) */
     int vol_sfx;         /* 0..100: the other SPU voices (the game's own key-ons: effects, ambient loops) */
     int vol_voice;       /* 0..100: CD / XA audio outside movies (voice lines, in-engine cutscene speech) */
+    int vol_cut;         /* 0..100: CD / XA audio of the game's cutscene streams (GAME_CD_CUT: Studio Tour's DATA/CINEMAT) */
     int fullscreen;      /* start in fullscreen */
     int smooth;          /* 1 = bilinear upscaling, 0 = sharp pixels */
     int aa;              /* anti-aliasing at present (D3D11): 0 off, 1 downsample (area filter), 2 downsample + FXAA */

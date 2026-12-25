@@ -21,6 +21,8 @@
 #define GAME_LAYER_ENV \
     { { 0x800CDBF8u & RAM, 0x800CDCD4u & RAM, 0x800CDDA4u & RAM, 0x800CDE74u & RAM, 0x800CDF44u & RAM, 0x800CE014u & RAM }, \
       { 0x800CDC68u & RAM, 0x800CDD30u & RAM, 0x800CDE00u & RAM, 0x800CDED0u & RAM, 0x800CDFA0u & RAM, 0x800CE070u & RAM } }
+/* cdrom.c / spu.c: XA sectors that are cutscene audio (own volume, opt.vol_cut); Reptar: none */
+#define GAME_CD_CUT(lba) 0
 /* spu.c: libsnd's reserved voice count byte (SsSetReservedVoice) */
 #define GAME_SPU_RESERVED 0x800EAD8Cu
 /* core.c: the break of the game's MemAlloc failure, and its message */
