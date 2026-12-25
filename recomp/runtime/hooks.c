@@ -4023,8 +4023,10 @@ int rt_hook_80031a28(void) {
    high fps the sound stacked up: 2 plays at 30 fps (PCSX-Redux: 2), 3 at 60, 5 at 120, 6 at 144. The incremental pass
    now runs at the PS1's 30 Hz game rate: once per 10 ticks of game time (remainder carried, at most one pass per frame;
    only with realtime_step on). RUGRATS_PROXRATE=0 = every frame (old), RUGRATS_SFXLOG shows the 0x47 calls. */
+static void hub_lines_frame(void);
 int rt_hook_80072d38(void) {
     static int on = -1, acc;
+    if (!(cpu.r[4] & 0xff)) hub_lines_frame();      /* Tommy's unused line at the back fence (hub_lines.h) */
     if (on < 0) { const char *e = getenv("RUGRATS_PROXRATE"); on = e ? atoi(e) != 0 : 1; }
     if (!on || !opt.fixed_timestep || (cpu.r[4] & 0xff)) return 0;
     acc += (int32_t)mem_r32(0x800C3F1Cu);           /* gp+156: ticks this game frame */
@@ -5513,7 +5515,9 @@ static int mrfriend_chase_line(unsigned id) { return id >= 1136 && id <= 1146 &&
 static int deli_line(unsigned id) {
     return id == 1067 || id == 1074 || id == 1075 || id == 1078 || id == 1081 || id == 1082 || id == 1085 || id == 1086;
 }
+#include "hub_lines.h"    /* Hub World: unused line 200 plays near the backyard's back fence */
 static int restore_allowed(int db, unsigned id, unsigned requested) {
+    if (db == 1 && hub_line_placed(id)) return 0;   /* has its own place in the house (hub_lines.h) */
     if (db >= 23 && db <= 31) return 0;  /* golf holes: all 27 restored DB08 lines have their own trigger (Golf Reactions) */
     if (db == 3) return deli_line(requested) ? (id >= 1073 && id <= 1084) : id < 1073; /* clerks <-> clerks, Tommy <-> Tommy */
     /* Circus Angelicus: 33 97 141 are leftover copies of No More Cookies' cookie lines (they stay in db 20's chatter);

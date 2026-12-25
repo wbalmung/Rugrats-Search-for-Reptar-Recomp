@@ -1013,6 +1013,16 @@ bank loader `8008d8e8` points db 17's two slots (file ids 0x249+17, 0x269+17) at
 `DB17.ISF` (only while they hold the known hub values). Its chatter `800813a0` asks for ids 0..4 (no clips), so its
 idle lines come from Restored Lines; its timer and scripted lines play from the EXE id lists.
 
+Hub line with its own place (`hub_lines.h`; needs Restored Lines and Unused Hub Lines): Tommy's unused line 200 plays when he
+walks up to the backyard's back fence (z 46080, its whole width; range 2500). Same rules as the house's own
+talking objects (`8004d0f0` / `8004d160`, called by the proximity checker `80072d38`): flat distance, one request
+each time he comes near, dropped while another line plays, said once per visit. Line 29 does the same at the front door
+(object 121, room 16, range 2500), each time he comes near (its table flag 2). Near Spike in the
+backyard (within 2000) he says 159 or 193 in turn: waits for a gap between Spike's sounds, then again only after they were
+4000 apart and 20 s passed. Anywhere in the hub a climb (player state obj+0x18d = 6; climbs within 1.5 s, like a flight
+of stairs, count as one) has a 5% chance of line 196, a jump (state 5) 5% of 225 (`RUGRATS_HUBCHANCE=<percent>`).
+`RUGRATS_VOXLOG=1` logs all of these.
+
 Restored Lines (Audio page, ini `[audio] voice_restore`, default 1 = On; `RUGRATS_RESTORE`): voice lines that
 are on the disc but that the game never requests. Each level's `DATA/DBxx/SPEECHTB.DAT` maps line ids to clips in
 `DATA/SOUND/XA/DBxx.ISF` (every clip on the disc has an entry). 116 ids (133 entries, ~5.7 min) are requested by no
@@ -1031,7 +1041,7 @@ whoever is playing, so its restored lines do too; only 360 is left out (misplace
 baby in a level that otherwise sorts by speaker. The level comes
 from `0x800C5678` as 800818e0 reads it. `RUGRATS_VOXLOG=1` also logs each change of the playing character. Levels without a
 chatter function have none of their own. Restored Lines adds a timed one (`hub_chatter` in hooks.c) to the hub
-(db 1, its 6 Tommy lines) and Egg Hunt (db 18: 686 687): after a gap of game time it plays one of that
+(db 1; all of its lines have their own moments now, `hub_lines.h`, so it is quiet there) and Egg Hunt (db 18: 686 687): after a gap of game time it plays one of that
 level's restored lines (unheard first, then repeats; no other line). Gap: hub 60..120 s; Egg Hunt the game's own
 level chatter gap, 6.0..19.6 s (x2 / x4 with Chatter Frequency Less / Rare). Off with Restored Lines Off or Chatter
 Frequency Off; the hub's also with Unused Hub Lines Off (Audio page, ini `[audio] voice_hub`, default 1 = On;
