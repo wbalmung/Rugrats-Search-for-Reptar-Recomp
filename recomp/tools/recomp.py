@@ -112,6 +112,8 @@ HOOKS = {
     0x8007013c: "sound effect wrapper: sfx debug log",
     0x80064a34: "movement collision probe (obj, mode): player probe sees >= 10 ticks (PS1 look-ahead; high fps ledge hop loop)",
     0x80087594: "object mover wall test (obj, vel, newpos): 10-tick look-ahead below 10 ticks (thrown block through Cookie Race gates at high fps)",
+    0x8005a068: "player update (obj): only the animation while DiDi holds him (hub_table.h)",
+    0x80058da4: "may the player climb what the probe met? (obj): the hub's kitchen chairs and table (hub_table.h)",
     0x80062cf4: "ledge hop snap (obj): player hop start taken where the centre probe ray meets the face (high fps stair drift)",
     0x800780ac: "send damage (a0 obj, a1 other, a2 amount): no touch damage from the backyard tree in Let There Be Light (db 12)",
     0x80090e70: "light beam draw (a1 = effect entry: +0x14 hand end, +4 far end): first person puts the hand end at the corner flashlight's lens",

@@ -113,15 +113,19 @@ static const char hw_src[] =
     "  float k = iz * (asfloat(cfg.z) - g);\n"
     "  return g >= 0 && k < 0.999 && iz / (1.0 - k) < o;\n"
     "}\n"
+    /* garlands and lights (hw.h OID_DECOR): not behind each other (GLD), but behind any other model, and those behind
+       them (GLX) */
+    "#define GLD(oi, id) (((oi) & 0xFFFu) == 4088u && ((id) & 0xFFFu) == 4088u)\n"
+    "#define GLX(oi, id) ((((oi) & 0xFFFu) == 4088u) != (((id) & 0xFFFu) == 4088u) && (oi) != 0u && (oi) != 4089u && (id) != 0u)\n"
     "bool ohid(P i, float o) {\n"
     "  float iz = i.p.z * 64.0, k = iz * asfloat(cfg.z);\n"
     "  uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;\n"
     "  if (lowhid(iz, id, o)) return true;\n"
-    "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&\n"
-    "      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
+    "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o && !GLD(oi, id) &&\n"
+    "      (SAME(oi, id) || GLX(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
     "       (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {\n"
     "    float kf = iz * (asfloat(cfg.z) + ex.w);\n"
-    "    if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;\n"
+    "    if (SAME(oi, id) || GLX(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;\n"
     "  }\n"
     "  return false;\n"
     "}\n"
@@ -143,13 +147,13 @@ static const char hw_src[] =
        of still props (flag bit 29 = OID_STATIC of the polygon, gpu.c exec_poly) */
     "  uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;\n"
     "  if (lowhid(iz, id, o)) discard;\n"
-    "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&\n"
-    "      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
+    "  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o && !GLD(oi, id) &&\n"
+    "      (SAME(oi, id) || GLX(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||\n"
     /* glass drawn at the end of the list (bit 31, OID_GLASS, gpu.c glass_q): behind ANY stored model pixel */
     "       (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {\n"
     /* floor-like still prop faces (bit 30, OID_FLOOR): only when also past the floor gap (ex.w = gpu_floor_k) */
     "    float kf = iz * (asfloat(cfg.z) + ex.w);\n"
-    "    if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) discard;\n"
+    "    if (SAME(oi, id) || GLX(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) discard;\n"
     "  }\n"
     "  return t;\n"
     "}\n"
@@ -942,6 +946,12 @@ again:;
     return 1;
 }
 
+int hw_deco(void) { return 0; }
+int hw_mesh_on(void) { return 0; }
+int hw_mesh_set(int id, const HwMeshVert *v, int n) { (void)id; (void)v; (void)n; return 0; }
+void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int dm, int cx0, int cy0, int cx1, int cy1) {
+    (void)id; (void)m; (void)cover; (void)ncover; (void)dm; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
+}
 void hw_mark(int y0, int y1) {
     if (y1 > 511 || y0 < 0) { y0 = 0; y1 = 511; }
     if (dirty_y0 > dirty_y1) { dirty_y0 = y0; dirty_y1 = y1; return; }

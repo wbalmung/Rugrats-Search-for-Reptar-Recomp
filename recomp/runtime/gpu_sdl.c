@@ -77,10 +77,10 @@ static const struct { const char *name; const unsigned char *code; size_t len; c
     SPV(ps_main), SPV(ps_test), SPV(ps_h), SPV(ps_to), SPV(ps_ow), SPV(ps_oc), SPV(ps_och), SPV(ps_rt), SPV(ps_rh),
     SPV(ps_r), SPV(ps_om), SPV(ps_omh), SPV(ps_pw), SPV(ps_toe), SPV(ps_owe), SPV(ps_oce), SPV(ps_ome) };
 static int ozt(int sh) { return sh == SH_OW || sh == SH_OC || sh == SH_OCH || sh == SH_OM || sh == SH_OMH || sh == SH_OWE || sh == SH_OCE || sh == SH_OME; }
-static SDL_GPUShader *vs, *fs[NSH];
+static SDL_GPUShader *vs, *vs_m, *fs[NSH];
 enum { BL_OPAQUE, BL_SEMI, BL_MASK, BL_SUB, BL_NONE, BL_MAX, BL_MIN, BL_N };   /* colour target writes */
 enum { DS_OFF, DS_WRITE, DS_TEST, DS_PRE, DS_N };
-static SDL_GPUGraphicsPipeline *pipes[NSH][BL_N][DS_N][2];    /* [shader][blend][depth][slope bias], made when first used */
+static SDL_GPUGraphicsPipeline *pipes[NSH][BL_N][DS_N][3];    /* [shader][blend][depth][slope bias; PIPE_MESH = vs_mesh], made when first used */
 static SDL_GPUTexture *otex, *odummy;                         /* oz (object depth, R32_FLOAT, size of rt); 1x1 stand-in */
 static SDL_GPUSampler *osamp;                                 /* oz is only Load()ed; SDL wants a sampler with it */
 static int early_z(void) { static int z = -1; if (z < 0) { const char *e = getenv("RUGRATS_EARLYZ"); z = e ? atoi(e) != 0 : 1; } return z; }
@@ -118,7 +118,12 @@ static int fx_w, fx_h, ar_w, ar_h;
 #define RUN_MAX 16384
 static HwVert *verts;
 static int nverts;
-static struct { int sub, dm, semi, x0, y0, x1, y1, first, n; } runs[RUN_MAX];
+static struct { int sub, dm, deco, semi, x0, y0, x1, y1, first, n, mesh; } runs[RUN_MAX];   /* mesh: insts[] index, -1 = polygons */
+#define PIPE_MESH 2
+#define INST_MAX 512
+static struct { SDL_GPUBuffer *b; int n; } meshes[HW_MESHES];
+static struct { float m[12]; uint32_t flags[4]; int id; } insts[INST_MAX];   /* (m and flags = cbuffer M of vs_mesh) */
+static int ninst, mesh_next = -1;
 static int nruns, nsegs;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1;
 static int dirty_y0 = 0, dirty_y1 = 511;
@@ -145,7 +150,7 @@ static SDL_GPUShader *make_shader(const char *entry, const unsigned char *code, 
     i.stage = frag ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
     i.num_samplers = (Uint32)nsamp;         /* main shaders: oz, texture pack atlas (set 2 bindings 0, 1) */
     i.num_storage_buffers = (Uint32)nbuf;   /* main shaders: native VRAM, texture pack records (bindings 2, 3) */
-    i.num_uniform_buffers = 1;
+    i.num_uniform_buffers = !strcmp(entry, "vs_mesh") ? 2 : 1;
     SDL_GPUShader *s = SDL_CreateGPUShader(dev, &i);
     if (!s) rt_logf("sdlgpu: shader %s: %s\n", entry, SDL_GetError());
     return s;
@@ -216,6 +221,7 @@ static int init_shared(void) {
     vs = make_shader("vs_main", CODE(vs_main), 0, 0, 0);
     for (int k = 0; k < NSH; k++)
         fs[k] = make_shader(sh_src[k].name, use_dxil ? sh_src[k].dx : sh_src[k].code, use_dxil ? sh_src[k].dxlen : sh_src[k].len, 1, 2, 2);
+    vs_m = make_shader("vs_mesh", CODE(vs_mesh), 0, 0, 0);
     vs_r = make_shader("vs_res", CODE(vs_res), 0, 0, 0);
     fs_r = make_shader("ps_res", CODE(ps_res), 1, 1, 0);
     vs_p = make_shader("vs_pres", CODE(vs_pres), 0, 0, 0);
@@ -292,7 +298,7 @@ static int init_shared(void) {
 
 static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
     if (!dtex) ds = DS_OFF;
-    if (bias && pipe_bias_s != SI) {   /* slope bias per drawn pixel = slope * SI native pixels */
+    if (bias == 1 && pipe_bias_s != SI) {   /* slope bias per drawn pixel = slope * SI native pixels */
         for (int a = 0; a < NSH; a++)
             for (int c = 0; c < BL_N; c++)
                 for (int d = 0; d < DS_N; d++)
@@ -342,7 +348,16 @@ static SDL_GPUGraphicsPipeline *pipe(int sh, int bl, int ds, int bias) {
     i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     i.rasterizer_state.enable_depth_clip = !host_gpu_depth_clamp();   /* off = clamp (the PS1 clips nothing by depth) */
-    if (bias) {
+    const SDL_GPUVertexBufferDescription mb = { 0, sizeof(HwMeshVert), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0 };
+    const SDL_GPUVertexAttribute ma[2] = { { 0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0 }, { 1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 12 } };
+    if (bias == PIPE_MESH) {
+        i.vertex_shader = vs_m;
+        i.vertex_input_state.vertex_buffer_descriptions = &mb;
+        i.vertex_input_state.vertex_attributes = ma; i.vertex_input_state.num_vertex_attributes = 2;
+        i.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+        i.rasterizer_state.front_face = SDL_GPU_FRONTFACE_CLOCKWISE;
+        i.rasterizer_state.enable_depth_clip = true;   /* the near side: 64 units before the eye */
+    } else if (bias) {
         i.rasterizer_state.enable_depth_bias = true;
         i.rasterizer_state.depth_bias_slope_factor = -gpu_depth_slope() * (float)SI;
     }
@@ -387,7 +402,7 @@ static void free_target(void) {
     for (int a = 0; a < NSH; a++)
         for (int c = 0; c < BL_N; c++)
             for (int d = 0; d < DS_N; d++)
-                for (int e = 0; e < 2; e++)
+                for (int e = 0; e < 3; e++)
                     if (pipes[a][c][d][e]) { SDL_ReleaseGPUGraphicsPipeline(dev, pipes[a][c][d][e]); pipes[a][c][d][e] = NULL; }
 }
 
@@ -462,7 +477,7 @@ int hw_begin(int s) {
         f--;
     }
     S = s; F = f; SI = s * f; W = 1024 * SI; H = 512 * SI; WS = 1024 * s; HS = 512 * s;
-    nverts = nruns = nsegs = 0;
+    nverts = nruns = nsegs = ninst = 0;
     rd_x0 = 1 << 30; rd_x1 = -1;
     {   /* clear: colour and depth 0 */
         SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
@@ -571,7 +586,73 @@ static int seg_clear(int K, int self, const HwVert *v, int n, const float *bb) {
     return 1;
 }
 
-/* can runs a and b share a pixel? (oz queue in hw_flush) 1 = maybe: the same conservative test as run merging */
+/* z = o + x * dx + y * dy over a triangle; 0 = too thin to say */
+static int tri_plane(const HwVert *t, double *o, double *dx, double *dy) {
+    const double x1 = t[1].x - t[0].x, y1 = t[1].y - t[0].y, z1 = t[1].z - t[0].z, x2 = t[2].x - t[0].x, y2 = t[2].y - t[0].y, z2 = t[2].z - t[0].z;
+    const double d = x1 * y2 - x2 * y1;
+    if (d < 0.02 && d > -0.02) return 0;
+    *dx = (z1 * y2 - z2 * y1) / d; *dy = (x1 * z2 - x2 * z1) / d;
+    *o = t[0].z - t[0].x * *dx - t[0].y * *dy;
+    return 1;
+}
+/* Object face b stores its depth in oz (ps_ow / ps_owe), later object face a tests it (ohid in gpu_sdl.hlsl): 1 = b can
+   not hide a at any pixel they share, whatever models they are, so a need not wait for b's store. (What b's store took
+   the place of was farther than b, so that can't hide a either.) With iz = z * 64: b stores iz / (1 - iz * K), K = the
+   gap of its model id; a is hidden only when iz / (1 - iz * k) is less than that. So a is safe while
+   iz_a >= h(iz_b), h(q) = q / (1 + q * (k - K)). h bends down, so its tangent lies above it, and tangent and both depths
+   are flat over the screen: checking the corners of the shared area covers every pixel in it. Margins: the low 13 bits
+   of a stored value hold the id (up to 0.1%), and corners are snapped (the depth change over 1/32 pixel). */
+static int never_hides(const HwVert *b, const HwVert *a) {
+    const unsigned ib = b->flags >> 16 & 0xFFFu, ia = a->flags >> 16 & 0xFFFu;
+    if (ia == 4092u) return 0;   /* has a stricter rule (lowhid) */
+    const double K = ib >= 4091u ? gpu_posed_k() : gpu_objsort_k(), g = gpu_depth_k() - K;
+    double ao, ax, ay, bo, bx, by, bm = 0;
+    if (g < 0) return 0;
+    for (int k = 0; k < 3; k++) {
+        if (!(a[k].z > 0) || a[k].z >= 1 || !(b[k].z >= 0) || b[k].z >= 1 || b[k].z * 64 * K > 0.98) return 0;
+        bm += b[k].z * (64.0 / 3);
+    }
+    if (!tri_plane(a, &ao, &ax, &ay) || !tri_plane(b, &bo, &bx, &by)) return 0;
+    double px[2][12], py[2][12];
+    int n = 3, c = 0;
+    for (int k = 0; k < 3; k++) { px[0][k] = a[k].x; py[0][k] = a[k].y; }
+    const double w = (double)(b[1].x - b[0].x) * (b[2].y - b[0].y) - (double)(b[2].x - b[0].x) * (b[1].y - b[0].y);
+    for (int e = 0; e < 3 && n; e++, c ^= 1) {   /* a's part inside b */
+        const double ex = b[e].x, ey = b[e].y, ux = b[(e + 1) % 3].x - ex, uy = b[(e + 1) % 3].y - ey;
+        int m = 0;
+        for (int k = 0; k < n; k++) {
+            const int q = (k + 1) % n;
+            double d0 = ux * (py[c][k] - ey) - uy * (px[c][k] - ex), d1 = ux * (py[c][q] - ey) - uy * (px[c][q] - ex);
+            if (w < 0) { d0 = -d0; d1 = -d1; }
+            if (d0 >= 0) { px[c ^ 1][m] = px[c][k]; py[c ^ 1][m++] = py[c][k]; }
+            if ((d0 > 0 && d1 < 0) || (d0 < 0 && d1 > 0)) {
+                const double f = d0 / (d0 - d1);
+                px[c ^ 1][m] = px[c][k] + f * (px[c][q] - px[c][k]); py[c ^ 1][m++] = py[c][k] + f * (py[c][q] - py[c][k]);
+            }
+        }
+        n = m;
+    }
+    if (!n) return 0;   /* (they only touch) */
+#define ABS(v) ((v) < 0 ? -(v) : (v))
+    const double sl = 1 / (1 + bm * g), h1 = sl * sl, h0 = bm * sl - bm * h1, snap = (ABS(ax) + ABS(ay) + ABS(bx) + ABS(by)) * 2;   /* (64 / 32) */
+#undef ABS
+    for (int k = 0; k < n; k++) {
+        const double za = (ao + px[c][k] * ax + py[c][k] * ay) * 64, zb = (bo + px[c][k] * bx + py[c][k] * by) * 64;
+        if (za - snap < (h0 + h1 * zb) * 1.0015) return 0;
+    }
+    return 1;
+}
+/* may b's stored value hide a at all, by the models they are? (ohid without the depths; OZID, SAME, GLX there) */
+static int may_hide(const HwVert *b, const HwVert *a) {
+    const unsigned ps = gpu_propsort() != 0, id = a->flags >> 16 & 0x1FFFu, bi = b->flags >> 16 & 0x1FFFu;
+    const unsigned oi = b->flags & 0x8000u ? 4089u : bi | (ps && bi && (b->flags & 0x20000000u) ? 0x1000u : 0);
+    if ((id & 0xFFFu) == 4092u) return 1;
+    if (id && (oi == id || (ps && oi == (id | 0x1000u)))) return 1;
+    if (((oi & 0xFFFu) == 4088u) != ((id & 0xFFFu) == 4088u) && oi && oi != 4089u && id) return 1;
+    if ((oi & 0x1000u) && (a->flags & 0x20000000u)) return 1;
+    return oi && oi != 4089u && (a->flags & 0x80000000u);
+}
+/* can runs a and b share a pixel? (only RUGRATS_OZBATCH=1) 1 = maybe: the same conservative test as run merging */
 static int runs_overlap(int a, int b) {
     if (box_apart(run_bb[a], run_bb[b])) return 0;
     int budget = LOOK_TRIS;
@@ -599,19 +680,181 @@ static int runs_overlap(int a, int b) {
     return 0;
 }
 
+/* Order of the draws (hw_flush). Each switch between the colour and the oz target is a new render pass; on small GPUs
+   and slow CPUs passes are what a frame costs (a Pixel 7 Pro: ~17 fps with one switch per draw; a Steam Deck: ~17 us of
+   CPU time each, 45 fps in the decorated living room with ~920, 2026-12-25). So the draws go out in levels: all colour
+   draws of level 0, all oz draws of level 0, colour of level 1 ... A run's level is the lowest one that keeps its place
+   among the earlier runs it shares a pixel with (tri_overlap, triangle against triangle):
+   - its colour draw comes after theirs (same level is enough, a level is drawn in the game's order);
+   - when it reads oz (TO, TOE, R, RT, RH) or writes depth (the oz draws depth-test): after their oz draws, so one level
+     up. Not between two OID_DECOR runs (DECO), and not when both are objects and the earlier one makes no difference:
+     it is provably not in front (never_hides; the game sorts back to front, so that is most of them), or it is a model
+     that can't hide this one (may_hide) and takes the place of no value that does;
+   - its oz draw comes after its own colour draw and after their oz draws (same level is enough).
+   Runs that share no pixel don't care about each other's order, so the picture is the same.
+   Object faces stay runs of their own here (hw_add); neighbours in the final order are drawn together again.
+   RUGRATS_OZBATCH=1: the old rule, one queue in the game's order; 0: one switch per draw. RUGRATS_ZHIDE=0: without the
+   two exceptions for objects. */
+static int oz_batch(void) { static int z = -1; if (z < 0) { const char *e = getenv("RUGRATS_OZBATCH"); z = e ? atoi(e) : 2; } return z; }
+static struct { int8_t sh, ds, bias, zp, bl, zt, span, oz; SDL_Rect sc; } rs[RUN_MAX];   /* shaders and states; zp.. only with oz */
+static int cl[RUN_MAX], zl[RUN_MAX], cnext[RUN_MAX], znext[RUN_MAX], chead[RUN_MAX + 1], ctail[RUN_MAX + 1], zhead[RUN_MAX + 1], ztail[RUN_MAX + 1];
+/* the triangles placed so far, by screen tile (native VRAM pixels), newest first; top = the highest level a later run
+   can need because of this one or an older one in its tile; tx, ty = the triangle's first tile */
+#define TILE 16
+#define TILES_X (1024 / TILE)
+#define TILES_Y (512 / TILE)
+#define TE_MAX (1 << 19)
+static struct { float b[4]; int tri, next; uint16_t run, top; uint8_t tx, ty; } te[TE_MAX];   /* (32 bytes: two in a cache line) */
+static int tile_head[TILES_Y][TILES_X], nte;
+static int tri_tiles(const float *b, int run, int t[4]) {   /* inside the run's drawing area; 0 = none */
+    const float k = 1.0f / (float)S;
+    float x0 = b[0] * k - 1, y0 = b[1] * k - 1, x1 = b[2] * k + 1, y1 = b[3] * k + 1;
+    if (x0 < (float)runs[run].x0) x0 = (float)runs[run].x0;
+    if (y0 < (float)runs[run].y0) y0 = (float)runs[run].y0;
+    if (x1 > (float)runs[run].x1 + 1) x1 = (float)runs[run].x1 + 1;
+    if (y1 > (float)runs[run].y1 + 1) y1 = (float)runs[run].y1 + 1;
+    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 1023) x1 = 1023; if (y1 > 511) y1 = 511;
+    if (!(x0 <= x1 && y0 <= y1)) return 0;
+    t[0] = (int)x0 / TILE; t[1] = (int)y0 / TILE; t[2] = (int)x1 / TILE; t[3] = (int)y1 / TILE;
+    return 1;
+}
+/* box_apart for the tile lists: b is the entry's box as x0, y0, -x1, -y1, a = x1, y1, -x0, -y0. All four comparisons at
+   once: the answer is close to random here, and guessing wrong costs a CPU more than comparing */
+#ifdef __SSE__
+#include <xmmintrin.h>
+static inline int apart4(const float *a, const float *b) { return _mm_movemask_ps(_mm_cmple_ps(_mm_loadu_ps(a), _mm_loadu_ps(b))); }
+#else
+static inline int apart4(const float *a, const float *b) { return (a[0] <= b[0]) | (a[1] <= b[1]) | (a[2] <= b[2]) | (a[3] <= b[3]); }
+#endif
+#define MAX2(a, b) ((a) > (b) ? (a) : (b))
+/* two triangles can share several tiles: only the first shared one looks at the pair */
+#define PAIR_HERE(e, t, x, y) ((x) == MAX2((t)[0], te[e].tx) && (y) == MAX2((t)[1], te[e].ty))
+/* is there an object run before `before` whose stored value may hide triangle ta? */
+static int hider_before(int ta, const float *ra, const int *t, int before) {
+    for (int y = t[1]; y <= t[3]; y++) for (int x = t[0]; x <= t[2]; x++)
+        for (int e = tile_head[y][x]; e >= 0; e = te[e].next) {
+            const int j = te[e].run;
+            if ((j >= before) | apart4(ra, te[e].b) || !PAIR_HERE(e, t, x, y) || runs[j].dm != HW_DM_TW || !rs[j].oz) continue;
+            if (may_hide(verts + te[e].tri, verts + ta) && tri_overlap(verts + ta, verts + te[e].tri) && !never_hides(verts + te[e].tri, verts + ta)) return 1;
+        }
+    return 0;
+}
+/* shaders, states and levels of every run; returns the number of levels */
+static int order_runs(int rtest, int ez, int ozon, int ro) {
+    static int zhid = -1;
+    if (zhid < 0) { const char *e = getenv("RUGRATS_ZHIDE"); zhid = e ? atoi(e) != 0 : 1; }
+    const int ozb = oz_batch();
+    int nlev = 0, full = 0;
+    nte = 0;
+    if (ozon && ozb >= 2) memset(tile_head, -1, sizeof tile_head);
+    for (int i = 0; i < nruns; i++) {
+        const int dmode = runs[i].dm;
+        const int tst = dmode == HW_DM_TEST || dmode == HW_DM_TW || (rtest && dmode == HW_DM_WRITE);
+        const int wr = !rtest && (dmode == HW_DM_WRITE || dmode == HW_DM_WNT || dmode == HW_DM_CLEAR);
+        const int hud = dmode == HW_DM_HUD, htst = dmode == HW_DM_HTEST || (rtest && dmode == HW_DM_WNT);
+        const int ds = ez && runs[i].deco ? DS_PRE : tst || htst ? DS_TEST : wr || hud ? DS_WRITE : DS_OFF;
+        const int obj = dmode == HW_DM_TEST || dmode == HW_DM_TW;
+        const int room = ro && (dmode == HW_DM_WRITE || (dmode == HW_DM_WNT && gpu_room_obj_wnt()));   /* skips nearer object pixels */
+        const int sh = ez ? (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TOE : room ? SH_R : SH_MAIN)
+                          : (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TO : tst ? (room ? SH_RT : SH_TEST) : room ? SH_R : SH_MAIN);
+        const SDL_Rect sc = { runs[i].x0 * SI, runs[i].y0 * SI, (runs[i].x1 - runs[i].x0 + 1) * SI, (runs[i].y1 - runs[i].y0 + 1) * SI };
+        rs[i].sh = (int8_t)sh; rs[i].ds = (int8_t)ds; rs[i].bias = wr && dmode != HW_DM_CLEAR; rs[i].sc = sc; rs[i].oz = 0;
+        rs[i].zp = rs[i].bl = rs[i].zt = rs[i].span = 0;
+        cl[i] = zl[i] = cnext[i] = znext[i] = -1;
+        if (sc.w <= 0 || sc.h <= 0) continue;   /* not drawn */
+        /* oz draw after the colour draw, with the same depth test: TW stores (MAX), room / fills clear (where painted) */
+        const int m = dmode;
+        if (ozon && !runs[i].sub && (m == HW_DM_TW || m == HW_DM_WRITE || m == HW_DM_WNT || m == HW_DM_CLEAR)) {
+            const int rm = ro && (m == HW_DM_WRITE || (m == HW_DM_WNT && gpu_room_obj_wnt()));   /* room mark (MAX) instead of a clear */
+            rs[i].zp = (int8_t)(m == HW_DM_TW ? (ez ? SH_OWE : SH_OW) : (m == HW_DM_WNT && rtest) ? (rm ? SH_OMH : SH_OCH) :
+                                rm ? (ez ? SH_OME : SH_OM) : ez ? SH_OCE : SH_OC);
+            rs[i].zt = m == HW_DM_TW || (rtest && (m == HW_DM_WRITE || m == HW_DM_WNT));
+            rs[i].bl = m == HW_DM_TW || rm ? BL_MAX : BL_OPAQUE;
+            rs[i].span = rm && gpu_room_obj_span();   /* second mark (MIN): object values nearer than the whole polygon */
+            rs[i].oz = 1;
+        }
+        const int test = sh == SH_TO || sh == SH_TOE, needs = test || sh == SH_R || sh == SH_RT || sh == SH_RH || ds == DS_WRITE;
+        int c = 0, z = 0;
+        if (!ozon) ;   /* no oz draws at all: one level */
+        else if (ozb < 2) {
+            c = nlev ? nlev - 1 : 0;
+            int up = !ozb && i;
+            for (int j = i - 1; needs && !up && j >= 0 && (cl[j] < 0 || cl[j] == c || zl[j] == c); j--)
+                up = cl[j] >= 0 && rs[j].oz && zl[j] == c && !(runs[i].deco && runs[j].deco) && SDL_HasRectIntersection(&sc, &rs[j].sc) && runs_overlap(i, j);
+            c += up;
+        } else if (full) c = nlev;   /* (no room left to look anything up) */
+        else for (int s = run_seg0[i]; s >= 0; s = segs[s].next) for (int k = 0; k + 3 <= segs[s].n; k += 3) {
+            const int ta = segs[s].first + k;
+            float ba[4];
+            int t[4];
+            tri_box(verts + ta, 3, ba);
+            if (!tri_tiles(ba, i, t)) continue;
+            const float ra[4] = { ba[2], ba[3], -ba[0], -ba[1] };
+            for (int y = t[1]; y <= t[3]; y++) for (int x = t[0]; x <= t[2]; x++)
+                for (int e = tile_head[y][x]; e >= 0 && te[e].top > c; e = te[e].next) {
+                    if (apart4(ra, te[e].b)) continue;
+                    const int j = te[e].run, dep = needs && rs[j].oz && !(runs[i].deco && runs[j].deco), cj = dep ? zl[j] + 1 : cl[j];
+                    if (cj <= c && !(rs[i].oz && rs[j].oz && zl[j] > MAX2(z, c))) continue;
+                    if (!PAIR_HERE(e, t, x, y) || !tri_overlap(verts + ta, verts + te[e].tri)) continue;
+                    if (cl[j] > c) c = cl[j];
+                    if (rs[i].oz && rs[j].oz && zl[j] > z) z = zl[j];
+                    if (cj <= c) continue;
+                    if (test && zhid && runs[j].dm == HW_DM_TW) {
+                        if (never_hides(verts + te[e].tri, verts + ta)) continue;
+                        if (!may_hide(verts + te[e].tri, verts + ta)) {
+                            if (!hider_before(ta, ra, t, j)) continue;   /* (after a hider older than j: j may cover it) */
+                        }
+                    }
+                    c = cj;
+                }
+        }
+        if (z < c) z = c;
+        cl[i] = c; zl[i] = z;
+        for (const int top = (rs[i].oz ? z : c) + 1; nlev < top; nlev++) chead[nlev] = zhead[nlev] = -1;
+        if (chead[c] < 0) chead[c] = i; else cnext[ctail[c]] = i;
+        ctail[c] = i;
+        if (rs[i].oz) { if (zhead[z] < 0) zhead[z] = i; else znext[ztail[z]] = i; ztail[z] = i; }
+        if (!ozon || ozb < 2 || full) continue;
+        const int top = rs[i].oz ? z + 1 : c;
+        for (int s = run_seg0[i]; s >= 0 && !full; s = segs[s].next) for (int k = 0; k + 3 <= segs[s].n && !full; k += 3) {
+            float b[4];
+            int t[4];
+            tri_box(verts + segs[s].first + k, 3, b);
+            if (!tri_tiles(b, i, t)) continue;
+            if (nte + (t[2] - t[0] + 1) * (t[3] - t[1] + 1) > TE_MAX) { full = 1; break; }
+            for (int y = t[1]; y <= t[3]; y++) for (int x = t[0]; x <= t[2]; x++) {
+                const int h = tile_head[y][x], e = nte++;
+                te[e].b[0] = b[0]; te[e].b[1] = b[1]; te[e].b[2] = -b[2]; te[e].b[3] = -b[3];
+                te[e].tri = segs[s].first + k; te[e].run = (uint16_t)i; te[e].next = h; te[e].tx = (uint8_t)t[0]; te[e].ty = (uint8_t)t[1];
+                te[e].top = h >= 0 && te[h].top > top ? te[h].top : (uint16_t)top;
+                tile_head[y][x] = e;
+            }
+        }
+    }
+    return nlev;
+}
+
+/* garlands and lights (OID_DECOR): their faces store object depth but never look at each other's (GLD in the
+   shaders): their colour draws also write the depth buffer, which sorts them against each other. So they share a run
+   also where they overlap, and need not wait for each other's oz draws. Needs the early-Z room depth (hw_flush: ez) */
+#define DECO(v) ((((v).flags >> 16) & 0xFFFu) == 4088u)   /* hw.h OID_DECOR */
+int hw_deco(void) { return S && dtex && gpu_room_test() && early_z() && fs[SH_PW] && fs[SH_TOE] && fs[SH_OWE] && fs[SH_OCE] && fs[SH_OME]; }
 void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
     if (!S || n <= 0) return;
     if (!dtex) dm = HW_DM_NONE;
+    const int mesh = mesh_next;
+    const int deco = mesh >= 0 || (dm == HW_DM_TW && DECO(v[0]));
     if (nverts + n > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     if (n > VB_MAX) return;
+    const int merge = run_merge() && oz_batch() < 2;   /* the new order wants the pieces apart (order_runs) */
     int K = -1;
     for (int i = nruns - 1; i >= 0 && i >= nruns - LOOK_RUNS; i--)
-        if (runs[i].sub == sub && runs[i].dm == dm && runs[i].x0 == cx0 && runs[i].y0 == cy0 && runs[i].x1 == cx1 && runs[i].y1 == cy1) { K = i; break; }
-        else if (!run_merge()) break;
+        if (runs[i].sub == sub && runs[i].dm == dm && runs[i].deco == deco && runs[i].mesh < 0 && mesh < 0 && runs[i].x0 == cx0 && runs[i].y0 == cy0 && runs[i].x1 == cx1 && runs[i].y1 == cy1) { K = i; break; }
+        else if (!merge) break;
     float bb[4];
     tri_box(v, n, bb);
-    int join = K >= 0 && K == nruns - 1 && dm != HW_DM_TW;
-    if (!join && K >= 0 && run_merge()) join = seg_clear(K, dm == HW_DM_TW, v, n, bb);
+    int join = K >= 0 && K == nruns - 1 && (dm != HW_DM_TW || deco);
+    if (!join && K >= 0 && merge) join = seg_clear(K, dm == HW_DM_TW && !deco, v, n, bb);
     memcpy(verts + nverts, v, (size_t)n * sizeof *v);
     int semi = 0;
     for (int k = 0; k < n; k++) {
@@ -625,7 +868,7 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
         if (bb[0] < rb[0]) rb[0] = bb[0]; if (bb[1] < rb[1]) rb[1] = bb[1]; if (bb[2] > rb[2]) rb[2] = bb[2]; if (bb[3] > rb[3]) rb[3] = bb[3];
     } else {
         K = nruns++;
-        runs[K].sub = sub; runs[K].dm = dm; runs[K].semi = semi;
+        runs[K].sub = sub; runs[K].dm = dm; runs[K].deco = deco; runs[K].semi = semi; runs[K].mesh = mesh;
         runs[K].x0 = cx0; runs[K].y0 = cy0; runs[K].x1 = cx1; runs[K].y1 = cy1;
         runs[K].n = n;
         run_seg0[K] = run_segl[K] = -1;
@@ -643,6 +886,48 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
         run_segl[K] = nsegs++;
     }
     nverts += n;
+}
+
+/* models kept on the GPU (gpu_d3d11.h). Drawn as an OID_DECOR run: sorted by the depth buffer, which it also writes */
+int hw_mesh_on(void) { return vs_m && hw_deco(); }
+int hw_mesh_set(int id, const HwMeshVert *v, int n) {
+    if (!dev || inited <= 0 || id < 0 || id >= HW_MESHES || n <= 0) return 0;
+    const Uint32 size = (Uint32)n * (Uint32)sizeof *v;
+    SDL_GPUBufferCreateInfo bi = { 0 };
+    bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX; bi.size = size;
+    SDL_GPUTransferBufferCreateInfo ti = { 0 };
+    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; ti.size = size;
+    SDL_GPUBuffer *b = SDL_CreateGPUBuffer(dev, &bi);
+    SDL_GPUTransferBuffer *tb = b ? SDL_CreateGPUTransferBuffer(dev, &ti) : NULL;
+    void *m = tb ? SDL_MapGPUTransferBuffer(dev, tb, false) : NULL;
+    SDL_GPUCommandBuffer *cb = NULL;
+    if (m) {
+        memcpy(m, v, size);
+        SDL_UnmapGPUTransferBuffer(dev, tb);
+        cb = SDL_AcquireGPUCommandBuffer(dev);
+    }
+    if (cb) {
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
+        SDL_GPUTransferBufferLocation src = { tb, 0 };
+        SDL_GPUBufferRegion dst = { b, 0, size };
+        SDL_UploadToGPUBuffer(cp, &src, &dst, false);
+        SDL_EndGPUCopyPass(cp);
+        SDL_SubmitGPUCommandBuffer(cb);
+    }
+    if (tb) SDL_ReleaseGPUTransferBuffer(dev, tb);   /* freed by SDL after the upload */
+    if (!cb) { if (b) SDL_ReleaseGPUBuffer(dev, b); rt_logf("sdlgpu: model %d: %s\n", id, SDL_GetError()); return 0; }
+    if (meshes[id].b) SDL_ReleaseGPUBuffer(dev, meshes[id].b);
+    meshes[id].b = b; meshes[id].n = n;
+    return 1;
+}
+void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int dm, int cx0, int cy0, int cx1, int cy1) {
+    if (!S || id < 0 || id >= HW_MESHES || !meshes[id].b || ncover <= 0) return;
+    if (ninst >= INST_MAX || nverts + ncover > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
+    for (int k = 0; k < 12; k++) insts[ninst].m[k] = m[k] * (k < 8 ? (float)S : 1.0f);
+    insts[ninst].flags[0] = cover[0].flags; insts[ninst].id = id;
+    mesh_next = ninst++;
+    hw_add(cover, ncover, 0, dm, cx0, cy0, cx1, cy1);
+    mesh_next = -1;
 }
 
 static int aniso_show(void) { static int z = -1; if (z < 0) z = getenv("RUGRATS_ANISOSHOW") != NULL; return z; }
@@ -803,7 +1088,19 @@ void hw_flush(void) {
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) return;
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
-    if (!cb) { nverts = nruns = nsegs = 0; return; }
+    if (!cb) { nverts = nruns = nsegs = ninst = 0; return; }
+    /* room test: a depth-only pass of this batch's room pieces and fills first (gpu_d3d11.c hw_flush) */
+    const int rtest = gpu_room_test() && dtex;
+    /* early-Z depth check (see ps_pw in gpu_sdl.hlsl): only with the room test pass */
+    const int ez = rtest && early_z() && fs[SH_PW] && fs[SH_TOE] && fs[SH_OWE] && fs[SH_OCE] && fs[SH_OME];
+    /* object sort fix (oz, see ps_to): objects test it, TW stores into it, room pieces and fills clear it */
+    /* only DM_TW (opt.objsort) ever stores oz: without it the clears and the oz tests do nothing, so skip them all (on
+       Android, where objsort is off by default, that is ~30 render passes a frame less). oz starts empty again when
+       it comes back on. */
+    static int ozon_was = 1;
+    const int ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH] && gpu_objsort_on();
+    const int ro = ozon && fs[SH_RT] && fs[SH_RH] && fs[SH_R] && fs[SH_OM] && fs[SH_OMH] && gpu_room_obj();   /* room over object */
+    const int nlev = order_runs(rtest, ez, ozon, ro);
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
     if (dirty_y0 <= dirty_y1) {
         const Uint32 off = (Uint32)dirty_y0 * 2048u, size = (Uint32)(dirty_y1 - dirty_y0 + 1) * 2048u;
@@ -817,12 +1114,13 @@ void hw_flush(void) {
         }
         dirty_y0 = 1; dirty_y1 = 0;
     }
-    {   /* runs get consecutive vertex ranges; segments keep their add order within a run */
+    {   /* runs get consecutive vertex ranges, in the order of their colour draws; segments keep their add order within a run */
         HwVert *dst = SDL_MapGPUTransferBuffer(dev, vup, true);
-        if (!dst) { SDL_EndGPUCopyPass(cp); SDL_SubmitGPUCommandBuffer(cb); nverts = nruns = nsegs = 0; return; }
+        if (!dst) { SDL_EndGPUCopyPass(cp); SDL_SubmitGPUCommandBuffer(cb); nverts = nruns = nsegs = ninst = 0; return; }
         static int cur[RUN_MAX];
         int off = 0;
-        for (int i = 0; i < nruns; i++) { runs[i].first = off; off += runs[i].n; cur[i] = 0; }
+        for (int l = 0; l < nlev; l++) for (int i = chead[l]; i >= 0; i = cnext[i]) { runs[i].first = off; off += runs[i].n; cur[i] = 0; }
+        for (int i = 0; i < nruns; i++) if (cl[i] < 0) { runs[i].first = off; off += runs[i].n; cur[i] = 0; }   /* (not drawn) */
         for (int s = 0; s < nsegs; s++) {
             const int r = segs[s].run;
             HwVert *o = dst + runs[r].first + cur[r];
@@ -881,14 +1179,24 @@ void hw_flush(void) {
         set_pass(cb, last_pass, last_af); \
         bound = NULL; on_oz = (z); } } while (0)
 #define BIND(p) do { SDL_GPUGraphicsPipeline *p_ = (p); if (p_ && p_ != bound) { SDL_BindGPUGraphicsPipeline(rp, p_); bound = p_; } } while (0)
+#define DRAWN(i, k) do { if (bound) SDL_DrawGPUPrimitives(rp, (Uint32)(k), 1, (Uint32)runs[i].first, 0); } while (0)   /* k vertices from run i on */
+#define SAME_SC(i, k) (runs[i].x0 == runs[k].x0 && runs[i].y0 == runs[k].y0 && runs[i].x1 == runs[k].x1 && runs[i].y1 == runs[k].y1)
 #define DRAW(i) do { if (bound) SDL_DrawGPUPrimitives(rp, (Uint32)runs[i].n, 1, (Uint32)runs[i].first, 0); } while (0)
+/* run a = a model kept on the GPU: its own vertices and uniforms, then the polygons' vertex buffer again */
+#define MESH(a, sh, bl, ds) do { \
+        SDL_GPUGraphicsPipeline *mp_ = pipe(sh, bl, ds, PIPE_MESH); \
+        const int in_ = runs[a].mesh, id_ = insts[in_].id; \
+        if (mp_) { \
+            const SDL_GPUBufferBinding mb_ = { meshes[id_].b, 0 }; \
+            BIND(mp_); \
+            SDL_BindGPUVertexBuffers(rp, 0, &mb_, 1); \
+            SDL_PushGPUVertexUniformData(cb, 1, insts[in_].m, sizeof insts[in_].m + sizeof insts[in_].flags); \
+            SDL_DrawGPUPrimitives(rp, (Uint32)meshes[id_].n, 1, 0, 0); \
+            SDL_BindGPUVertexBuffers(rp, 0, &vbb, 1); \
+        } } while (0)
     last_pass = last_af = 0;
     OPEN(0);
-    /* room test: a depth-only pass of this batch's room pieces and fills first (gpu_d3d11.c hw_flush) */
-    const int rtest = gpu_room_test() && dtex;
-    /* early-Z depth check (see ps_pw in gpu_sdl.hlsl): only with the room test pass */
-    const int ez = rtest && early_z() && fs[SH_PW] && fs[SH_TOE] && fs[SH_OWE] && fs[SH_OCE] && fs[SH_OME];
-    if (rtest) {
+    if (rtest) {   /* the room depth pass */
         int any = 0;
         static int fc = -1;
         if (fc < 0) { const char *e = getenv("RUGRATS_FILLCLEAR"); fc = e ? atoi(e) != 0 : 1; }
@@ -914,12 +1222,6 @@ void hw_flush(void) {
         }
     }
     oc_nb = oc_nv = 0;   /* boxes without a room depth pass in this batch get no answer (= not hidden) */
-    /* object sort fix (oz, see ps_to): objects test it, TW stores into it, room pieces and fills clear it */
-    /* only DM_TW (opt.objsort) ever stores oz: without it the clears and the oz tests do nothing, so skip them all (on
-       Android, where objsort is off by default, that is ~30 render passes a frame less). oz starts empty again when
-       it comes back on. */
-    static int ozon_was = 1;
-    const int ozon = otex && fs[SH_TO] && fs[SH_OW] && fs[SH_OC] && fs[SH_OCH] && gpu_objsort_on();
     if (ozon && !ozon_was) {
         if (rp) { SDL_EndGPURenderPass(rp); rp = NULL; on_oz = -1; }
         SDL_GPUColorTargetInfo c0 = { 0 };
@@ -928,97 +1230,61 @@ void hw_flush(void) {
         OPEN(0);
     }
     ozon_was = ozon;
-    const int ro = ozon && fs[SH_RT] && fs[SH_RH] && fs[SH_R] && fs[SH_OM] && fs[SH_OMH] && gpu_room_obj();   /* room over object */
     int pass = -1;
-    /* oz queue (RUGRATS_OZBATCH, default 1; 0 = one colour <-> oz switch per draw). Each switch between the colour
-       and oz targets is a new render pass, and tile GPUs (phones) load and store the whole targets per pass: ~250
-       switches a gameplay frame took a Pixel 7 Pro to ~17 fps at 2x and ~4 fps at 5x. oz draws wait in a list and
-       go out together in one oz pass only before a colour draw that needs them: one that reads oz (TO, TOE, R, RT,
-       RH) or writes depth (the oz draws depth-test) over a pixel a queued oz draw covers (runs_overlap: triangle
-       against triangle, as run merging; rectangles alone flushed ~110 times a frame, objects overlap their own
-       earlier faces' boxes). Same pixels as 0: the order of the oz draws is kept and nothing in between touches
-       their pixels. (2026-12-13: an "all oz first" mode was tried and dropped: faces vanished, e.g. Stu's crate.) */
-    static int ozb = -1;
-    if (ozb < 0) { const char *e = getenv("RUGRATS_OZBATCH"); ozb = e ? atoi(e) != 0 : 1; }
-    static struct { int i, zp, bl, zt, bias, span; SDL_Rect sc; } ozq[RUN_MAX];
-    int nozq = 0;
-#define OZ_FLUSH() do { if (nozq) { \
-        OPEN(1); \
-        for (int q_ = 0; q_ < nozq; q_++) { \
-            SDL_SetGPUScissor(rp, &ozq[q_].sc); \
-            set_pass(cb, 0, 0); \
-            BIND(pipe(ozq[q_].zp, ozq[q_].bl, ozq[q_].zt ? DS_TEST : DS_OFF, ozq[q_].bias)); \
-            DRAW(ozq[q_].i); \
-            if (ozq[q_].span) { set_pass(cb, 3, 0); BIND(pipe(ozq[q_].zp, BL_MIN, ozq[q_].zt ? DS_TEST : DS_OFF, ozq[q_].bias)); DRAW(ozq[q_].i); } \
-        } \
-        nozq = 0; pass = -1; } } while (0)
-    for (int i = 0; i < nruns; i++) {
-        const int dmode = runs[i].dm;
-        const int tst = dmode == HW_DM_TEST || dmode == HW_DM_TW || (rtest && dmode == HW_DM_WRITE);
-        const int wr = !rtest && (dmode == HW_DM_WRITE || dmode == HW_DM_WNT || dmode == HW_DM_CLEAR);
-        const int hud = dmode == HW_DM_HUD, htst = dmode == HW_DM_HTEST || (rtest && dmode == HW_DM_WNT);
-        const int ds = tst || htst ? DS_TEST : wr || hud ? DS_WRITE : DS_OFF;
-        const int obj = dmode == HW_DM_TEST || dmode == HW_DM_TW;
-        const int room = ro && (dmode == HW_DM_WRITE || (dmode == HW_DM_WNT && gpu_room_obj_wnt()));   /* skips nearer object pixels */
-        const int sh = ez ? (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TOE : room ? SH_R : SH_MAIN)
-                          : (htst ? (room ? SH_RH : SH_H) : obj && ozon ? SH_TO : tst ? (room ? SH_RT : SH_TEST) : room ? SH_R : SH_MAIN);
-        const int bias = wr && dmode != HW_DM_CLEAR;
-        SDL_Rect sc = { runs[i].x0 * SI, runs[i].y0 * SI, (runs[i].x1 - runs[i].x0 + 1) * SI, (runs[i].y1 - runs[i].y0 + 1) * SI };
-        if (sc.w <= 0 || sc.h <= 0) continue;
-        if (nozq && (sh == SH_TO || sh == SH_TOE || sh == SH_R || sh == SH_RT || sh == SH_RH || ds == DS_WRITE))
-            for (int q = nozq - 1; q >= 0; q--)
-                if (SDL_HasRectIntersection(&sc, &ozq[q].sc) && runs_overlap(i, ozq[q].i)) { OZ_FLUSH(); break; }
-        OPEN(0);
-        SDL_SetGPUScissor(rp, &sc);
-        if (!runs[i].sub) {
-            if (runs[i].semi) {
-                if (pass != 10) { set_pass(cb, 0, 1); pass = 10; }
-                BIND(pipe(sh, BL_SEMI, ds, bias));
-                DRAW(i);
-                set_pass(cb, 0, 0); pass = 0;
-                BIND(pipe(sh, BL_MASK, ds, bias));
-                DRAW(i);
-            } else {
+    for (int l = 0; l < nlev; l++) {   /* order_runs */
+        for (int i = chead[l]; i >= 0; ) {
+            const int sh = rs[i].sh, ds = rs[i].ds, bias = rs[i].bias, a = i;
+            int n = runs[i].n;
+            /* neighbours in this order with the same states: one draw (their vertices follow each other) */
+            for (i = cnext[i]; i >= 0 && runs[a].mesh < 0 && runs[i].mesh < 0 && !runs[a].sub && !runs[i].sub && !runs[i].semi == !runs[a].semi && rs[i].sh == sh && rs[i].ds == ds &&
+                 rs[i].bias == bias && SAME_SC(i, a); i = cnext[i]) n += runs[i].n;
+            OPEN(0);
+            SDL_SetGPUScissor(rp, &rs[a].sc);
+            if (runs[a].mesh >= 0) {
                 if (pass != 0) { set_pass(cb, 0, 0); pass = 0; }
-                BIND(pipe(sh, BL_OPAQUE, ds, bias));
-                DRAW(i);
-            }
-        } else {
-            set_pass(cb, 1, 0);   /* opaque texels */
-            BIND(pipe(sh, BL_OPAQUE, ds, bias));
-            DRAW(i);
-            set_pass(cb, 2, 0);   /* semi texels: back - front */
-            BIND(pipe(sh, BL_SUB, ds, bias));
-            DRAW(i);
-            pass = 2;
-        }
-        /* oz draw after the colour draw, with the same depth test: TW stores (MAX), room / fills clear (where painted) */
-        const int m = dmode;
-        if (ozon && !runs[i].sub && (m == HW_DM_TW || m == HW_DM_WRITE || m == HW_DM_WNT || m == HW_DM_CLEAR)) {
-            const int rm = ro && (m == HW_DM_WRITE || (m == HW_DM_WNT && gpu_room_obj_wnt()));   /* room mark (MAX) instead of a clear */
-            const int zp = m == HW_DM_TW ? (ez ? SH_OWE : SH_OW) : (m == HW_DM_WNT && rtest) ? (rm ? SH_OMH : SH_OCH) :
-                           rm ? (ez ? SH_OME : SH_OM) : ez ? SH_OCE : SH_OC;
-            const int zt = m == HW_DM_TW || (rtest && (m == HW_DM_WRITE || m == HW_DM_WNT));
-            if (ozb) {
-                ozq[nozq].i = i; ozq[nozq].zp = zp; ozq[nozq].bl = m == HW_DM_TW || rm ? BL_MAX : BL_OPAQUE;
-                ozq[nozq].zt = zt; ozq[nozq].bias = bias; ozq[nozq].span = rm && gpu_room_obj_span(); ozq[nozq].sc = sc;
-                nozq++;
+                MESH(a, sh, BL_OPAQUE, ds);
                 continue;
             }
-            OPEN(1);
-            SDL_SetGPUScissor(rp, &sc);
-            if (pass != 0) { set_pass(cb, 0, 0); pass = 0; }
-            BIND(pipe(zp, m == HW_DM_TW || rm ? BL_MAX : BL_OPAQUE, zt ? DS_TEST : DS_OFF, bias));
-            DRAW(i);
-            if (rm && gpu_room_obj_span()) {   /* second mark (MIN): object values nearer than the whole polygon */
-                set_pass(cb, 3, 0); pass = -1;
-                BIND(pipe(zp, BL_MIN, zt ? DS_TEST : DS_OFF, bias));
-                DRAW(i);
+            if (!runs[a].sub) {
+                if (runs[a].semi) {
+                    if (pass != 10) { set_pass(cb, 0, 1); pass = 10; }
+                    BIND(pipe(sh, BL_SEMI, ds, bias));
+                    DRAWN(a, n);
+                    set_pass(cb, 0, 0); pass = 0;
+                    BIND(pipe(sh, BL_MASK, ds, bias));
+                    DRAWN(a, n);
+                } else {
+                    if (pass != 0) { set_pass(cb, 0, 0); pass = 0; }
+                    BIND(pipe(sh, BL_OPAQUE, ds, bias));
+                    DRAWN(a, n);
+                }
+            } else {
+                set_pass(cb, 1, 0);   /* opaque texels */
+                BIND(pipe(sh, BL_OPAQUE, ds, bias));
+                DRAWN(a, n);
+                set_pass(cb, 2, 0);   /* semi texels: back - front */
+                BIND(pipe(sh, BL_SUB, ds, bias));
+                DRAWN(a, n);
+                pass = 2;
             }
         }
+        for (int i = zhead[l]; i >= 0; ) {
+            const int zp = rs[i].zp, zt = rs[i].zt, bias = rs[i].bias, bl = rs[i].bl, a = i;
+            int n = runs[i].n;
+            for (i = znext[i]; i >= 0 && runs[a].mesh < 0 && runs[i].mesh < 0 && !rs[a].span && !rs[i].span && rs[i].zp == zp && rs[i].zt == zt && rs[i].bias == bias && rs[i].bl == bl &&
+                 runs[i].first == runs[a].first + n && SAME_SC(i, a); i = znext[i]) n += runs[i].n;
+            OPEN(1);
+            SDL_SetGPUScissor(rp, &rs[a].sc);
+            if (pass != 0) { set_pass(cb, 0, 0); pass = 0; }
+            if (runs[a].mesh >= 0) { MESH(a, zp, bl, zt ? DS_TEST : DS_OFF); continue; }
+            BIND(pipe(zp, bl, zt ? DS_TEST : DS_OFF, bias));
+            DRAWN(a, n);
+            if (rs[a].span) { set_pass(cb, 3, 0); pass = -1; BIND(pipe(zp, BL_MIN, zt ? DS_TEST : DS_OFF, bias)); DRAWN(a, n); }
+        }
     }
-    OZ_FLUSH();
-#undef OZ_FLUSH
+#undef DRAWN
+#undef MESH
+#undef SAME_SC
 #undef OPEN
 #undef BIND
 #undef DRAW
@@ -1031,7 +1297,7 @@ void hw_flush(void) {
         SDL_EndGPUCopyPass(c2);
         ocs[oc_k].fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
     } else SDL_SubmitGPUCommandBuffer(cb);
-    nverts = nruns = nsegs = 0;
+    nverts = nruns = nsegs = ninst = 0;
 }
 
 static void copy_piece(SDL_GPUCommandBuffer *cb, int sx, int sy, int dx, int dy, int w, int h) {

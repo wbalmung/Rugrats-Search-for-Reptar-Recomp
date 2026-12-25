@@ -65,6 +65,8 @@ extern int gte_dcls;                                   /* kind of geometry the G
 extern uint32_t gte_backface_frame;                    /* present_count when room back faces are drawn (hooks.c, eye over the wall) */
 void gpu_backface_note(const int16_t sxy[3][2]);        /* gte.c NCLIP: this screen triangle was a back face we let through */
 extern int gte_obj_backface;                           /* prop being drawn gets back faces (hooks.c dcls_run, tree backs) */
+#define GPU_MESH_COVER 16
+uint32_t gpu_mesh_put(int id, const float m[12], const float (*cover)[3][2], int n, uint32_t addr);   /* gpu.c: models kept on the GPU */
 int hooks_pkt_room(void);   /* hooks.c: this frame's draw packets still under the extra-faces budget */
 int hooks_pkt_full(void);   /* hooks.c: this frame's draw packets near the end of the game's ring (drop faces) */
 extern unsigned subpx_cur_oid;                         /* model id of the object point being put (gte.c; 1..4095, | OID_ACTOR) */
@@ -82,6 +84,9 @@ extern unsigned gte_oid_bits;                          /* OID_ACTOR / OID_STATIC
 #define OID_FLASH 4090u                                /* reserved model id: Tommy holding the flashlight (hooks.c flash_sort) */
 #define OID_BACKID 4089u                               /* reserved model id stored by back-facing objsort faces (gpu.c
                                                           back_store): matches no model, so it only keeps room pieces off */
+#define OID_DECOR   4088u                              /* reserved model id: garlands and string lights (hooks.c decor[]): sorted
+                                                          by depth against every other model (the rail / arch they hang on), but
+                                                          never against each other: no render pass each (gpu_sdl.c DECO) */
 #define OID_BACK 0x10000u                              /* polygon oid only: back-facing face that stores OID_BACKID */
 extern unsigned gte_oid_fixed;                         /* != 0: model id for every point of the object being drawn (hooks.c, posed parents) */
 int subpx_oid(uint32_t sxy);                           /* model id of the object point(s) on that pixel, 0 = none / mixed */
@@ -216,7 +221,7 @@ typedef struct {
                             presents in the house's living room (our own models, seasonal.c; added by hubrooms.c when the
                             house loads, with or without Hub World Enhancements) and a wreath on the inside of the
                             front door, stockings and a fire at the fireplace, lights on the banister, garlands around the
-                            doorways and a mistletoe (hooks.c decor[], at once), light snow outside (snow_*), grey sky, snow on lawn, hedges, tree and roofs, a Santa hat on the TV's Reptar (win_frame), two presents to carry to the tree for a Reptar bar each (gq_*). 0 = none. RUGRATS_SEASONAL overrides it. */
+                            doorways and a mistletoe (hooks.c decor[], at once), light snow outside (snow_*), grey sky, snow on lawn, hedges, tree and roofs, a Santa hat on the TV's Reptar (win_frame), two presents to carry to the tree for a Reptar bar each (gq_*), paper chains, snowflakes and a flying sleigh under the living room ceiling (seasonal_ceiling_draw). 0 = none. RUGRATS_SEASONAL overrides it. */
     int cookie_fixes;    /* Cookie Race Fixes (F1 Enhancements, ini [game] cookie_fixes, default 1). 1 = Fixed: Cookie
                             Race's (db 13) bathroom as in the house (textured toilet, sink cabinet, ...); crbath.c.
                             0 = original. RUGRATS_CRBATH overrides it. */

@@ -48,6 +48,15 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
 void hw_note_read(int x0, int y0, int x1, int y1); /* native area queued draws read (texture/CLUT/blit) */
 void hw_guard(int x0, int y0, int x1, int y1);     /* native VRAM is about to be written here */
 void hw_mark(int y0, int y1);                      /* native rows changed (upload before next draws) */
+int hw_deco(void);   /* 1 = this renderer sorts OID_DECOR models (hw.h) in its depth buffer (gpu_sdl.c) */
+/* models kept on the GPU (gpu_sdl.c; seasonal.c hanging decorations): triangles with a flat colour each, uploaded once.
+   m: native VRAM x * w, y * w and w (= camera z) from the model's x, y, z, 1. cover: screen triangles (as for hw_add)
+   that hide at least everything the model paints; they only decide the order of the draws */
+typedef struct { float x, y, z; uint8_t c[4]; } HwMeshVert;
+int hw_mesh_on(void);              /* 1 = this renderer can */
+int hw_mesh_set(int id, const HwMeshVert *v, int n);   /* id 0..HW_MESHES-1, clockwise on screen = front; 0 = failed */
+void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int dm, int cx0, int cy0, int cx1, int cy1);
+#define HW_MESHES 32
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);
 void hw_flush(void);
 const uint16_t *hw_readback(void); /* whole hi-res VRAM as 15-bit (slow; menu / test shots) */

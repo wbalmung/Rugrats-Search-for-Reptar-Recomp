@@ -379,7 +379,7 @@ SETTINGS = [
      "your disc; the garage has its door opener from Let There Be Light), and the closet behind the front room's door stands open (from Touchdown Tommy), with the golf bag "
      "(Ice Cream Mountain) inside and a bedside table in its old corner; the toy chest in Tommy's room takes you "
      "to the Training Level (and you come back to it); "
-     "Grandpa naps in his armchair, DiDi washes up, Stu types at the basement computer, Angelica sits under the "
+     "Grandpa naps in his armchair, DiDi washes up (climb a chair onto the kitchen table and she lifts Tommy down), Stu types at the basement computer, Angelica sits under the "
      "backyard tree eating from her box of cookies, Phil and Lil sit in the sandbox scooping sand into the bucket "
      "and Chuckie and Susie kick a ball back and forth on the lawn; "
      "an alphabet block is back on the living room floor, the kitchen has Egg Hunt's third dining chair and high chair, the laundry room has its second shelf, and the playpen gate there opens and shuts. "
@@ -391,6 +391,7 @@ SETTINGS = [
      "wreath hangs on the inside of the front door, garlands frame the doorways and a mistletoe hangs between the front "
      "room and the living room (our own models, drawn by the game like its other furniture). Outside it snows lightly: in "
      "the backyard and behind the windows, under a grey sky and with snow on the lawn, the hedges, the big tree and the roofs. Reptar wears a Santa hat on the TV. "
+     "Paper chains and snowflakes hang from the living room's ceiling, and a toy Reptar flies rounds under it in a sleigh with reindeer. "
      "The tree applies when the house loads."),
     ("Enhancements", "Egg Hunt Enhancements", "game", "egg_angelica", 1, BOOL, OFF_ON,
      "On: Egg Hunt is a race against Angelica with no clock. Drop your eggs off at the basket with the arrow, "

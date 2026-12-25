@@ -34,6 +34,8 @@ typedef struct {
     int32_t pos[3]; double yaw, hz;
     int nrot; PaRot rot[16];
     int ok, nf, nb, lg, cfg; int32_t pos0[3]; uint8_t bi[PA_MAXB]; int16_t q[PA_MAXF][PA_MAXB][4];
+    uint32_t skip;                           /* sectors to skip at the start of the file (a clip far into it) */
+    int16_t dy[PA_MAXF];                     /* root height over the first pose (hub_table.h: the walk) */
     uint32_t ticks;                          /* game ticks posed (saved in states) */
     uint32_t obj;                            /* the object placed this visit (hooks_posed_obj), 0 = none */
     uint32_t low[6];                         /* meshes of the legs (bones 1 2 3 5 6 7), drawn behind the rest */
@@ -370,7 +372,7 @@ static int pa_load(PosedActor *a) {
     region_clip(&a->lba, &a->nsec, &a->stream);
     const int pre = a->stream >= 0 ? 4 : 0;
     int want = a->f0;
-    for (uint32_t lba = a->lba; lba < a->lba + a->nsec && a->nf < PA_MAXF && want <= a->f1; lba++) {
+    for (uint32_t lba = a->lba + a->skip; lba < a->lba + a->nsec && a->nf < PA_MAXF && want <= a->f1; lba++) {
         if (!cd_disc_read(lba, sec)) break;
         if (sec[18] != 0x08) continue;
         if (pre && (int)cutp_r32(sec + 24, 0) != a->stream) continue;
@@ -394,6 +396,7 @@ static int pa_load(PosedActor *a) {
                     int32_t q[4]; q_unpack(cutp_r32(p, o + 0x10 + b * 8), cutp_r32(p, o + 0x14 + b * 8), q);
                     for (int k = 0; k < 4; k++) a->q[a->nf][b][k] = (int16_t)q[k];
                 }
+                a->dy[a->nf] = (int16_t)((int32_t)cutp_r32(p, o + 4) - a->pos0[1]);
                 a->nf++;
                 break;
             }

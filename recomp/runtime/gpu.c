@@ -357,8 +357,18 @@ enum { DM_NONE, DM_WRITE, DM_TEST, DM_WNT = 4, DM_HUD = 5, DM_HTEST = 6, DM_TW =
    the pixel "unknown" and the box top lost the fix in single frames. More than SUBPX_OIDS: the extra ones are dropped
    (a face can only lose the fix that way, never get a wrong id). */
 #define SUBPX_OIDS 4
-static struct { uint32_t key, gen; int16_t fx, fy; float izr, izo, izrn, izg; uint8_t world; uint16_t oid[SUBPX_OIDS]; float izid[SUBPX_OIDS];
-                float cx, cy, cz; uint8_t c3, mk, ccn; uint32_t ma, mb; float cc[4][3]; int16_t fxc[3], fyc[3]; int16_t fxid[SUBPX_OIDS], fyid[SUBPX_OIDS]; } subpx_tab[1 << SUBPX_BITS];
+/* Memory order (2026-12-25, living room at 40 fps on a Steam Deck): 131072 slots are far more than a small CPU cache, so
+   nearly every new point is a read from RAM. The keys are a table of their own (four probes = one or two cache lines)
+   and the first 64 bytes of a slot are what nearly every point needs. */
+#ifdef _MSC_VER
+#define ALIGN64 __declspec(align(64))
+#else
+#define ALIGN64 __attribute__((aligned(64)))
+#endif
+static ALIGN64 struct { uint32_t key, gen; } subpx_key[1 << SUBPX_BITS];
+static ALIGN64 struct { int16_t fx, fy; float izr, izo, izrn, izg; uint16_t oid[SUBPX_OIDS]; float izid[SUBPX_OIDS]; int16_t fxid[SUBPX_OIDS], fyid[SUBPX_OIDS];
+                uint8_t world, c3, mk, ccn;   /* (64 bytes) */
+                int16_t fxc[3], fyc[3]; float cx, cy, cz; uint32_t ma, mb; float cc[4][3]; uint8_t pad[48]; } subpx_tab[1 << SUBPX_BITS];
 /* fxc/fyc[0 room far, 1 object, 2 room near]: the sub-pixel position of that kind of point alone (room: of the point
    at izr / izrn). fx goes "unsure" (FX_AMB) when two different points share a pixel; a wall corner that a character
    corner (or a far wall's corner) lands on then lost its position in single frames and the whole wall piece jumped up
@@ -376,7 +386,7 @@ static void subpx_oidfx(int h, int i, int fx, int fy) {   /* merge a point's pos
     if (*o == FX_AMB || fx == FX_NONE) return;
     if (*o != FX_NONE && (abs(*o - fx) > 8 || abs(*p - fy) > 8)) {
         extern int gpu_cmdlog;
-        if (gpu_cmdlog) rt_logf("oidamb %08x id %u %d,%d vs %d,%d\n", subpx_tab[h].key, subpx_tab[h].oid[i], *o, *p, fx, fy);
+        if (gpu_cmdlog) rt_logf("oidamb %08x id %u %d,%d vs %d,%d\n", subpx_key[h].key, subpx_tab[h].oid[i], *o, *p, fx, fy);
         *o = FX_AMB; return;
     }
     *o = (int16_t)fx; *p = (int16_t)fy;
@@ -407,18 +417,27 @@ static int subpx_byflip(void) { static int b = -1; if (b < 0) { const char *e = 
 static int subpx_noflip;
 extern int gpu_cmdlog;
 static inline uint32_t subpx_hash(uint32_t k) { return (k * 2654435761u) >> (32 - SUBPX_BITS); }
+/* have the CPU read a pixel's slot ahead of its use: several of these wait at the same time, lookups one by one do not */
+#ifdef _MSC_VER
+#define PREFETCH(p) ((void)0)
+#else
+#define PREFETCH(p) __builtin_prefetch(p)
+#endif
+static inline void subpx_ahead(uint32_t sxy) {
+    const uint32_t h = subpx_hash(sxy);
+    PREFETCH(&subpx_key[h]); PREFETCH(&subpx_tab[h]); PREFETCH((const char *)&subpx_tab[h] + 64);
+}
 /* Exact per-vertex positions: the game stores each projected point with swc2 into its packet (gte_swc2_sxy), which
    tags that RAM word here; the DMA tells gpu_gp0 where each packet word came from (gpu_src_addr -> gfa[]). A packet
    vertex whose word is still the tagged value (this or the last table generation) takes that point's own position,
    with no pixel guessing. Two points of one model on one pixel (Angelica's hair and face, dense far bushes) were
    unsure by pixel and snapped to whole pixels in single frames. Words the game writes otherwise (split midpoints,
    mfc2 + sw) use the pixel table as before. RUGRATS_SUBPXTAG=0: off. */
-/* Up to TAG_PROBE slots per address (RUGRATS_TAGPROBE=1: old direct-mapped table). The table holds 2-3 game frames of
-   tagged words (vertex buffers, packets, copies); direct-mapped, another word hashing to the same slot evicted a live
-   tag. A near wall vertex in the vertex buffer lost its tag in single frames, the game's splits of that wall then fell
-   back to flat 2D midpoints, and the wall cap jumped up and back while standing still (mini golf, 2026-11-11). */
-#define TAG_BITS 17
-#define TAG_PROBE 4
+/* One entry per RAM word (8 MB), in RAM order: a packet's or a vertex buffer's tags lie next to each other, and no word
+   can push out another word's tag. It was a hash table (128K slots, up to 4 probes): neighbours were spread over 6 MB, and
+   on a CPU with a small cache (Steam Deck, 4 MB) a third of the game's CPU time went into waiting for it (2026-12-25).
+   Direct-mapped before that, a near wall vertex lost its tag to another word in single frames and the wall cap jumped up
+   and back while standing still (mini golf, 2026-11-11). 64 MB, but only pages that hold tags are ever touched. */
 /* camera-space point of a tagged screen position (GTE x, y, z of the vertex; split points: the average of their ends).
    Kept also for points clamped at the screen limit or behind the camera, whose screen position says nothing about
    where they are (see clamp_uv in exec_poly). Same side channel as the depth: tp_in is stored by the next subpx_tag /
@@ -428,32 +447,10 @@ static TagP tp_in, tp_out;
 void subpx_tag_p3(const float *p) { if (p) { tp_in.p[0] = p[0]; tp_in.p[1] = p[1]; tp_in.p[2] = p[2]; tp_in.ok = 1; } else tp_in.ok = 0; }
 const float *subpx_tag_p3out(void) { return tp_out.ok ? tp_out.p : NULL; }
 #define TP_STORE(d) do { (d) = tp_in; tp_in.ok = 0; } while (0)
-static struct { uint32_t addr, val, gen; int32_t fx, fy; uint8_t has; float iz; TagP p3; } subpx_at[1 << TAG_BITS];   /* 32-bit: split points move far */
-static int tagprobe(void) { static int z = -1; if (z < 0) { const char *e = getenv("RUGRATS_TAGPROBE"); z = e ? atoi(e) : TAG_PROBE; if (z < 1) z = 1; if (z > 8) z = 8; } return z; }
-static uint32_t tag_evict;   /* debug: live tags overwritten by another address (RUGRATS_SUBPXLOG) */
-static inline uint32_t tag_hash(uint32_t addr) { return (addr >> 2) * 2654435761u >> (32 - TAG_BITS); }
-/* slot of addr for a store: its own slot, else a free / stale one, else the oldest of the probed slots */
-static uint32_t tag_slot_put(uint32_t addr) {
-    const uint32_t h = tag_hash(addr), n = (uint32_t)tagprobe();
-    uint32_t free_i = 0xFFFFFFFFu, old_i = h, old_g = 0xFFFFFFFFu;
-    for (uint32_t k = 0; k < n; k++) {
-        const uint32_t i = (h + k) & ((1u << TAG_BITS) - 1);
-        if (subpx_at[i].addr == addr) return i;
-        if (subpx_gen - subpx_at[i].gen > 1) { if (free_i == 0xFFFFFFFFu) free_i = i; }
-        else if (subpx_at[i].gen < old_g) { old_g = subpx_at[i].gen; old_i = i; }
-    }
-    if (free_i != 0xFFFFFFFFu) return free_i;
-    tag_evict++;
-    return old_i;
-}
-static int tag_slot_get(uint32_t addr) {
-    const uint32_t h = tag_hash(addr), n = (uint32_t)tagprobe();
-    for (uint32_t k = 0; k < n; k++) {
-        const uint32_t i = (h + k) & ((1u << TAG_BITS) - 1);
-        if (subpx_at[i].addr == addr) return (int)i;
-    }
-    return -1;
-}
+static ALIGN64 struct { uint32_t val, m; int32_t fx, fy; float iz, p[3]; } subpx_at[0x800000 >> 2];   /* fx/fy 32-bit: split points move far */
+/* m = generation << 4 | TAG_SET | TAG_P3 (p is known) | has (0..3) */
+#define TAG_SET 8u
+#define TAG_P3  4u
 /* depth side channel: tag_iz_in is stored by the next subpx_tag / subpx_tag_reg (then reset), tag_iz_out is the
    depth (4096*4096/z, -1 unknown) of the last hit of subpx_tag_get / mid_cache_get. Nested split points take their
    ends' exact depths from here instead of the pixel table (two game frames per refresh share pixels there). */
@@ -479,10 +476,11 @@ void subpx_tag(uint32_t addr, uint32_t val, int has, int fx, int fy) {
     }
     addr &= 0x7FFFFC;
     tag_pg[addr >> 12] = 1;
-    const uint32_t h = tag_slot_put(addr);
-    subpx_at[h].addr = addr; subpx_at[h].val = val; subpx_at[h].gen = subpx_gen;
-    subpx_at[h].fx = fx; subpx_at[h].fy = fy; subpx_at[h].has = (uint8_t)has;
-    subpx_at[h].iz = tag_iz_in; tag_iz_in = -1.0f; TP_STORE(subpx_at[h].p3);
+    const uint32_t h = addr >> 2;
+    subpx_at[h].val = val; subpx_at[h].m = subpx_gen << 4 | TAG_SET | (tp_in.ok ? TAG_P3 : 0) | ((uint32_t)has & 3);
+    subpx_at[h].fx = fx; subpx_at[h].fy = fy;
+    subpx_at[h].iz = tag_iz_in; tag_iz_in = -1.0f;
+    memcpy(subpx_at[h].p, tp_in.p, sizeof tp_in.p); tp_in.ok = 0;
 }
 static struct { uint32_t val, gen; int32_t fx, fy; uint8_t has; float iz; TagP p3; } subpx_rg[32];   /* registers (mfc2) */
 void subpx_tag_reg(int rt, uint32_t val, int has, int fx, int fy) {
@@ -548,32 +546,33 @@ int subpx_tag_get(uint32_t addr, uint32_t val, int *fx, int *fy) {
         return 1;
     }
     addr &= 0x7FFFFC;
-    const int h = tag_slot_get(addr);
-    if (h < 0 || subpx_at[h].val != val || subpx_gen - subpx_at[h].gen > 1) return -1;
-    tag_mid = subpx_at[h].has >> 1;
-    tag_iz_out = subpx_at[h].iz; tp_out = subpx_at[h].p3;
-    if (!(subpx_at[h].has & 1)) return 0;
+    const uint32_t h = addr >> 2, m = subpx_at[h].m;
+    if (subpx_at[h].val != val || !(m & TAG_SET) || ((subpx_gen << 4) - (m & ~15u)) >> 4 > 1) return -1;
+    tag_mid = (int)(m >> 1 & 1);
+    tag_iz_out = subpx_at[h].iz; memcpy(tp_out.p, subpx_at[h].p, sizeof tp_out.p); tp_out.ok = (m & TAG_P3) != 0;
+    if (!(m & 1)) return 0;
     *fx = subpx_at[h].fx; *fy = subpx_at[h].fy;
     return 1;
 }
 /* up to 4 slots per point: a point still in use (this frame or the last) is never overwritten by another point that
    happens to hash to the same slot (that dropped ~1-2% of corners, e.g. a split wall's centre -> no depth there) */
 #define SUBPX_PROBE 4
-static inline int subpx_live(uint32_t i) { return subpx_gen - subpx_tab[i].gen <= 1; }
+static inline int subpx_live(uint32_t i) { return subpx_gen - subpx_key[i].gen <= 1; }
 static int subpx_find(uint32_t sxy) {
     uint32_t h = subpx_hash(sxy);
     for (int k = 0; k < SUBPX_PROBE; k++) {
         uint32_t i = (h + k) & ((1u << SUBPX_BITS) - 1);
-        if (subpx_tab[i].key == sxy && subpx_live(i)) return (int)i;
+        if (subpx_key[i].key == sxy && subpx_live(i)) return (int)i;
     }
     return -1;
 }
 static uint32_t subpx_slot(uint32_t sxy) {   /* slot to store sxy: its own, else a free one, else the oldest */
     uint32_t h = subpx_hash(sxy), best = h;
+    subpx_ahead(sxy);
     for (int k = 0; k < SUBPX_PROBE; k++) {
         uint32_t i = (h + k) & ((1u << SUBPX_BITS) - 1);
-        if (subpx_tab[i].key == sxy) return i;
-        if (subpx_tab[i].gen < subpx_tab[best].gen) best = i;
+        if (subpx_key[i].key == sxy) return i;
+        if (subpx_key[i].gen < subpx_key[best].gen) best = i;
     }
     return best;
 }
@@ -604,14 +603,14 @@ void subpx_put(uint32_t sxy, int has_fx, int fx, int fy, float iz, int cls) {
     static int amb = -1;
     if (amb < 0) amb = !getenv("RUGRATS_SUBPXAMB") || atoi(getenv("RUGRATS_SUBPXAMB"));
     if (iz < 0) cls = DCLS_NONE;
-    if (subpx_tab[h].key != sxy || subpx_tab[h].gen != subpx_gen) {
+    if (subpx_key[h].key != sxy || subpx_key[h].gen != subpx_gen) {
         subpx_initc((int)h);
         subpx_tab[h].izr = subpx_tab[h].izrn = -1.0f;   /* (set again below) so subpx_putr sees a fresh pixel */
     }
     if (cls == DCLS_ROOM) subpx_putr((int)h, iz, has_fx ? fx : FX_NONE, fy);
     if (has_fx && cls == DCLS_OBJ) subpx_putc((int)h, 1, fx, fy);
-    if (subpx_tab[h].key != sxy || subpx_tab[h].gen != subpx_gen) { /* first point on this pixel this frame */
-        subpx_tab[h].key = sxy; subpx_tab[h].gen = subpx_gen;
+    if (subpx_key[h].key != sxy || subpx_key[h].gen != subpx_gen) { /* first point on this pixel this frame */
+        subpx_key[h].key = sxy; subpx_key[h].gen = subpx_gen;
         subpx_tab[h].fx = has_fx ? (int16_t)fx : FX_NONE; subpx_tab[h].fy = (int16_t)fy;
         subpx_tab[h].izr = cls == DCLS_ROOM ? iz : -1.0f; subpx_tab[h].izo = cls == DCLS_OBJ ? iz : -1.0f;
         subpx_tab[h].izrn = subpx_tab[h].izr; subpx_tab[h].izg = -1.0f;
@@ -651,8 +650,8 @@ static float subpx_zg(uint32_t sxy) {
 /* a room / object renderer point without a usable depth (HUD protection only needs to know it is not 2D) */
 void subpx_world(uint32_t sxy) {
     uint32_t h = subpx_slot(sxy);
-    if (subpx_tab[h].key != sxy || subpx_tab[h].gen != subpx_gen) {
-        subpx_tab[h].key = sxy; subpx_tab[h].gen = subpx_gen;
+    if (subpx_key[h].key != sxy || subpx_key[h].gen != subpx_gen) {
+        subpx_key[h].key = sxy; subpx_key[h].gen = subpx_gen;
         subpx_tab[h].fx = FX_NONE; subpx_tab[h].fy = 0;
         subpx_tab[h].izr = subpx_tab[h].izo = subpx_tab[h].izrn = subpx_tab[h].izg = -1.0f;
         subpx_tab[h].c3 = subpx_tab[h].mk = subpx_tab[h].ccn = 0;
@@ -1877,6 +1876,42 @@ static void hw_tri(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gouraud,
     if (textured) hw_tex_read(tpx, tpy, depth, clutx, cluty);
 }
 
+/* Models kept on the GPU (seasonal.c hanging decorations, gpu_d3d11.h hw_mesh_*). The game's list gets one empty packet per
+   model (GP0 00 = does nothing on the console, low bits = MESH_WORD | slot), so list, buffer, drawing area and place in the
+   sorting stay the game's. The slot holds the model's transform; it only counts for the packet it was made for. */
+#define MESH_SLOTS 1024
+#define MESH_WORD 0xDE0000u
+static struct { uint32_t addr; int id, n; float m[12], cover[GPU_MESH_COVER][3][2]; } mesh_q[MESH_SLOTS];
+static unsigned mesh_wr;
+/* m: GTE screen x * w, y * w, w; cover: screen triangles in GTE screen coordinates; addr = the packet's word. Returns the word */
+uint32_t gpu_mesh_put(int id, const float m[12], const float (*cover)[3][2], int n, uint32_t addr) {
+    const unsigned k = mesh_wr++ % MESH_SLOTS;
+    if (n > GPU_MESH_COVER) n = GPU_MESH_COVER;
+    mesh_q[k].addr = addr & 0x7FFFFC; mesh_q[k].id = id; mesh_q[k].n = n;
+    memcpy(mesh_q[k].m, m, sizeof mesh_q[k].m); memcpy(mesh_q[k].cover, cover, (size_t)n * sizeof *cover);
+    return MESH_WORD | k;
+}
+static void mesh_mark(uint32_t w) {
+    const unsigned k = w & 0xFFFFu;
+    if (!hw_s || k >= MESH_SLOTS || mesh_q[k].addr != gpu_src_addr || !mesh_q[k].n || !hw_mesh_on()) return;
+    const St st = cur_st();
+    HwVert c[GPU_MESH_COVER * 3];
+    float m[12];
+    memset(c, 0, sizeof c);
+    for (int i = 0; i < mesh_q[k].n; i++) for (int j = 0; j < 3; j++) {
+        HwVert *v = &c[i * 3 + j];
+        v->x = (g.offx + mesh_q[k].cover[i][j][0]) * (float)hw_s; v->y = (g.offy + mesh_q[k].cover[i][j][1]) * (float)hw_s;
+        v->z = 1;   /* depth not known: the order of the draws takes no short cut (gpu_sdl.c never_hides) */
+        v->flags = hw_flags(&st, 0, 0, 0, 0, 0) | OID_DECOR << 16;
+    }
+    for (int j = 0; j < 4; j++) {
+        m[j] = mesh_q[k].m[j] + (float)g.offx * mesh_q[k].m[8 + j];
+        m[4 + j] = mesh_q[k].m[4 + j] + (float)g.offy * mesh_q[k].m[8 + j];
+        m[8 + j] = mesh_q[k].m[8 + j];
+    }
+    hw_mesh_add(mesh_q[k].id, m, c, mesh_q[k].n * 3, opt.objsort ? HW_DM_TW : HW_DM_TEST, st.dx1, st.dy1, st.dx2, st.dy2);
+}
+
 static void hw_quad(float x0, float y0, float x1, float y1, float u1, float v1, int r, int gg, int b,
                     uint32_t clut, uint32_t tp, uint32_t fl, uint32_t lim, int sub, int cx0, int cy0, int cx1, int cy1) {
     HwVert c[4], o[6];
@@ -3008,6 +3043,7 @@ static void exec_poly(uint32_t *f) {
     if (gpu_cmdlog) rt_logf("   #%u %04x\n", poly_seq, (unsigned)((poly_seq * 2654435761u) >> 8) & 0x7FFF);
     int quad = op & 8, tex = op & 4, gour = op & 0x10, semi_on = op & 2, raw = op & 1;
     int nv = quad ? 4 : 3;
+    if (hr.buf || hw_s) for (int k = 0; k < nv; k++) subpx_ahead(f[1 + k * (1 + (tex != 0) + (gour != 0))]);   /* the corners' xy words */
     Vtx v[4];
     for (int k = 0; k < 4; k++) { v[k].oid = 0; v[k].izn = 0; v[k].pw = 0; v[k].seq = poly_seq; v[k].uf = v[k].vf = 0; v[k].zs = 0; }
     int vi[4], tagged[4] = { 0, 0, 0, 0 };
@@ -3890,6 +3926,7 @@ void gpu_gp0(uint32_t v) {
         }
         if (op == 0x00 || op == 0x01 || (op >= 0x03 && op < 0x20) || op >= 0xE0) {
             if (op == 0x1F) g.irq = 1;
+            if ((v & 0xFFFF0000u) == MESH_WORD) mesh_mark(v);
             return;
         }
         g.fifo_need = cmd_len(v);
@@ -4028,9 +4065,9 @@ void gpu_vblank(void) {
     static int slog = -1;
     if (slog < 0) slog = getenv("RUGRATS_SUBPXLOG") != 0;
     if (slog && subpx_gen % 300 == 0) {   /* debug: share of polygon vertices that got a sub-pixel position */
-        rt_logf("subpixel: %u of %u vertices (%.0f%%), %u live tags evicted\n", subpx_hit, subpx_n,
-                subpx_n ? 100.0 * subpx_hit / subpx_n : 0.0, tag_evict);
-        subpx_n = subpx_hit = 0; tag_evict = 0;
+        rt_logf("subpixel: %u of %u vertices (%.0f%%)\n", subpx_hit, subpx_n,
+                subpx_n ? 100.0 * subpx_hit / subpx_n : 0.0);
+        subpx_n = subpx_hit = 0;
         /* fraction histogram in quarter pixels from -1 to +3 px (expect all in the [0,1) buckets 4..7) */
         char b[256]; int n = 0;
         for (int i = 0; i < 32; i++) n += snprintf(b + n, sizeof b - n, "%s%u", i == 16 ? " | y " : i ? " " : "x ", subpx_hist[i]);

@@ -245,6 +245,8 @@ static void chime_mix(int32_t *L, int32_t *R, int32_t g) {
     *L += s; *R += s;
 }
 
+#include "didi_voice.h"   /* DiDi's "Tommy!" in the kitchen */
+
 static void decode_block(Voice *v, int n) {
     const uint8_t *b = sram + (v->addr & 0x7FFF0);
     check_irq(v->addr);
@@ -581,6 +583,7 @@ static void mix(int16_t *out, int frames) {
             spu_stat_cd_play = 0;
         }
         chime_mix(&L, &Rr, g_sfx);
+        dv_mix(&L, &Rr, g_vo);
         if (L > 32767 || L < -32768 || Rr > 32767 || Rr < -32768) spu_stat_clip++;
         if (opt.clean) { out[f * 2] = soft_clip(L); out[f * 2 + 1] = soft_clip(Rr); continue; }
         out[f * 2] = (int16_t)(L > 32767 ? 32767 : L < -32768 ? -32768 : L);

@@ -167,6 +167,17 @@ P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt
   float w = i.pw > 0 ? i.pw : 1.0;
   o.c = i.c; o.tw = float3(i.t * w, w); o.a = i.a; o.zn = i.zn; o.r = i.r; return o; }
 
+#ifdef VS
+/* models kept on the GPU (gpu_sdl.c hw_mesh_*): x * w, y * w, w = camera z from the model's position; the GPU divides and
+   clips. z / w = 64 / camera z, the same depth value as the polygons' (hw_tri: 4096 / z / 64) */
+[[vk::binding(1, 1)]] cbuffer M : register(b1, space1) { float4 mx; float4 my; float4 mw; uint4 mf; };
+struct MI { [[vk::location(0)]] float3 p : TEXCOORD0; [[vk::location(1)]] float4 c : TEXCOORD1; };
+P vs_mesh(MI i) { float hp = asfloat(cf3.y); float4 v = float4(i.p, 1); P o;
+  float w = dot(mw, v), x = dot(mx, v) + hp * w, y = dot(my, v) + hp * w;
+  o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);
+  o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }
+#endif
+
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float> oz : register(t0, space2);
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ozs : register(s0, space2);
 [[vk::combinedImageSampler]] [[vk::binding(1, 2)]] Texture2DArray<float4> ta : register(t1, space2);
@@ -210,15 +221,17 @@ bool lowhid(float iz, uint id, float o) {
   float k = iz * (asfloat(cfg.z) - g);
   return g >= 0 && k < 0.999 && iz / (1.0 - k) < o;
 }
+#define GLD(oi, id) (((oi) & 0xFFFu) == 4088u && ((id) & 0xFFFu) == 4088u)   /* hw.h OID_DECOR: not behind each other, */
+#define GLX(oi, id) ((((oi) & 0xFFFu) == 4088u) != (((id) & 0xFFFu) == 4088u) && (oi) != 0u && (oi) != 4089u && (id) != 0u)   /* but behind any other model, and those behind them */
 bool ohid(P i, float o) {
   float iz = i.p.z * 64.0, k = iz * asfloat(cfg.z);
   uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;
   if (lowhid(iz, id, o)) return true;
-  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o &&
-      (SAME(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||
+  if (o > 0 && k < 0.999 && iz / (1.0 - k) < o && !GLD(oi, id) &&
+      (SAME(oi, id) || GLX(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||
        (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {
     float kf = iz * (asfloat(cfg.z) + ex.w);
-    if (SAME(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;
+    if (SAME(oi, id) || GLX(oi, id) || (i.a.z & 0x40000000u) == 0u || (kf < 0.999 && iz / (1.0 - kf) < o)) return true;
   }
   return false;
 }

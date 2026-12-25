@@ -97,7 +97,10 @@ static void SDLCALL audio_pull(void *user, SDL_AudioStream *st, int more, int to
     }
 }
 
+/* RUGRATS_HIDDEN=1 (test runs in the background, as host_win32.c): the window is never shown, no sound device, no gamepad */
+static int run_hidden(void) { return getenv("RUGRATS_HIDDEN") != NULL; }
 static void audio_init(void) {
+    if (run_hidden() && atoi(getenv("RUGRATS_HIDDEN")) != 2) return;
     SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 44100 };
     au = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_pull, NULL);
     if (!au) { rt_logf("audio: %s\n", SDL_GetError()); return; }
@@ -174,6 +177,7 @@ static void bind_load(void) {
 static SDL_Gamepad *pads[2];
 
 static void pads_refresh(void) {
+    if (run_hidden()) return;
     for (int i = 0; i < 2; i++) if (pads[i] && !SDL_GamepadConnected(pads[i])) { SDL_CloseGamepad(pads[i]); pads[i] = NULL; }
     int n = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
@@ -1903,6 +1907,7 @@ void host_init(void) {
     wf |= SDL_WINDOW_FULLSCREEN;   /* immersive: status and navigation bars hidden while the game runs (a swipe shows them) */
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");   /* else SDL lets a full screen window turn */
 #endif
+    if (run_hidden()) wf |= SDL_WINDOW_HIDDEN;
     win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, wf);
     if (!win) rt_fatal("SDL window: %s\n", SDL_GetError());
 #ifdef PLAT_SDLGPU

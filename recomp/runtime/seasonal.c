@@ -46,6 +46,7 @@
 #include <math.h>
 #include <stdint.h>
 #include "hw.h"
+#include "gpu_d3d11.h"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -586,6 +587,8 @@ static void build_fire(Mdl *m, int pose) {
 static void w16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static uint8_t *pack(const Mdl *m, uint32_t *len, uint32_t *radius);
+static int gm_id(int which);
+static void hang_keep(const Mdl *m, int k);
 uint8_t *seasonal_poof(double t, uint32_t *len) {   /* NULL = nothing (left) to draw */
     Mdl *m = calloc(1, sizeof *m);
     if (!m) return NULL;
@@ -631,6 +634,7 @@ uint8_t *seasonal_model(int which, uint32_t *len) {
         int nq = 0;
         for (int i = 0; i < m->nf; i++) nq += m->f[i].n == 4;
         *len = n;
+        if (gm_id(which) >= 0) hang_keep(m, gm_id(which));
         rt_logf("seasonal: %s model %d vertices, %d triangles, %d quads, radius %u, %u bytes\n", which >= 20 ? "fire" : which == 19 ? "mistletoe" : which >= 16 ? "garland" : which == 8 || which == 9 ? "present to carry" : which >= 4 ? "lights" : which == 3 ? "stockings" : which == 2 ? "wreath" : which ? "presents" : "tree",
                 m->nv, m->nf - nq, nq, R, n);
     }
@@ -765,6 +769,470 @@ uint8_t *seasonal_pane_snow(int cols, int rows, int dim, uint32_t seed, double t
     uint8_t *rec = m->nf ? pack(m, len, &R) : NULL;
     free(m);
     return rec;
+}
+
+/* ---- Ceiling decorations in the living room (2026-12-24, user) --------------------------------------------------
+   Paper chains (rings of red, green and white paper) draped from each part's corners to its middle, paper snowflakes on
+   threads, turning slowly, and Reptar in a sleigh behind four toy reindeer, flying rounds under the ceiling with a trail of
+   sparkles. No objects of the house: drawn after the room they are in, as hooks.c's wall decorations (no collision, there at
+   once, also in older quick saves). The models are built once and turned by their object's matrix; only the trail and the
+   reins are new every frame. The clock is the snow's. The living room is three rooms in the game's list, one flat ceiling
+   at y -4096. RUGRATS_CEILING=0 = none; 1 / 2 / 4 = only chains / snowflakes / sleigh (added up). */
+#define HANG_RAM  0x807A0000u     /* 0x100 per object, from + 0x4000 the models, 0x1000 each (up to 0x807B1000; mods.c ends at 0x8079CA80) */
+#define HANG_MESH(m) (HANG_RAM + 0x4000u + (uint32_t)(m) * 0x1000u)
+#define CEIL_Y    (-4096.0)
+enum { HM_CHAIN_S, HM_CHAIN_L = 2, HM_FLAKE = 4, HM_DEER = 6, HM_SLEIGH = 10, HM_REPTAR, HM_TRAIL, HM_N };
+
+/* six-sided block: middle, size, the top's size by (tx, tz) times the bottom's, shifted by sz along z */
+static void brick(Mdl *m, double x, double y, double z, double w, double h, double d, double tx, double tz, double sz, const uint8_t rgb[3]) {
+    int v[8];
+    for (int k = 0; k < 8; k++) {
+        const int up = k >> 2;
+        v[k] = vtx(m, x + (k & 1 ? 0.5 : -0.5) * w * (up ? tx : 1), y + (up ? -0.5 : 0.5) * h, z + (k & 2 ? 0.5 : -0.5) * d * (up ? tz : 1) + (up ? sz : 0));
+    }
+    const double o[3] = { x, y, z + sz / 2 };
+    quad(m, v[0], v[1], v[3], v[2], o, rgb, 0, 0);
+    quad(m, v[4], v[5], v[7], v[6], o, rgb, 0, 0);
+    quad(m, v[0], v[1], v[5], v[4], o, rgb, 0, 0);
+    quad(m, v[2], v[3], v[7], v[6], o, rgb, 0, 0);
+    quad(m, v[0], v[2], v[6], v[4], o, rgb, 0, 0);
+    quad(m, v[1], v[3], v[7], v[5], o, rgb, 0, 0);
+}
+/* half a chain: from the hanging point (origin, just under the ceiling) along +x to its lowest place, half long, sag deep */
+static void build_chain(Mdl *m, double half, double sag, int n, int col0) {
+    static const uint8_t col[3][3] = { { 214, 34, 40 }, { 34, 140, 62 }, { 240, 240, 236 } };
+    const double r = half / n * 0.64, hw = 62;
+    for (int k = 0; k < n; k++) {
+        const double x = (k + 0.5) * half / n, q = 1 - x / half, y = sag * (1 - q * q), a = atan(2 * sag * q / half);
+        const double ux = cos(a), uy = sin(a), vx = k & 1 ? 0 : -uy, vy = k & 1 ? 0 : ux, vz = k & 1, wx = k & 1 ? -uy : 0, wy = k & 1 ? ux : 0, wz = !(k & 1);
+        int v[6][2];
+        for (int i = 0; i < 6; i++) {
+            const double c = r * cos(i * M_PI / 3), s = r * 0.82 * sin(i * M_PI / 3);
+            for (int j = 0; j < 2; j++) {
+                const double w = j ? hw : -hw;
+                v[i][j] = vtx(m, x + c * ux + s * vx + w * wx, y + c * uy + s * vy + w * wy, s * vz + w * wz);
+            }
+        }
+        const double o[3] = { x, y, 0 };
+        for (int i = 0; i < 6; i++) quad(m, v[i][0], v[(i + 1) % 6][0], v[(i + 1) % 6][1], v[i][1], o, col[(col0 ? 2 * n - 1 - k : k) % 3], 1, 0);
+    }
+}
+/* paper snowflake, flat (both sides), its middle = the origin, on a thread up to the ceiling */
+static void build_flake(Mdl *m, double R, double hang, int kind) {
+    static const uint8_t white[3] = { 252, 254, 255 }, ice[3] = { 206, 230, 250 };
+    const double o[3] = { 0, 0, 100 };
+    int c = vtx(m, 0, 0, 0), h[6];
+    for (int k = 0; k < 6; k++) h[k] = vtx(m, R * 0.26 * cos((k + 0.5) * M_PI / 3), R * 0.26 * sin((k + 0.5) * M_PI / 3), 0);
+    for (int k = 0; k < 6; k++) tri(m, c, h[k], h[(k + 1) % 6], o, ice, 1, 1);
+    for (int k = 0; k < 6; k++) {
+        const double a = k * M_PI / 3 + M_PI / 6, ux = cos(a), uy = sin(a), vx = -uy, vy = ux;
+#define P(l, w) vtx(m, R * ((l) * ux + (w) * vx), R * ((l) * uy + (w) * vy), 0)
+        const int s0 = P(0.225, -0.055), s1 = P(0.225, 0.055), s2 = P(0.9, 0.04), s3 = P(0.9, -0.04);
+        quad(m, s0, s1, s2, s3, o, white, 1, 1);
+        for (int b = 0; b < 2; b++) {
+            const double l = b ? 0.68 : 0.42, e = (b ? 0.24 : 0.32) * (kind ? 0.8 : 1);
+            for (int g = -1; g <= 1; g += 2) {
+                const int q0 = P(l, g * 0.045), q1 = P(l + 0.11, g * 0.045), q2 = P(l + e * 0.75 + 0.08, g * e), q3 = P(l + e * 0.75 - 0.03, g * e);
+                quad(m, q0, q1, q2, q3, o, kind && b ? ice : white, 1, 1);
+            }
+        }
+        if (kind) { const int t0 = P(0.84, 0), t1 = P(0.92, 0.085), t2 = P(1.04, 0), t3 = P(0.92, -0.085); quad(m, t0, t1, t2, t3, o, white, 1, 1); }
+#undef P
+    }
+    const int t0 = vtx(m, -7, -R * 0.8, 0), t1 = vtx(m, 7, -R * 0.8, 0), t2 = vtx(m, 7, -hang, 0), t3 = vtx(m, -7, -hang, 0);
+    quad(m, t0, t1, t2, t3, o, ice, 1, 1);
+}
+/* a pair of toy reindeer side by side, front = +z, the middle of their bodies = the origin; phase 0..3 of the gallop */
+#define DEER_X 210.0
+static void build_deer(Mdl *m, int phase) {
+    static const uint8_t fur[3] = { 158, 100, 52 }, dark[3] = { 104, 64, 34 }, cream[3] = { 232, 206, 160 }, horn[3] = { 214, 180, 120 }, nose[3] = { 236, 30, 30 }, sash[3] = { 206, 32, 40 };
+    for (int g = -1; g <= 1; g += 2) {
+        const double x = g * DEER_X, w = sin((phase + (g > 0)) * M_PI / 2) * 110;
+        brick(m, x, 0, 0, 170, 180, 400, 0.85, 0.94, 0, fur);
+        brick(m, x, -6, 60, 184, 200, 70, 0.85, 1, 0, sash);
+        brick(m, x, -160, 210, 100, 230, 120, 0.9, 0.9, 60, fur);
+        brick(m, x, -300, 310, 140, 130, 220, 0.8, 0.75, -20, fur);
+        brick(m, x, -270, 440, 84, 76, 60, 0.9, 0.9, 0, nose);
+        brick(m, x, -60, -225, 60, 90, 60, 0.7, 0.7, -30, cream);
+        for (int k = 0; k < 4; k++) brick(m, x + (k & 1 ? 55 : -55), 180, (k & 2 ? 145 : -145) + (k & 2 ? w : -w) * 0.5, 44, 220, 48, 1.2, 1.2, k & 2 ? -w * 0.5 : w * 0.5, dark);
+        for (int s = -1; s <= 1; s += 2) {       /* antler: a stem and a branch */
+            const double o[3] = { x, -300, 400 };
+            const int a0 = vtx(m, x + s * 30, -350, 270), a1 = vtx(m, x + s * 56, -350, 270), a2 = vtx(m, x + s * 150, -570, 220), a3 = vtx(m, x + s * 116, -570, 220);
+            const int b0 = vtx(m, x + s * 74, -440, 250), b1 = vtx(m, x + s * 88, -474, 242), b2 = vtx(m, x + s * 190, -470, 330);
+            quad(m, a0, a1, a2, a3, o, horn, 1, 0); tri(m, b0, b1, b2, o, horn, 1, 0);
+        }
+    }
+}
+/* the sleigh, front = +z, its floor's middle = the origin */
+static void build_sleigh(Mdl *m) {
+    static const uint8_t red[3] = { 204, 26, 36 }, deep[3] = { 150, 16, 28 }, gold[3] = { 246, 200, 66 }, seat[3] = { 96, 48, 26 }, green[3] = { 36, 140, 66 }, white[3] = { 240, 240, 240 };
+    static const double z[5] = { -430, -200, 60, 280, 420 }, top[5] = { -430, -330, -200, -230, -380 }, bot[5] = { -90, 0, 0, -20, -170 };
+    const double W = 290, o[3] = { 0, -150, 0 };
+    for (int s = -1; s <= 1; s += 2) {
+        int t[5], g[5], b[5];
+        for (int k = 0; k < 5; k++) { b[k] = vtx(m, s * W * 0.9, bot[k], z[k]); g[k] = vtx(m, s * W, top[k] + 52, z[k]); t[k] = vtx(m, s * W, top[k], z[k]); }
+        for (int k = 0; k < 4; k++) { quad(m, b[k], b[k + 1], g[k + 1], g[k], o, red, 1, 0); quad(m, g[k], g[k + 1], t[k + 1], t[k], o, gold, 1, 0); }
+        brick(m, s * 210, 130, 30, 44, 34, 1040, 1, 1, 0, gold);                     /* runner, its curl, two struts */
+        brick(m, s * 210, 70, 590, 44, 150, 40, 1, 1, 60, gold);
+        brick(m, s * 210, 56, -200, 36, 118, 40, 1, 1, 0, gold);
+        brick(m, s * 210, 56, 180, 36, 118, 40, 1, 1, 0, gold);
+    }
+    int f[5][2];
+    for (int k = 0; k < 5; k++) for (int j = 0; j < 2; j++) f[k][j] = vtx(m, (j ? 0.9 : -0.9) * W, bot[k], z[k]);
+    for (int k = 0; k < 4; k++) quad(m, f[k][0], f[k][1], f[k + 1][1], f[k + 1][0], o, deep, 1, 0);
+    const int bk0 = vtx(m, -W, top[0], z[0]), bk1 = vtx(m, W, top[0], z[0]), fr0 = vtx(m, -W, top[4], z[4]), fr1 = vtx(m, W, top[4], z[4]);
+    quad(m, f[0][0], f[0][1], bk1, bk0, o, red, 1, 0);
+    quad(m, f[4][0], f[4][1], fr1, fr0, o, red, 1, 0);
+    brick(m, 0, -90, -60, 480, 150, 190, 1, 1, 0, seat);
+    brick(m, -110, -370, -300, 190, 210, 180, 1, 1, 0, green); brick(m, 110, -340, -300, 170, 150, 170, 1, 1, 0, white);   /* presents behind him */
+}
+/* Reptar sitting in it (same origin) */
+static void build_reptar(Mdl *m) {
+    static const uint8_t skin[3] = { 78, 168, 52 }, belly[3] = { 214, 214, 96 }, plate[3] = { 60, 110, 210 }, mouth[3] = { 176, 30, 40 }, white[3] = { 248, 248, 248 }, black[3] = { 20, 20, 24 }, hat[3] = { 220, 26, 34 };
+    brick(m, 0, -320, -40, 330, 330, 260, 0.72, 0.75, 0, skin);
+    brick(m, 0, -320, 96, 210, 270, 50, 0.75, 1, -30, belly);
+    brick(m, 0, -610, 20, 270, 250, 270, 0.86, 0.86, 0, skin);           /* head, snout, jaw */
+    brick(m, 0, -590, 220, 210, 110, 190, 0.8, 0.85, -10, skin);
+    brick(m, 0, -528, 200, 170, 22, 150, 1, 1, 0, white);
+    brick(m, 0, -480, 170, 180, 50, 170, 1, 1, 0, skin);
+    brick(m, 0, -510, 120, 150, 40, 60, 1, 1, 0, mouth);
+    for (int s = -1; s <= 1; s += 2) {
+        brick(m, s * 78, -700, 150, 76, 76, 60, 0.8, 1, 0, white);
+        brick(m, s * 74, -698, 186, 32, 40, 20, 1, 1, 0, black);
+        brick(m, s * 175, -370, 130, 70, 70, 250, 1, 1, 0, skin);        /* arms, forward to the reins */
+        brick(m, s * 170, -376, 270, 84, 84, 60, 1, 1, 0, belly);
+    }
+    for (int k = 0; k < 3; k++) {                                          /* plates down his back */
+        const double y = -620 + k * 140, zz = -120 - 20 * k, o[3] = { 0, y, 0 };
+        const int a = vtx(m, 0, y - 60, zz), b = vtx(m, 0, y + 60, zz), c = vtx(m, 0, y - 20, zz - 120);
+        tri(m, a, b, c, o, plate, 1, 0);
+    }
+    brick(m, 0, -750, 10, 280, 60, 280, 1, 1, 0, white);                 /* Santa hat: band, two bends, bobble */
+    brick(m, 0, -840, 0, 230, 130, 230, 0.62, 0.62, -20, hat);
+    brick(m, 0, -950, -50, 140, 100, 140, 0.45, 0.45, -60, hat);
+    brick(m, 0, -1010, -120, 90, 90, 90, 0.8, 0.8, 0, white);
+}
+
+static uint8_t *hang_rec[HM_N];   /* built models, offsets already turned into addresses; the last word = their sum */
+static uint32_t hang_len[HM_N];
+static int hang_bad[HM_N];
+static uint32_t rd4(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint8_t *hang_pack(Mdl *m, int mesh, uint32_t *len) {
+    uint32_t R;
+    uint8_t *r = m->nf && m->nv < MAXV && m->nf < MAXF ? pack(m, len, &R) : NULL;
+    if (r && *len > 0xff0) { rt_logf("seasonal: ceiling model %d too big (%u bytes)\n", mesh, *len); free(r); r = NULL; }
+    if (!r) return NULL;
+    w32(r, 1); w32(r + 4, 0);
+    for (int i = 0xc; i <= 0x1c; i += 4) if (i != 0x10) w32(r + i, HANG_MESH(mesh) + rd4(r + i));
+    return r;
+}
+#define CHAIN_HS 3106.0           /* half a chain's length: corner to middle 5200, 3400 / 4744, 7456 */
+#define CHAIN_HL 4418.0
+#define FLAKE_R  400.0
+/* Chains and snowflakes on the SDL_GPU renderer (2026-12-25, user: "make the decorations only render through the GPU
+   renderer to prevent choking the CPU"): their triangles are uploaded once (hw_mesh_set) and the game's object draw, instead
+   of projecting and sorting ~80 faces per piece, only culls the piece and sets up its transform; seasonal_mesh_draw
+   (hooks.c, at the model draw) then puts one empty packet with that transform into the game's list (gpu.c mesh_mark).
+   Every other renderer and option (Renderer Fixes off) keeps the polygons. RUGRATS_GPUDECO=0 = polygons everywhere.
+   The garlands and the string lights go the same way (hooks.c rt_hook_80033818 names the model: seasonal_piece);
+   RUGRATS_GPUDECO=2 = only the chains and snowflakes. */
+enum { GM_LIGHT = HM_DEER, GM_GARLAND = GM_LIGHT + 8, GM_N = GM_GARLAND + 3 };   /* before them the chains and flakes, by HM_ number */
+static int gm_id(int which) {     /* seasonal_model's number -> ours; -1 = always polygons */
+    if (which >= 4 && which < 8) return GM_LIGHT + which - 4;
+    if (which >= 12 && which < 16) return GM_LIGHT + 4 + which - 12;      /* the other bulbs lit */
+    return which >= 16 && which < 19 ? GM_GARLAND + which - 16 : -1;
+}
+#define SLABS (GPU_MESH_COVER / 2)
+static struct { HwMeshVert *v; int n, up; float mid[3], box[SLABS][2][3]; } hang_gm[GM_N];   /* up: 1 on the GPU, -1 failed */
+static int hang_now = -1;         /* the piece being drawn */
+void seasonal_piece(int which) { hang_now = which < 0 ? -1 : gm_id(which); }
+static void hang_tri(HwMeshVert *o, const Mdl *m, int f, int a, int b, int c) {
+    const int p[3] = { a, b, c };
+    for (int i = 0; i < 3; i++) {
+        const int16_t *v = m->v[m->f[f].i[p[i]]];
+        o[i].x = v[0]; o[i].y = v[1]; o[i].z = v[2];
+        memcpy(o[i].c, m->f[f].c, 3); o[i].c[3] = 255;
+    }
+}
+static void hang_keep(const Mdl *m, int k) {
+    HwMeshVert *o = hang_gm[k].v ? NULL : malloc((size_t)m->nf * 12 * sizeof *o);
+    int n = 0, ax = 0;
+    float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+    if (!o) return;
+    for (int f = 0; f < m->nf; f++) for (int s = 0; s <= m->f[f].ds; s++) {   /* double sided: both ways round */
+        hang_tri(o + n, m, f, 0, 1 + s, 2 - s); n += 3;
+        if (m->f[f].n == 4) { hang_tri(o + n, m, f, 1, 3 - s, 2 + s); n += 3; }
+    }
+    for (int i = 0; i < m->nv; i++) for (int c = 0; c < 3; c++) {
+        if (m->v[i][c] < lo[c]) lo[c] = m->v[i][c];
+        if (m->v[i][c] > hi[c]) hi[c] = m->v[i][c];
+    }
+    for (int c = 0; c < 3; c++) { hang_gm[k].mid[c] = (lo[c] + hi[c]) / 2; if (hi[c] - lo[c] > hi[ax] - lo[ax]) ax = c; }
+    for (int s = 0; s < SLABS; s++) for (int c = 0; c < 3; c++) { hang_gm[k].box[s][0][c] = 1e9f; hang_gm[k].box[s][1][c] = -1e9f; }
+    for (int i = 0; i < n; i += 3) {                                      /* boxes along the longest side */
+        const float *p[3] = { &o[i].x, &o[i + 1].x, &o[i + 2].x };
+        int s = (int)(((p[0][ax] + p[1][ax] + p[2][ax]) / 3 - lo[ax]) / (hi[ax] - lo[ax] + 1) * SLABS);
+        if (s < 0) s = 0; if (s >= SLABS) s = SLABS - 1;
+        if (k >= GM_GARLAND) {                                            /* an arch: four along the top, two down each side */
+            const float x = (p[0][0] + p[1][0] + p[2][0]) / 3, y = (p[0][1] + p[1][1] + p[2][1]) / 3;
+            s = y > 300 ? 4 + 2 * (x > 0) + (y > 2000) : x < -600 ? 0 : x < 0 ? 1 : x < 600 ? 2 : 3;
+        }
+        for (int j = 0; j < 3; j++) for (int c = 0; c < 3; c++) {
+            if (p[j][c] < hang_gm[k].box[s][0][c]) hang_gm[k].box[s][0][c] = p[j][c];
+            if (p[j][c] > hang_gm[k].box[s][1][c]) hang_gm[k].box[s][1][c] = p[j][c];
+        }
+    }
+    hang_gm[k].v = o; hang_gm[k].n = n;
+}
+int seasonal_mesh_draw(void) {    /* 1 = done; the GTE holds the transform, a1 = ordering table, a2 = draw parameters, a3 = its bits in use */
+    static int env = -1;
+    const int k = hang_now;
+    if (k < 0 || k >= GM_N || !hang_gm[k].v || hang_gm[k].up < 0) return 0;
+    if (env < 0) { const char *e = getenv("RUGRATS_GPUDECO"); env = e ? atoi(e) : 1; }
+    if (!env || env == 2 && k >= HM_DEER || !opt.depthfix || !gpu_hw_on() || !hw_mesh_on()) return 0;
+    if (!hang_gm[k].up) hang_gm[k].up = hw_mesh_set(k, hang_gm[k].v, hang_gm[k].n) ? 1 : -1;
+    if (hang_gm[k].up < 0) return 0;
+    void gte_proj_params(double *ox, double *oy, double *h, double *w), gte_cam(double r[9], double t[3]);
+    double ox, oy, h, w, r[9], t[3];
+    float m[12], cover[GPU_MESH_COVER][3][2];
+    int n = 0;
+    gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
+    for (int j = 0; j < 4; j++) {
+        const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];
+        m[j] = (float)(h * w * x + ox * z); m[4 + j] = (float)(h * y + oy * z); m[8 + j] = (float)z;
+    }
+    for (int s = 0; s < SLABS; s++) {
+        float a[4] = { 1e9f, 1e9f, -1e9f, -1e9f };
+        int near = 0, front = 0;
+        if (hang_gm[k].box[s][0][0] > hang_gm[k].box[s][1][0]) continue;
+        for (int c = 0; c < 8; c++) {
+            const float p[4] = { hang_gm[k].box[s][c & 1][0], hang_gm[k].box[s][c >> 1 & 1][1], hang_gm[k].box[s][c >> 2][2], 1 };
+            float q[3] = { 0, 0, 0 };
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) q[i] += m[i * 4 + j] * p[j];
+            if (q[2] < 64) { near = 1; continue; }
+            front = 1;
+            const float x = q[0] / q[2], y = q[1] / q[2];
+            if (x < a[0]) a[0] = x; if (y < a[1]) a[1] = y; if (x > a[2]) a[2] = x; if (y > a[3]) a[3] = y;
+        }
+        if (!front) continue;                                             /* all behind the eye */
+        if (near) { a[0] = a[1] = -1024; a[2] = a[3] = 1024; }            /* through the eye's plane: anywhere */
+        if (a[2] < -1024 || a[3] < -1024 || a[0] > 1024 || a[1] > 1024) continue;
+        for (int i = 0; i < 4; i++) a[i] = a[i] < -1024 ? -1024 : a[i] > 1024 ? 1024 : a[i];
+        a[0] -= 1; a[1] -= 1; a[2] += 1; a[3] += 1;
+        const float t0[3][2] = { { a[0], a[1] }, { a[2], a[1] }, { a[0], a[3] } }, t1[3][2] = { { a[2], a[1] }, { a[2], a[3] }, { a[0], a[3] } };
+        memcpy(cover[n++], t0, sizeof t0); memcpy(cover[n++], t1, sizeof t1);
+    }
+    if (!n) return 1;
+    /* the packet, linked in as the game links a face (800104b4): at the depth of the piece's middle */
+    double z = m[11];
+    for (int j = 0; j < 3; j++) z += m[8 + j] * hang_gm[k].mid[j];
+    int key = z > 0 ? (int)(z * 3 * (int32_t)gte_read(61) / 4096) : 0;
+    key = (key > 15999 ? 15999 : key) >> 3;
+    const uint32_t par = cpu.r[6], ot = cpu.r[5] + (uint32_t)key * 8u, used = cpu.r[7] + (uint32_t)(key >> 5) * 4u;
+    uint32_t p = mem_r32(par);
+    if ((int32_t)(p + 8) >= (int32_t)mem_r32(par + 8)) p = mem_r32(par + 4);
+    const uint32_t old = mem_r32(ot);
+    mem_w32(p + 4, gpu_mesh_put(k, m, (const float (*)[3][2])cover, n, p + 4));
+    mem_w32(p, 1u << 24 | (old & 0xFFFFFFu));
+    mem_w32(ot, p);
+    if (!old) { mem_w32(ot + 4, p); mem_w32(used, mem_r32(used) | 0x80000000u >> (key & 31)); }
+    mem_w32(par, p + 8);
+    return 1;
+}
+static int hang_mesh(int k) {     /* in the extension? put it there */
+    if (hang_bad[k]) return 0;
+    if (!hang_rec[k]) {
+        Mdl *m = calloc(1, sizeof *m);
+        if (!m) return 0;
+        if (k < HM_CHAIN_L) build_chain(m, CHAIN_HS, 560, 9, k & 1);
+        else if (k < HM_FLAKE) build_chain(m, CHAIN_HL, 510, 13, k & 1);
+        else if (k < HM_DEER) build_flake(m, FLAKE_R, k == HM_FLAKE ? 1300 : 1900, k - HM_FLAKE);
+        else if (k < HM_SLEIGH) build_deer(m, k - HM_DEER);
+        else if (k == HM_SLEIGH) build_sleigh(m); else build_reptar(m);
+        hang_rec[k] = hang_pack(m, k, &hang_len[k]);
+        if (k < HM_DEER && hang_rec[k]) hang_keep(m, k);
+        rt_logf("seasonal: ceiling model %d: %d vertices, %d faces, %u bytes\n", k, m->nv, m->nf, hang_len[k]);
+        free(m);
+        if (!hang_rec[k]) { hang_bad[k] = 1; return 0; }
+    }
+    uint32_t sum = 2166136261u;                     /* what a quick save of another build brought is replaced */
+    for (uint32_t i = 0; i < hang_len[k]; i += 4) sum = (sum ^ rd4(hang_rec[k] + i)) * 16777619u;
+    if (mem_r32(HANG_MESH(k)) != 1 || mem_r32(HANG_MESH(k) + 0xffc) != sum) {
+        memcpy(ram + (HANG_MESH(k) & 0x7FFFFF), hang_rec[k], hang_len[k]);
+        mem_w32(HANG_MESH(k) + 0xffc, sum);
+    }
+    return 1;
+}
+void f_80031b84(void);
+void hooks_decor_flat(int kind);
+/* model `mesh` with its origin at p, its +z turned toward (sin a, cos a) */
+static void hang_draw(int obj, int mesh, const double p[3], double a, uint32_t cam, uint32_t rect, uint32_t room) {
+    const uint32_t o = HANG_RAM + (uint32_t)obj * 0x100u;
+    double e[3], d = 0, s = 1;
+    for (int i = 0; i < 3; i++) { e[i] = (int32_t)mem_r32(cam + 0x14 + 4 * (uint32_t)i); d += (p[i] - e[i]) * (p[i] - e[i]); }
+    d = sqrt(d);
+    if (!gpu_hw_on() && d > 1) { s = 1 - 250 / d; if (s < 0.5) s = 0.5; }   /* as hooks.c obj_place */
+    for (uint32_t i = 0; i < 0x100; i += 4) mem_w32(o + i, 0);
+    const int c4 = (int)lround(4096 * s * cos(a)), s4 = (int)lround(4096 * s * sin(a));
+    mem_w16(o + 0x04, (uint16_t)c4); mem_w16(o + 0x08, (uint16_t)-s4); mem_w16(o + 0x0c, (uint16_t)lround(4096 * s));
+    mem_w16(o + 0x10, (uint16_t)s4); mem_w16(o + 0x14, (uint16_t)c4);
+    for (int i = 0; i < 3; i++) mem_w32(o + 0x18 + 4 * (uint32_t)i, (uint32_t)(int32_t)lround(e[i] + s * (p[i] - e[i])));
+    mem_w32(o + 0x40, 0x80031b84u); mem_w32(o + 0x88, HANG_MESH(mesh)); mem_w16(o + 0x96, 569);
+    mem_w8(o + 0x3b, (uint8_t)room);
+    mem_w32(o + 0x60, mem_r32(0x800C3F24u) - 1u);
+    cpu.r[4] = o; cpu.r[5] = cam; cpu.r[6] = rect;
+    hooks_decor_flat(mesh >= HM_CHAIN_S && mesh < HM_CHAIN_S + 2 || mesh >= HM_CHAIN_L && mesh < HM_CHAIN_L + 2 ? 24 :
+                     mesh >= HM_FLAKE && mesh < HM_FLAKE + 2 ? 25 : mesh == HM_SLEIGH ? 26 : mesh == HM_REPTAR ? 27 : mesh == HM_TRAIL ? 29 : 28);
+    hang_now = mesh < HM_DEER ? mesh : -1;
+    f_80031b84();
+    hang_now = -1;
+    hooks_decor_flat(-1);
+}
+
+/* the sleigh's round: an ellipse in the living room's big middle part, at even speed */
+#define FLY_X 6144.0
+#define FLY_Z 6144.0
+#define FLY_Y (-1800.0)           /* lowest part of it: 290 below; clears Grandpa's chair (top -1247) */
+#define FLY_HOP 400.0             /* higher over the arc lamp (x 2467..4832, z 1685..3603, top -1802), under the paper chain */
+#define FLY_LAMP 3.88             /* the lamp's place on the ellipse */
+#define FLY_RX 4000.0
+#define FLY_RZ 6300.0
+#define FLY_LAP 26.0              /* seconds */
+static double fly_len;
+static void fly_at(double dist, double p[3], double *yaw) {   /* dist = way flown, in units */
+    static float at[257];
+    if (!fly_len) {
+        double x = FLY_RX, z = 0, l = 0;
+        for (int i = 1; i <= 256; i++) {
+            const double a = i * M_PI / 128, nx = FLY_RX * cos(a), nz = FLY_RZ * sin(a);
+            l += sqrt((nx - x) * (nx - x) + (nz - z) * (nz - z)); at[i] = (float)l; x = nx; z = nz;
+        }
+        fly_len = l;
+    }
+    const double w = wrap(dist, fly_len);
+    int lo = 0, hi = 256;
+    while (hi - lo > 1) { const int c = (lo + hi) / 2; if (at[c] <= w) lo = c; else hi = c; }
+    const double a = (lo + (w - at[lo]) / (at[hi] - at[lo])) * M_PI / 128;
+    p[0] = FLY_X + FLY_RX * cos(a); p[2] = FLY_Z + FLY_RZ * sin(a);
+    double q = fabs(wrap(a - FLY_LAMP + M_PI, 2 * M_PI) - M_PI);      /* 0.45 each side at full height, 0.9 to get there */
+    q = q < 0.45 ? 1 : q > 1.35 ? 0 : (1.35 - q) / 0.9;
+    q = q * q * (3 - 2 * q);
+    p[1] = FLY_Y - FLY_HOP * q + 80 * (1 - q) * sin(w / fly_len * 2 * M_PI * 5);
+    if (yaw) *yaw = atan2(-FLY_RX * sin(a), FLY_RZ * cos(a));
+}
+#define FLY_D1 1080.0             /* the deer pairs before the sleigh */
+#define FLY_D2 1840.0
+static void strip(Mdl *m, const double a[3], const double b[3], const uint8_t rgb[3]) {   /* a rein */
+    const double o[3] = { a[0], a[1] + 100, a[2] };
+    const int v0 = vtx(m, a[0], a[1] - 11, a[2]), v1 = vtx(m, a[0], a[1] + 11, a[2]), v2 = vtx(m, b[0], b[1] + 11, b[2]), v3 = vtx(m, b[0], b[1] - 11, b[2]);
+    quad(m, v0, v1, v2, v3, o, rgb, 1, 0);
+}
+static void build_trail(Mdl *m, double dist, double t) {      /* world directions, origin = the sleigh's */
+    static const uint8_t gold[3] = { 255, 226, 96 }, pale[3] = { 255, 252, 214 }, rein[3] = { 92, 40, 24 };
+    double p[3][3], y[3];
+    fly_at(dist, p[0], &y[0]); fly_at(dist + FLY_D1, p[1], &y[1]); fly_at(dist + FLY_D2, p[2], &y[2]);
+    for (int s = -1; s <= 1; s += 2) {
+        double q[4][3];
+        static const double at[4][4] = { { 170, -376, 300, 0 }, { DEER_X + 92, -20, 60, 1 }, { DEER_X + 92, -20, 60, 2 }, { 0 } };   /* hand, first pair, second pair */
+        for (int k = 0; k < 3; k++) {
+            const int w = (int)at[k][3];
+            const double x = s * at[k][0], z = at[k][2];
+            q[k][0] = p[w][0] - p[0][0] + x * cos(y[w]) + z * sin(y[w]);
+            q[k][1] = p[w][1] - p[0][1] + at[k][1];
+            q[k][2] = p[w][2] - p[0][2] - x * sin(y[w]) + z * cos(y[w]);
+        }
+        strip(m, q[0], q[1], rein); strip(m, q[1], q[2], rein);
+    }
+    const double v = fly_len / FLY_LAP, rate = 11, life = 2.2;                /* sparkles: 11 a second, each lives 2.2 */
+    const double first = floor(t * rate);
+    for (int k = 0; k < 24; k++) {
+        const double n = first - k, age = t - n / rate;
+        if (age < 0 || age > life) continue;
+        const uint32_t id = (uint32_t)(int64_t)fmod(n, 1e6);
+        double c[3];
+        fly_at(dist - age * v - 420, c, NULL);
+        for (int i = 0; i < 3; i++) c[i] += -p[0][i] + (rnd(id, (uint32_t)(20 + i)) - 0.5) * 420;
+        c[1] += -60 + 190 * age * age;
+        const double r = 62 * (1 - age / life) * (0.6 + 0.4 * fabs(sin(age * 9 + (double)(id % 7)))), a = rnd(id, 24) * M_PI + age * 2, o[3] = { c[0], c[1], c[2] };
+        int e[8];
+        if (r < 3) continue;
+        for (int i = 0; i < 4; i++) {        /* a four-pointed star, twice, crossed */
+            const double g = i * M_PI / 2, rr = i & 1 ? r * 0.38 : r;
+            e[i] = vtx(m, c[0] + rr * cos(g) * cos(a), c[1] + rr * sin(g), c[2] + rr * cos(g) * sin(a));
+            const double r2 = i & 1 ? r : r * 0.38;
+            e[4 + i] = vtx(m, c[0] - r2 * cos(g) * sin(a), c[1] + r2 * sin(g), c[2] + r2 * cos(g) * cos(a));
+        }
+        quad(m, e[0], e[1], e[2], e[3], o, id & 1 ? gold : pale, 1, 1);
+        quad(m, e[4], e[5], e[6], e[7], o, id & 1 ? gold : pale, 1, 1);
+    }
+}
+
+static const struct { int32_t box[4]; double x, z; int big, skip; } hang_part[3] = {
+    { {     0, 14336, 12288, 22528 }, 6144, 18432, 0, 1 },     /* skip = the corner with the tree */
+    { {     0, -2048, 12288, 14336 }, 6144,  6144, 1, -1 },
+    { {     0, -10240, 12288, -2048 }, 6144, -6144, 0, -1 },
+};
+static const struct { uint8_t part, kind; double x, z, turn; } hang_flake[] = {
+    { 0, 1,  8900, 16500,  0.31 }, { 0, 0,  4300, 20900, -0.24 }, { 0, 0, 10500, 20300,  0.27 }, { 0, 1, 6500, 20600, 0.22 },
+    { 1, 1,  5100,  3200, -0.29 }, { 1, 0,  7300,  8900,  0.25 }, { 1, 0, 11300,  -900, -0.33 }, { 1, 0, 11300, 12900, 0.21 }, { 1, 1, 6900, 5600, -0.2 },
+    { 2, 1,  3600, -4400,  0.28 }, { 2, 0,  8900, -7800, -0.26 }, { 2, 1, 9000, -4300, 0.23 },
+};
+static int hang_env(void) {
+    static int env = -1;
+    if (env < 0) { const char *e = getenv("RUGRATS_CEILING"); env = e ? atoi(e) & 7 : 7; }
+    return env;
+}
+int seasonal_ceiling_want(uint32_t room) {   /* 1 + the living room's part this room is, 0 = another room */
+    static const uint8_t at[4] = { 0x10, 0x18, 0x20, 0x28 };
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu);
+    if ((tbl >> 24) != 0x80u || room >= n || n > 128 || !hang_env()) return 0;
+    for (int k = 0; k < 3; k++) {
+        int i = 0;
+        while (i < 4 && (int32_t)mem_r32(tbl + room * 0x70u + at[i]) == hang_part[k].box[i]) i++;
+        if (i == 4) return k + 1;
+    }
+    return 0;
+}
+void seasonal_ceiling_draw(int part, uint32_t cam, uint32_t rect, uint32_t room, double t) {
+    const int g = --part, on = hang_env();
+    int ob = g * 20;                              /* 8 chain halves, up to 5 snowflakes, 5 for the sleigh */
+    if (on & 1) for (int c = 0; c < 4; c++, ob += 2) {
+        if (c + 1 == hang_part[g].skip) continue;
+        const int big = hang_part[g].big, mesh = big ? HM_CHAIN_L : HM_CHAIN_S;
+        const double sx = c & 1 ? 1 : -1, sz = c & 2 ? 1 : -1, dx = sx * (big ? 4744 : 5200), dz = sz * (big ? 7456 : 3400);
+        const double mid[3] = { hang_part[g].x, CEIL_Y + 240, hang_part[g].z }, cor[3] = { mid[0] + dx, mid[1], mid[2] + dz };
+        /* the models run along +x: +x to (cos a, -sin a) */
+        if (hang_mesh(mesh)) hang_draw(ob, mesh, cor, atan2(dz, -dx), cam, rect, room);
+        if (hang_mesh(mesh + 1)) hang_draw(ob + 1, mesh + 1, mid, atan2(-dz, dx), cam, rect, room);
+    }
+    ob = g * 20 + 8;
+    if (on & 2) for (size_t k = 0; k < sizeof hang_flake / sizeof hang_flake[0]; k++) {
+        if (hang_flake[k].part != g) continue;
+        const int mesh = HM_FLAKE + hang_flake[k].kind;
+        const double p[3] = { hang_flake[k].x, CEIL_Y + (hang_flake[k].kind ? 1900 : 1300), hang_flake[k].z };
+        if (hang_mesh(mesh)) hang_draw(ob++, mesh, p, wrap(t * hang_flake[k].turn * 2 + (double)k, 2 * M_PI), cam, rect, room);
+    }
+    ob = g * 20 + 14;
+    if (on & 4 && g == 1) {
+        double p[3], a;
+        fly_at(0, p, &a);
+        const double dist = wrap(t, FLY_LAP) / FLY_LAP * fly_len;
+        for (int k = 0; k < 2; k++) {
+            const int mesh = HM_DEER + ((int)fmod(t * 9, 4) + 2 * k) % 4;
+            fly_at(dist + (k ? FLY_D2 : FLY_D1), p, &a);
+            if (hang_mesh(mesh)) hang_draw(ob++, mesh, p, a, cam, rect, room);
+        }
+        fly_at(dist, p, &a);
+        if (hang_mesh(HM_SLEIGH)) hang_draw(ob++, HM_SLEIGH, p, a, cam, rect, room);
+        if (hang_mesh(HM_REPTAR)) hang_draw(ob++, HM_REPTAR, p, a, cam, rect, room);
+        Mdl *m = calloc(1, sizeof *m);
+        if (!m) return;
+        build_trail(m, dist, t);
+        uint32_t len;
+        uint8_t *r = hang_pack(m, HM_TRAIL, &len);
+        if (r) { memcpy(ram + (HANG_MESH(HM_TRAIL) & 0x7FFFFF), r, len); hang_draw(ob, HM_TRAIL, p, 0, cam, rect, room); free(r); }
+        free(m);
+    }
 }
 
 int seasonal_on(void) {

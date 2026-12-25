@@ -70,9 +70,11 @@ void region_clip(uint32_t *lba, uint32_t *nsec, int *stream) {
     static const struct { uint32_t usa; int stream; const char *uk, *path; int to; } clip[] = {
         { 35194, 1, "CINEPAK4", "CINEPAK8", 2 }, { 84314, 0, "CINEPAKE", "CINEPAK9", 0 },
         { 58082, 1, "CINEPAKA", "CINEPAK6", 2 }, { 29578, 0, "CINEPAK3", "CINEPAK6", 1 },
+        { 99834, 0, "CINEPAKK", NULL, 0 },   /* DiDi walking: not looked up in the translated discs' files yet */
     };
     for (int i = 0; i < (int)(sizeof clip / sizeof clip[0]); i++) {
         if (clip[i].usa != *lba || clip[i].stream != *stream) continue;
+        if (REGION_TRANSLATED && !clip[i].path) break;
         char path[64];
         uint32_t at, size;
         snprintf(path, sizeof path, "DATA/CINEMAT/CINEPAK/%s.BIN", REGION_TRANSLATED ? clip[i].path : clip[i].uk);

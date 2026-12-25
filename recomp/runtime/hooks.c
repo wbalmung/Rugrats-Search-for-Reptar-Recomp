@@ -67,6 +67,7 @@ static void run_frame_cb(void) {
 }
 int rt_hook_8001c408(void) { n_trans++; return 0; }
 
+static uint32_t sky_frame = 1, sky_drawn;   /* game frames, never reset; the last one with a sky (sky_rooms) */
 static uint32_t n_step, step_hist[10], n_pace, pace_min[4];
 static uint32_t game_ticks; /* 1/300 s units of game time this window */
 static uint64_t snow_ticks; /* the same, never reset: the clock of the snow (Seasonal Decorations) */
@@ -274,7 +275,7 @@ static int pal_step(uint32_t d) {
 }
 int rt_hook_8001ce48(void) {
     uint32_t d = cpu.r[4];
-    n_step++;
+    n_step++; sky_frame++;
     if (!opt.fixed_timestep) {
         step_hist[d < 9 ? d : 9]++; game_ticks += d * 5; snow_ticks += d * 5;
         { void hooks_dmg_tick(uint32_t t); hooks_dmg_tick(d * 5); }
@@ -1542,6 +1543,8 @@ void hooks_state(StateIO *s) {
     hooks_grandpa_state(s);
     void hooks_didi_state(StateIO *s);
     hooks_didi_state(s);
+    void hooks_table_state(StateIO *s);
+    hooks_table_state(s);
     if (st_loading(s)) { void hooks_dmg_reset(void); hooks_dmg_reset(); }
 }
 
@@ -1561,6 +1564,7 @@ void hooks_state(StateIO *s) {
 #define PROBE_PLAYER 0x800E2B48u
 void f_80064a34(void);
 int rt_hook_80064a34(void) {
+    { int hooks_table_probe(void); if (hooks_table_probe()) return 1; }   /* kitchen chair -> table (hub_table.h) */
     static int inside, on = -1, log;
     if (on < 0) {
         const char *e = getenv("RUGRATS_PROBEFIX");
@@ -1803,6 +1807,7 @@ static int fp_run;                      /* First Person Camera: this frame's gam
 static int fc_on;                       /* Debug Freecam: eye / angles valid (see "Debug Freecam" below) */
 int rt_hook_8002953c(void) {
     uint32_t cam = cpu.r[4];
+    { extern uint32_t hub_table_cam; hub_table_cam = cam; }
     if (rcam_cam && rcam_cam == cam) {
         int same = 1;
         for (int i = 0; i < 3; i++) same &= (int32_t)mem_r32(cam + 0x14 + i * 4) == rcam_ours[i];
@@ -3134,6 +3139,8 @@ static void skip_scene_press(void) {
 int rt_hook_8001acc0(void) {
     skip_scene_press();
     analog_live = 0;
+    { int hooks_table_pad(void);   /* in DiDi's hands (hub_table.h): no buttons, no stick */
+      if (hooks_table_pad() && mem_r8(0x800CDBB0u) == 0) { mem_w16(0x800CDBB2u, 0xFFFF); mem_w32(0x800CDBB4u, 0x7F7F7F7Fu); return 0; } }
     if (!opt.analog_move) return 0;
     const uint32_t b = 0x800CDBB0u;                 /* port 1 */
     /* no pad / not our digital pad. 0x73 = our own rewrite still there: the decoder can run again before libpad
@@ -3216,6 +3223,8 @@ static void fp_free_after(uint32_t pl) {
     mem_w16(pl + 0x24, t);
 }
 uint32_t rt_load_8005c798(uint32_t v) {
+    { int hooks_table_heading(void); const int h = hooks_table_heading();   /* DiDi has him come over (hub_table.h) */
+      if (h >= 0) { cpu.r[18] = cpu.r[20] = (uint32_t)h; cpu.r[16] = 0; mem_w16(cpu.r[17] + 0x24, (uint16_t)h); return 0; } }
     if (fp_free_on(cpu.r[17])) { analog_want_prev = (int32_t)(cpu.r[18] & 0xfff); return 0; }
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_ANALOGTURN"); on = e ? atoi(e) != 0 : 1; }
@@ -4046,6 +4055,7 @@ int rt_hook_80072bf0(void) {
     if (!lbl_inside) { void hooks_gifts_frame(void); hooks_gifts_frame(); }   /* Seasonal Decorations: presents to bring to the tree */
     if (!lbl_inside) { void hooks_grandpa_frame(void); hooks_grandpa_frame(); }   /* Hub World Enhancements: Grandpa asleep */
     if (!lbl_inside) { void hooks_didi_frame(void); hooks_didi_frame(); }       /* Hub World Enhancements: DiDi at the sink, Stu at the computer */
+    if (!lbl_inside) { void hooks_table_frame(void); hooks_table_frame(); }   /* the kitchen table (hub_table.h), after DiDi */
     if (!lbl_inside) { void posefile_frame(void); posefile_frame(); }   /* Pose Kit preview (posefile.c), after the posed parents */
     if (!lbl_inside) { void hooks_objmove_frame(void); hooks_objmove_frame(); }
     if (!lbl_inside) { void hooks_night_frame(void); hooks_night_frame(); void hooks_leaf_frame(void); hooks_leaf_frame();
@@ -4194,6 +4204,22 @@ static int flash_held(void) {
     if (held >> 24 != 0x80 || mem_r32(held + 0x40) || !mem_r32(held + 0x88)) return 0;   /* no draw routine = the flashlight */
     return 1;
 }
+/* Our hanging decorations (garlands, lights, paper chains ...): no same-model sort (OID_DECOR; 2026-12-24, user: a view with two
+   garlanded doorways and the stair lights ran rough on a Steam Deck; 2026-12-25: so did the living room). Their many
+   small faces overlap, and each one that must see what the one before stored is a new render pass (gpu_sdl.c hw_flush):
+   two thirds of those views' passes. The depth buffer sorts them instead (gpu_sdl.c DECO). They still store: without it the wall was drawn over parts of the garland.
+   kind = the decor[] model slot, 24 = paper chains, 25 = snowflakes, 26 = sleigh, 27 = Reptar in it, 28 = deer, 29 = reins
+   and sparkles; -1 = done.
+   RUGRATS_DECORSORT = kinds sorted as before, one bit each (-1 = all). Default: the sleigh and Reptar, whose
+   bodies reach into each other (by true depth he sticks out through its side). */
+static int decor_flat;
+int hw_deco(void);
+void hooks_decor_flat(int kind) {
+    static int sort, got;
+    if (!got) { const char *e = getenv("RUGRATS_DECORSORT"); got = 1;
+                sort = e ? atoi(e) : 3 << 26; }
+    decor_flat = kind >= 0 && gpu_hw_on() && hw_deco() && !(sort >> kind & 1);   /* (only gpu_sdl.c; nothing to save in the others) */
+}
 static int dcls_run(void (*fn)(void), int *inside, int cls) {
     if (*inside || !opt.depthfix) return 0;
     int prev = gte_dcls;
@@ -4218,6 +4244,7 @@ static int dcls_run(void (*fn)(void), int *inside, int cls) {
           const int pk = m && !actor && cpu.r[31] == ACTOR_LIST_RA ? hooks_posed_obj(cpu.r[4]) : 0;
           gte_oid_fixed = pk ? 4092u + (unsigned)pk : 0;   /* 4093..4095: gpu.c gives them their own small gap */
           if (m && cpu.r[4] == RCAM_PLAYER && flash_sort()) gte_oid_fixed = OID_FLASH;
+          if (m && decor_flat) gte_oid_fixed = OID_DECOR;
           /* and they are characters: still props (Stu's crate) drawn after them are hidden behind their pixels, as
              behind the player (2026-11-28, user: the crate showed through Stu's back and seat from a close camera
              behind him; the game's sort drew the crate top after him). RUGRATS_POSEDACTOR=0 = off. */
@@ -4341,6 +4368,8 @@ int hooks_posed_low_mesh(uint32_t mesh);
 int rt_hook_80010000(void) {
     static int in, on = -1, lg = -1;
     if (in) return 0;
+    int seasonal_mesh_draw(void);
+    if (cpu.r[31] == 0x80031d18u && seasonal_mesh_draw()) return 1;   /* a hanging decoration drawn from the GPU's own copy */
     /* posed parent part (character draw loop 8003205c, one call per skeleton slot): Stu's shins / feet get id 4092 */
     if (fp_body && cpu.r[31] == 0x80032348u) {   /* first person: the head and parts at the eye */
         static int lg = -1;
@@ -6664,6 +6693,7 @@ void hooks_grandpa_frame(void) {
 }
 void hooks_grandpa_state(StateIO *s) { ST(s, gpa_ticks); if (st_loading(s)) gpa_eyes = 0; }
 #include "hub_actors.h"   /* Hub World characters (posed actors, their props, the kickball) */
+#include "hub_table.h"    /* Hub World: Tommy on the kitchen table, DiDi puts him down */
 void hooks_objmove_frame(void) {   /* debug RUGRATS_OBJMOVE (above) */
     static int init; static uint32_t o; static int32_t p[4]; static int n;
     if (!init) { init = 1; const char *e = getenv("RUGRATS_OBJMOVE"); if (e) n = sscanf(e, "%x,%d,%d,%d,%d", &o, &p[0], &p[1], &p[2], &p[3]); }
@@ -7946,6 +7976,26 @@ static void win_frame(void) {
         for (int j = 0; j < 2; j++)
             if ((mem_r32(a) & 0xffffffu) == (want ? sky[j].was : sky[j].is)) { mem_w32(a, want ? sky[j].is : sky[j].was); break; }
 }
+/* Fridge's middle shelf (2026-12-24, a user's report: the night sky shows behind the bottles and the milk). The pictures
+   of these two shelf tiles are cut out: everything around the bottles is palette entry 15 = 0000 (transparent; the cans'
+   and eggs' tiles have a yellow back painted in), and the wall behind faces the other way, so the sky (left) or the far
+   side's wall (right) shows. Same with every fix off. Only fridge shelves use the two palettes, so entry 15 gets the eggs'
+   yellow (511d entry 11 = 57df), in the night tone while the palette is darkened. Looks at VRAM, keeps no state: uploads,
+   save states and the option just work. Debug: RUGRATS_FRIDGEBACK=0/1 overrides the option. */
+static void fridge_back(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("RUGRATS_FRIDGEBACK"); env = e ? atoi(e) != 0 : -1; }
+    const int on = env >= 0 ? env : opt.light_fixes;
+    const uint16_t day = 0x57df, dark = night_px(day);
+    for (int k = 0; k < night_n; k++) {
+        if (night_list[k] != 0x54dd && night_list[k] != 0x71dc) continue;
+        int cx, cy; night_clut_xy(k, &cx, &cy);
+        const uint16_t is = gpu_px_get(cx + 15, cy), want = !on ? 0 : night_dark[k] ? dark : day;
+        if (is == want || (is != 0 && is != day && is != dark)) continue;
+        gpu_vram_patch(cx + 15, cy, 1, 1, &want);
+        if (night_log) rt_logf("night: f%u fridge back %04x: %04x -> %04x\n", present_count, night_list[k], is, want);
+    }
+}
 static void night_frame(void) {
     night_init();
     win_frame();
@@ -7976,6 +8026,7 @@ static void night_frame(void) {
         night_dark[k] = (uint8_t)want;
         if (night_log) rt_logf("night: f%u clut %04x (%d,%d) %s\n", present_count, night_list[k], cx, cy, want ? "dark" : "restored");
     }
+    fridge_back();
 }
 /* one model row from a loaded state -> the row of night_model_tab with that id (addr NULL = collect again later) */
 static void nm_take(uint16_t id, uint32_t ptr, const uint32_t *addr, const uint32_t *orig, const uint32_t *wrote,
@@ -8668,6 +8719,7 @@ static int port_want(uint32_t room) {
 #define DECOR_MAX  0x1ff0u
 #define DECOR_N    ((int)(sizeof decor / sizeof decor[0]))
 uint8_t *seasonal_model(int which, uint32_t *len);
+void seasonal_piece(int which);
 int seasonal_on(void);
 static const uint8_t decor_model[] = { 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20 };    /* seasonal_model's number per slot */
 #define DECOR_M ((int)sizeof decor_model)
@@ -8747,10 +8799,13 @@ static void obj_place(uint32_t o, const int32_t pos[3], int f, double near, uint
     else { mem_w16(o + 0x08, f == FACE_PX ? neg : one); mem_w16(o + 0x10, f == FACE_PX ? one : neg); }
 }
 static void decor_place(int k, uint32_t cam) { obj_place(DECOR_OBJ(k), decor[k].pos, decor[k].face, decor[k].near, cam); }
+static int decor_phase(int s) {   /* which version of model slot s shows now */
+    return s == DM_FIRE ? (int)(hooks_frame() / 7 % 8) : s >= DM_LIGHT && s < DM_LIGHT + 4 && hooks_frame() / 50 % 2;
+}
 static int decor_want(int k, uint32_t room) {
     static struct { uint8_t *rec; uint32_t len, sum; int state; } md[sizeof decor_model][8];   /* state 0 = not built yet, 1 = built, -1 = failed */
     if (!decor_room(k, room)) return 0;
-    const int s = decor[k].m, ph = s == DM_FIRE ? (int)(hooks_frame() / 7 % 8) : s >= DM_LIGHT && s < DM_LIGHT + 4 && hooks_frame() / 50 % 2;
+    const int s = decor[k].m, ph = decor_phase(s);
     const uint32_t obj = DECOR_OBJ(k), mesh = DECOR_MESH(s);
     if (md[s][ph].state < 0) return 0;
     if (!md[s][ph].state) {
@@ -9011,17 +9066,22 @@ static void gq_poof_draw(int m, uint32_t cam, uint32_t rect, uint32_t room) {
 }
 
 void f_80033818(void);
+static void sky_rooms(void);
+int seasonal_ceiling_want(uint32_t room);                /* seasonal.c: paper chains, snowflakes, the sleigh */
+void seasonal_ceiling_draw(int part, uint32_t cam, uint32_t rect, uint32_t room, double t);
 int rt_hook_80033818(void) {
     static int in, lg = -1, run[ARCH_N] = { -1, -1 }, ok[ARCH_N], draws[ARCH_N];
     if (in) return 0;
+    sky_rooms();                                         /* LTBL: the sky, when only a room in view asks for it */
     const int portrait = port_want(cpu.r[4]);
     uint32_t dec = 0;                                    /* the decorations in this room, one bit each */
     if ((int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on())
         for (int k = 0; k < DECOR_N; k++) if (decor_want(k, cpu.r[4])) dec |= 1u << k;
     const uint32_t snow = (int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on() ? snow_want(cpu.r[4]) : 0;
     const int poof = gq_poof(cpu.r[4]);
+    const int hang = (int32_t)mem_r32(0x800C5678u) == 1 && seasonal_on() ? seasonal_ceiling_want(cpu.r[4]) : 0;
     const uint32_t hers = eb_hers(cpu.r[4]);             /* Egg Hunt: Angelica's basket */
-    if (portrait || dec || snow || poof || hers) {
+    if (portrait || dec || snow || poof || hang || hers) {
         static int pdraws;
         const uint32_t cam = cpu.r[5], rect = cpu.r[6], room = cpu.r[4];
         if (portrait) mem_w8(PORT_OBJ + 0x3b, (uint8_t)room);          /* its room */
@@ -9040,10 +9100,15 @@ int rt_hook_80033818(void) {
             if (!(dec >> k & 1)) continue;
             mem_w8(DECOR_OBJ(k) + 0x3b, (uint8_t)room);
             decor_place(k, cam);
+            hooks_decor_flat(decor[k].m);
+            seasonal_piece(decor_model[decor[k].m] + 8 * decor_phase(decor[k].m));   /* garlands, lights: from the GPU's own copy */
             cpu.r[4] = DECOR_OBJ(k); cpu.r[5] = cam; cpu.r[6] = rect;
             f_80031b84();
+            seasonal_piece(-1);
+            hooks_decor_flat(-1);
         }
         if (snow) snow_room(snow, cam, rect, room);
+        if (hang) seasonal_ceiling_draw(hang, cam, rect, room, (double)snow_ticks / 300.0);
         if (poof) gq_poof_draw(poof, cam, rect, room);
         in = 0;
         if (portrait && port_lg && pdraws < 3) { pdraws++; rt_logf("portrait: drawn with the front room (frame stamp %08x)\n", mem_r32(PORT_OBJ + 0x60)); }
@@ -9090,6 +9155,7 @@ void hooks_sky_rooms_log(void) {     /* RUGRATS_SKYLOG=1: once per level, every 
     }
 }
 int rt_hook_800243c4(void) {
+    if (cpu.r[31] == 0x80088d70u || cpu.r[31] == 0x80088ee8u) sky_drawn = sky_frame;   /* the two sky functions (sky_rooms) */
     static int lg = -1; static uint32_t seen[32]; static int ns;
     if (lg < 0) lg = getenv("RUGRATS_SKYLOG") != NULL;
     if (lg) {
@@ -9124,6 +9190,42 @@ void hooks_garage_sky(void) {
     const int want = env >= 0 ? env : opt.light_fixes;
     const uint32_t f = mem_r32(r + 0xc), nf = want ? (f | 0x10u) : (f & ~0x10u);
     if (nf != f) mem_w32(r + 0xc, nf);
+}
+/* The level loops test the flag of the room the player is in (800E2B48 + 0x3b), not of the rooms on the screen: with
+   Tommy just outside the garage the panes went black while the garage was still in view (user report, 2026-12-24).
+   So before the first room of a game frame is drawn, when the loop has not drawn the sky and a room in view has the
+   flag, it is drawn here. Rooms in view: list at 800E00C0 (12 bytes each, +0 = room; count gp+0x1d2), complete before
+   the first room draw. The sky must go into the backdrop's list (8001d34c(-1), as 8001d440 opens it; 8001d34c(0) = the
+   world's again, still empty here): in the world's list it covers the walls. 800DE3B0 = draw parameters: the six
+   the room walk (80033f80) has just set are put back, not the others (packet memory pointer among them). db 12 only, with the option on (RUGRATS_GARAGESKY as above). */
+void f_80088c80(void), f_80088e0c(void), f_8001d34c(void);
+static void sky_rooms(void) {
+    static int env = -2;
+    static uint32_t seen;
+    if (seen == sky_frame) return;                       /* not the frame's first room */
+    seen = sky_frame;
+    if (env == -2) { const char *e = getenv("RUGRATS_GARAGESKY"); env = e ? atoi(e) != 0 : -1; }
+    if (!(env >= 0 ? env : opt.light_fixes) || (int)mem_r32(0x800C5678u) != 12 || sky_drawn == sky_frame) return;
+    const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu), nv = mem_r16(cpu.r[28] + 0x1d2u);
+    if ((tbl >> 24) != 0x80u || n > 128 || nv > 64) return;
+    int want = 0;
+    for (uint32_t i = 0; i < nv && !want; i++) {
+        const uint32_t room = mem_r8(0x800E00C0u + i * 12u);
+        want = room < n && (mem_r32(tbl + room * 0x70u + 0xc) & 0x10u);
+    }
+    if (!want) return;
+    const uint32_t cam = cpu.r[5], hi = cpu.hi, lo = cpu.lo;
+    static const uint8_t f[6] = { 0x10, 0x14, 0x2c, 0x48, 0x4c, 0x50 };
+    uint32_t save[32], par[6];
+    memcpy(save, cpu.r, sizeof save);
+    for (int i = 0; i < 6; i++) par[i] = mem_r32(0x800DE3B0u + f[i]);
+    cpu.r[4] = 0xffffffffu; f_8001d34c();
+    cpu.r[4] = cam; cpu.r[5] = 0x800C4A00u; f_80088c80();   /* as the level loop calls them */
+    cpu.r[4] = cam; cpu.r[5] = 0x800C4A00u; f_80088e0c();
+    cpu.r[4] = 0; f_8001d34c();
+    for (int i = 0; i < 6; i++) mem_w32(0x800DE3B0u + f[i], par[i]);
+    memcpy(cpu.r, save, sizeof cpu.r);
+    cpu.hi = hi; cpu.lo = lo;
 }
 
 /* ---- Hall wall tile beside the kitchen arch in Let There Be Light (part of opt.light_fixes, 2026-12-23, user) -----

@@ -22,6 +22,12 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
 }
 void hw_note_read(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 void hw_guard(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
+int hw_deco(void) { return 0; }
+int hw_mesh_on(void) { return 0; }
+int hw_mesh_set(int id, const HwMeshVert *v, int n) { (void)id; (void)v; (void)n; return 0; }
+void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int dm, int cx0, int cy0, int cx1, int cy1) {
+    (void)id; (void)m; (void)cover; (void)ncover; (void)dm; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
+}
 void hw_mark(int y0, int y1) { (void)y0; (void)y1; }
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h) { (void)sx; (void)sy; (void)dx; (void)dy; (void)w; (void)h; }
 void hw_flush(void) {}

@@ -647,7 +647,7 @@ logs every list packet with its layer and each frame's room point count.
 
 ## Debug
 
-- `RUGRATS_HIDDEN=1`: no window, no sound device, below-normal priority (Windows), so test runs don't get in the way.
+- `RUGRATS_HIDDEN=1`: no window, no sound device, below-normal priority (Windows; the SDL host: no window, sound or gamepad), so test runs don't get in the way.
 - `RUGRATS_TEST=<frames>,<every>` — unpaced run, writes `shots/fNNNNN.bmp` and VRAM dumps, auto-presses START.
 - `RUGRATS_TRACE=1` — per-30-frame loop address + CD commands in `rugrats.log`. `=2` CD registers, `=3` pad/IRQ,
   `=4` frame rate / game speed / time-step stats every 2 s.
@@ -774,10 +774,9 @@ logs every list packet with its layer and each frame's room point count.
   from. A packet vertex whose word is still the tagged value uses that point's own position (about 90% of corners in
   mini golf). The rest (split midpoints, other writes) use the pixel table. This stops the jitter where two points of
   one model shared a pixel (Angelica's hair and face). `RUGRATS_SUBPXTAG=0` = pixel table only.
-  The RAM tag table (`subpx_at`, 128K slots) probes up to 4 slots per address and never overwrites a live tag of
-  another address while a free or stale slot is there; direct-mapped, ~25k live tags per 300 frames were evicted and a
-  near wall vertex lost its tag in single frames (its splits fell back to 2D midpoints: the wall flickered while
-  standing still). `RUGRATS_TAGPROBE=1` = direct-mapped; `RUGRATS_SUBPXLOG=1` also logs the eviction count.
+  The RAM tag table (`subpx_at`) has one entry per RAM word, in RAM order, so no word can take another word's place
+  (that made a wall flicker while standing still) and the tags of one packet lie next to each other, which matters on
+  CPUs with a small cache such as the Steam Deck's.
   Only the lw / sw instructions in `recomp/tools/tagsites.txt` carry the tag (on every one it cost ~8% frame time;
   listed: ~3%). To refresh the list: build with `RECOMP_TAGALL=1`, play / run saves, and collect the
   `TAGSITE <lw> <sw>` lines from `rugrats.log` (lw 0 = register from mfc2).
@@ -957,7 +956,7 @@ unaffected. `runtime/savestate.c`.
 
 ## Options menu
 
-F1 (or clicking a stick on the controller; both at once on Linux / Android) opens it. Game code is paused while it is open. Keyboard: arrows,
+F1 (or clicking a stick on the controller; both at once on Android) opens it. Game code is paused while it is open. Keyboard: arrows,
 Enter, Esc. Mouse: hover, click (left/right half of the value = down/up), right-click or wheel to change.
 Pad: d-pad/left stick, A, B. All settings are written to `rugrats.ini` on close. To add a setting, add a row to
 `menu_items[]` in `runtime/host_win32.c` (label, value list, ini key, apply function, page).
@@ -1354,6 +1353,10 @@ Fridge light: in that cutscene the fridge's inside (the palettes above plus the 
 back to vanilla on the first frame the doors move, before the power comes back, as if the fridge light came on. The
 doors are tagged object 0x259 (tag list `*(gp+0x2bc)`, count `gp+0x2c4`, objects `*(gp+0x2c0)`), angle `obj+0x24` =
 0xfc00 while closed. Debug: `RUGRATS_NIGHTFRIDGE=0` keeps the inside dark until the power comes back.
+Fridge back (2026-12-24, a user's report: the night sky shows behind the bottles and the milk): the pictures of the middle
+shelf's two tiles are cut out, their background is palette entry 15 = 0000 (the other shelves have a yellow back painted
+in). `fridge_back()` gives entry 15 of 54dd / 71dc the egg shelf's yellow (57df; the night tone while they are dark).
+Only fridge shelves use those palettes. Debug: `RUGRATS_FRIDGEBACK=0/1` overrides the option.
 Lit kitchen (2026-12-24): in that lit kitchen the window's curtains (object 215), the oven's front (221), the microwave
 (212) and the middle of the shelf unit (225) stay dark in the original too: they are the house's models, but the level's
 texture sheet only holds night pictures for them. While the camera room is 44 those places of the sheet (three 32 x 32
@@ -1366,6 +1369,9 @@ draws the sky (80088c80 / 80088e0c from the level loop) when the camera's room h
 Light does not, so its panes showed the black clear colour. With the option on, db 12's room 18 (recognised by its box
 words) gets the flag, and the panes show the level's own night sky. Debug: `RUGRATS_GARAGESKY=0/1` overrides this part;
 `RUGRATS_SKYLOG=1` logs every room's flags once per level and each new caller of the camera-space drawer 800243c4.
+The level loop looks at the room the player is in, so from outside the garage the panes were black again while it was
+still in view. Since 2026-12-24 the port draws the sky itself (`sky_rooms` in hooks.c, db 12) when the loop did not and
+any room in view has the flag.
 
 Dog house (2026-12-03): Let There Be Light places the backyard dog house (prop 1070 = 0x42e at obj+150) at
 52043,-54,25662, 1262 / 1012 units further into the corner than the house level (50781,-54,26674), so the back fence
@@ -1421,6 +1427,10 @@ and 8 of the house, so the game counts them and the memory card remembers them: 
 come back; one brought without taking the bar does when the house loads again. Like the tree they come and go with the
 next load of the house. `RUGRATS_GIFTPOS=k,x,y,z,yaw` places one (k 0 / 1, y = floor), `RUGRATS_GIFTLOG=1` logs, `RUGRATS_GIFTSND=<hex>`
 tries another sound.
+Under the living room's ceiling (`seasonal_ceiling_draw` in seasonal.c, called after each of the room's three parts is drawn): paper chains
+from the corners to each part's middle (not to the corner with the tree), twelve turning paper snowflakes, and Reptar in a sleigh with four
+reindeer and a trail of sparkles, one round in 26 s, with a hop over the arc lamp. Like the wall decorations they are no objects: no collision,
+there at once, also in older quick saves. `RUGRATS_CEILING=0` turns only these off; 1 / 2 / 4 (added up) = only chains / snowflakes / sleigh. On the SDL_GPU renderer (Android, Linux) the chains, snowflakes, door garlands and stair lights are drawn by the graphics chip as whole models; `RUGRATS_GPUDECO=0` = all through the game's polygon code as before, 2 = only the chains and snowflakes by the chip.
 
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
@@ -1524,6 +1534,20 @@ per part in the model draw hook `80010000`) are hidden behind his body (id 4093)
 skips drawing those parts. Debug per character (prefix `DIDI` /
 `STU`): `RUGRATS_<p>=0/1`, `<p>LOG`, `<p>POS=x,y,z[,yaw]`, `<p>ROT=bone:ax,ay,az[:amx,amy,amz[:phase]];...` (replaces
 the pose), `<p>HZ`, `<p>CLIP`, `<p>ID`; `RUGRATS_OBJMOVE=<hex obj>,x,y,z` (header comment in hooks.c).
+
+DiDi and the kitchen table (same option; hub_table.h, `hooks_table_frame`): Tommy can climb the kitchen chairs and, from the
+two nearest the table, the table itself. Once he stands on it DiDi turns round from the sink, walks over, picks him up, sets
+him down on the floor and goes back to the dishes; every time he climbs up again. If he gets down by himself she turns back.
+Climbing: the game's own climb, which only takes ledges of set heights; `rt_hook_80058da4` answers for the chair seat and the
+table top, `hooks_table_probe` gives the drawn eight-sided edge instead of the table's square collision box. The third chair
+is too far from the table to climb across. Her walk is a walk clip in `CINEPAKK.BIN` on the player's disc (translated discs:
+a plain leg and arm swing); reaching, bending and turning are computed. He gets no input while she calls him over and holds
+him. In first person the view turns to her. The sequence is in the save states (`hubtable.kt`).
+Her "Tommy!" (didi_voice.h) comes from the one cutscene line where she says it, at the Dialogue volume. Loud music plays over
+it, but the same music runs under three other cutscene tracks, so the game subtracts it when the line is first needed. This is
+done from the player's disc; no audio is shipped. If the music does not cancel (another disc version) she stays silent.
+Debug: `RUGRATS_DIDITABLE=0/1`, `RUGRATS_KTLOG=1`, `RUGRATS_DVOICE=0`, `RUGRATS_DVDUMP=<file>`; tests:
+`RUGRATS_KTPUT=<vblank>,x,y,z,yaw`, `RUGRATS_KTWALK=x,z;x,z...`, `RUGRATS_KTSPOT=0/1`.
 
 Angelica under the backyard tree (same option; hub_actors.h `pa_angel`, hubrooms.c `tree_box`): Angelica (0x258) is parked
 by the front door in the house too. In house gameplay she sits on the lawn with her back against the big tree, in
