@@ -1334,7 +1334,13 @@ void hw_flush(void) {
         }
     }
     oc_nb = oc_nv = 0;   /* boxes without a room depth pass in this batch get no result (= not hidden) */
-    int pass = -1, dmode = HW_DM_NONE;
+    /* dmode -1: the first run always sets its states. HW_DM_NONE here left a batch that starts with a no-depth run
+       drawing with the room pass's states (with early-Z its depth-only pixel shader: no colour). Studio Tour lost
+       its sky at fps 60 / 120 with the 30 fps step: the present's flush split each frame after its clear, so the
+       next batch began with the sky (2026-12-24). RUGRATS_RUNSTATEFIX=0 = old. */
+    static int rsf = -1;
+    if (rsf < 0) { const char *e = getenv("RUGRATS_RUNSTATEFIX"); rsf = e ? atoi(e) != 0 : 1; }
+    int pass = -1, dmode = rsf ? -1 : HW_DM_NONE;
     /* object sort fix (oz, see ps_to): objects test it, TW stores into it, room pieces and fills clear it */
     const int ozon = ortv && osrv && ps_to && ps_ow && ps_oc && ps_och && bs_max;
     const int ro = ozon && ps_rt && ps_rh && ps_r && ps_om && ps_omh && bs_min && gpu_room_obj();   /* room over object */

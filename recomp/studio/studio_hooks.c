@@ -112,6 +112,7 @@ void hooks_state(StateIO *s) {
     ST(s, level_want); ST(s, level_at); { void rate_state(StateIO *); rate_state(s); }   /* a Level Select request pending in the state (none from before the load) */
     ST(s, step_last_cycles); ST(s, step_init); ST(s, acc_ticks); ST(s, acc_secs);
     void rcam_state(StateIO *s); rcam_state(s);
+    void blink_state(StateIO *s); blink_state(s);
     void timer_state(StateIO *s); timer_state(s);
     void opts_state(StateIO *s); opts_state(s);   /* studio_opts.c */
 }
@@ -471,6 +472,87 @@ int rt_hook_80091fd4(void) { return ks_hook(f_80091fd4, 5); }   /* boat, race db
 /* shooter, stages 38 / 40 / 41 / 53: the crosshair (80094c38: speed +0x16c gains 24 x stick a call, not a tick, the
    step is held to 5..32 a call) swept to the edge in 150 ticks at 30 fps, 110 at 60, 70 at 120 */
 int rt_hook_800936b8(void) { return ks_hook(f_800936b8, 7); }
+/* Body list in PS1 steps (RUGRATS_BODYSTEP=0 = off). 8008d804(ticks) (level loop, after the timer list) moves every
+   body on the list gp+0x808 by 8008d374(body, ticks): the position steps are scaled by the ticks, but the ground /
+   wall tests and the slowing down are once a call. The golf ball is one (body +0x2c = where its position goes, the
+   ball object 80107a64 +0x18; the ball's own 8007d380 off the timer list only checks / steers it): the same shot
+   (meter 94) rolled 5712 units into the cup at 30 fps, 6169 at 60, 24640 past it at 120. Now the list runs in steps
+   of 10 ticks and each body's position is drawn eased between the last two; the true one is put back before the
+   timer list (the ball's checks) and before the next steps, and a body moved by anything else meanwhile starts
+   from there. */
+#define NBS 16
+static struct { uint32_t body, out; int have; uint32_t pass; int32_t prev[3], cur[3], shown[3]; } bs[NBS];
+static int bs_on = -1, bs_acc, bs_stepping;
+static uint32_t bs_frame = ~0u, bs_pass;
+static void bs_rd(uint32_t a, int32_t v[3]) { for (int k = 0; k < 3; k++) v[k] = (int32_t)mem_r32(a + 4u * k); }
+static void bs_wr(uint32_t a, const int32_t v[3]) { for (int k = 0; k < 3; k++) mem_w32(a + 4u * k, (uint32_t)v[k]); }
+static void bs_restore(void) {   /* true positions back (where still ours) */
+    for (int i = 0; i < NBS; i++) if (bs[i].have) {
+        int32_t now[3]; bs_rd(bs[i].out, now);
+        if (memcmp(now, bs[i].shown, sizeof now)) { memcpy(bs[i].prev, now, sizeof now); memcpy(bs[i].cur, now, sizeof now); }
+        else bs_wr(bs[i].out, bs[i].cur);
+        memcpy(bs[i].shown, bs[i].cur, sizeof now);
+    }
+}
+static void bs_ease(void) {
+    const double a = bs_acc / 10.0;
+    for (int i = 0; i < NBS; i++) if (bs[i].have) {
+        int32_t v[3];
+        for (int k = 0; k < 3; k++) v[k] = bs[i].prev[k] + (int32_t)lround((bs[i].cur[k] - bs[i].prev[k]) * a);
+        bs_wr(bs[i].out, v); memcpy(bs[i].shown, v, sizeof v);
+    }
+}
+void f_8008d374(void);
+int rt_hook_8008d374(void) {   /* one body, one step: note where it was and where it went */
+    if (!bs_stepping) return 0;
+    static int inside;
+    if (inside) return 0;
+    const uint32_t body = cpu.r[4], out = mem_r32(body + 0x2c);
+    if (out < 0x80000000u || out >= 0x80200000u) return 0;
+    int i = -1, f = -1;
+    for (int k = 0; k < NBS; k++) { if (bs[k].have && bs[k].body == body) { i = k; break; } if (f < 0 && !bs[k].have) f = k; }
+    if (i >= 0 && bs[i].out != out) bs[i].have = 0;
+    if (i < 0 || !bs[i].have) { if (i < 0) i = f; if (i < 0) return 0; memset(&bs[i], 0, sizeof bs[i]); bs[i].body = body; bs[i].out = out; }
+    int32_t before[3]; bs_rd(out, before);
+    if (!bs[i].have || bs[i].pass != bs_pass) memcpy(bs[i].prev, before, sizeof before);   /* first step of this pass */
+    const uint32_t ra = cpu.r[31], sp = cpu.r[29];
+    inside = 1; f_8008d374(); inside = 0;
+    cpu.r[31] = ra; cpu.r[29] = sp;
+    bs_rd(out, bs[i].cur); memcpy(bs[i].shown, bs[i].cur, sizeof before);
+    bs[i].have = 1; bs[i].pass = bs_pass;
+    return 1;
+}
+void f_8008d804(void);
+int rt_hook_8008d804(void) {
+    if (bs_stepping) return 0;
+    if (bs_on < 0) { const char *e = getenv("RUGRATS_BODYSTEP"); bs_on = !(e && *e == '0'); }
+    const uint32_t t = cpu.r[4];
+    if (!bs_on || !opt.fixed_timestep || t >= 10 || !hooks_gameplay()) {
+        if (bs_frame != ~0u) { bs_restore(); memset(bs, 0, sizeof bs); bs_acc = 0; bs_frame = ~0u; }
+        return 0;
+    }
+    if (bs_frame == game_clock) return 1;
+    bs_frame = game_clock;
+    bs_restore();
+    bs_acc += (int)t;
+    const uint32_t ra = cpu.r[31], sp = cpu.r[29];
+    if (bs_acc >= 10) {
+        bs_pass++;
+        for (int i = 0; i < NBS; i++) if (bs[i].have) memcpy(bs[i].prev, bs[i].cur, sizeof bs[i].cur);
+        while (bs_acc >= 10) {
+            bs_acc -= 10;
+            mem_w32(KS_TICKS, 10);
+            cpu.r[4] = 10; cpu.r[31] = ra; cpu.r[29] = sp;
+            bs_stepping = 1; f_8008d804(); bs_stepping = 0;
+            mem_w32(KS_TICKS, t);
+        }
+        for (int i = 0; i < NBS; i++) if (bs[i].have && bs[i].pass != bs_pass) bs[i].have = 0;   /* off the list */
+    }
+    cpu.r[31] = ra; cpu.r[29] = sp;
+    bs_ease();
+    return 1;
+}
+void hooks_body_restore(void) { if (bs_frame != ~0u) bs_restore(); }   /* before the timer list */
 
 /* the karts' own state while they are drawn eased (for logs comparing paths) */
 static int ks_true(uint32_t o, int32_t *x, int32_t *z) {
@@ -571,6 +653,52 @@ static void chain_log(void) {
    fired. At 30 fps (one fire per frame) it is the same as the game's. RUGRATS_TIMERSTEP=0 = off, RUGRATS_TIMERLOG=1. */
 #define TM_MAX 256
 static uint32_t tm_node[TM_MAX], tm_ticks[TM_MAX], tm_secs[TM_MAX], tm_n;
+/* Text from timer callbacks (2026-12-24, the backstage doors' "Dressing Room / Press Triangle to exit", 800494a4):
+   8002ff2c copies a text entry into this frame's list (count gp+0x168 of 0x45, entries 0x800E2C10 x 16 bytes, string at
+   +0xc; bytes used gp+0x16c of 2048, strings 0x800E2410) and drawing empties the list (80030658). A callback fires on
+   every PS1 frame, but only on every 4th at 120 fps, so its text flashed 30 times a second. What a timer's last call
+   queued is kept here and put in the list again on the frames until it fires next; a removed timer's text goes with it.
+   Not in save states (the text is back within 1/30 s of a load). RUGRATS_TIMERTEXT=0 = off. */
+#define TXT_N 0x168u
+#define TXT_USED 0x16cu
+#define TXT_LIST 0x800E2C10u
+#define TXT_BUF 0x800E2410u
+#define TXT_MAX 0x45u
+#define TXT_BYTES 2048u
+#define TT_MAX 32
+static struct { uint32_t node, obj, w[3], len, seen; char str[256]; } tt[TT_MAX];
+static int tt_n;
+static void tt_drop(uint32_t node) {
+    int k = 0;
+    for (int i = 0; i < tt_n; i++) if (tt[i].node != node) { if (k != i) tt[k] = tt[i]; k++; }
+    tt_n = k;
+}
+static void tt_keep(uint32_t node, uint32_t obj, uint32_t from) {   /* list entries from..count are this call's */
+    const uint32_t n = mem_r32(cpu.r[28] + TXT_N);
+    for (uint32_t i = from; i < n && i < TXT_MAX && tt_n < TT_MAX; i++) {
+        const uint32_t e = TXT_LIST + i * 16, str = mem_r32(e + 12);
+        uint32_t len = 0;
+        while (len < sizeof tt[0].str && (tt[tt_n].str[len] = (char)mem_r8(str + len))) len++;
+        if (len == sizeof tt[0].str) continue;   /* longer than any prompt: not kept */
+        tt[tt_n].node = node; tt[tt_n].obj = obj; tt[tt_n].len = len + 1; tt[tt_n].seen = 1;
+        for (uint32_t a = 0; a < 3; a++) tt[tt_n].w[a] = mem_r32(e + a * 4);
+        tt_n++;
+    }
+}
+static void tt_again(uint32_t node, uint32_t obj) {
+    const uint32_t gp = cpu.r[28];
+    for (int i = 0; i < tt_n; i++) {
+        if (tt[i].node != node || tt[i].obj != obj) continue;
+        tt[i].seen = 1;
+        const uint32_t n = mem_r32(gp + TXT_N), used = mem_r32(gp + TXT_USED);
+        if (n >= TXT_MAX || used + tt[i].len >= TXT_BYTES) return;   /* 8002ff2c's own limits */
+        const uint32_t e = TXT_LIST + n * 16;
+        for (uint32_t c = 0; c < tt[i].len; c++) mem_w8(TXT_BUF + used + c, (uint8_t)tt[i].str[c]);
+        for (uint32_t a = 0; a < 3; a++) mem_w32(e + a * 4, tt[i].w[a]);
+        mem_w32(e + 12, TXT_BUF + used);
+        mem_w32(gp + TXT_N, n + 1); mem_w32(gp + TXT_USED, used + tt[i].len);
+    }
+}
 void f_80066454(void);
 void f_80066420(void);
 static void timer_pass(void) {
@@ -578,6 +706,9 @@ static void timer_pass(void) {
     uint32_t keep_n = 0, keep_node[TM_MAX], keep_t[TM_MAX], keep_s[TM_MAX];
     static int tlog = -1;
     if (tlog < 0) tlog = getenv("RUGRATS_TIMERLOG") != NULL;
+    static int text = -1;
+    if (text < 0) { const char *e = getenv("RUGRATS_TIMERTEXT"); text = e ? atoi(e) != 0 : 1; }
+    for (int i = 0; i < tt_n; i++) tt[i].seen = 0;
     int guard = 0;
     for (uint32_t node = mem_r32(gp + 0x3ec); node && guard < 4096; guard++) {
         const uint32_t next = mem_r32(node);
@@ -588,6 +719,7 @@ static void timer_pass(void) {
             if (tm_node[i] == node) { at += tm_ticks[i]; as += tm_secs[i]; break; }
         if (cd > 0) {
             if (keep_n < TM_MAX) { keep_node[keep_n] = node; keep_t[keep_n] = at; keep_s[keep_n] = as; keep_n++; }
+            if (tt_n) tt_again(node, mem_r32(node + 0x10));
             node = next;
             continue;
         }
@@ -598,9 +730,12 @@ static void timer_pass(void) {
         if (cb) {
             if (tlog) rt_logf("timer f%u node %08x obj %08x cb %08x period %d ticks %u\n", present_count, node, obj, cb, period, at);
             mem_w32(gp + GP_TICKS, at); mem_w32(gp + GP_SECS, as);
+            const uint32_t text_from = mem_r32(gp + TXT_N);
             cpu.r[4] = obj;
             cpu.r[31] = 0x800665c4u;
             rt_dispatch(cb);
+            if (tt_n) tt_drop(node);
+            if (text && (int32_t)cpu.r[2] >= 0) tt_keep(node, obj, text_from);
             mem_w32(gp + GP_TICKS, ticks); mem_w32(gp + GP_SECS, secs);
             if ((int32_t)cpu.r[2] < 0) {
                 cpu.r[4] = node; cpu.r[31] = 0x800665d4u; f_80066454();
@@ -609,15 +744,17 @@ static void timer_pass(void) {
         }
         node = next;
     }
+    for (int i = tt_n - 1; i >= 0; i--) if (i < tt_n && !tt[i].seen) tt_drop(tt[i].node);   /* removed timers */
     tm_n = keep_n;
     memcpy(tm_node, keep_node, keep_n * 4); memcpy(tm_ticks, keep_t, keep_n * 4); memcpy(tm_secs, keep_s, keep_n * 4);
 }
 int rt_hook_80066550(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_TIMERSTEP"); on = e ? atoi(e) != 0 : 1; }
-    if (!on || !opt.fixed_timestep || !hooks_gameplay()) { tm_n = 0; return 0; }
+    if (!on || !opt.fixed_timestep || !hooks_gameplay()) { tm_n = 0; tt_n = 0; return 0; }
     uint32_t save[32];
     memcpy(save, cpu.r, sizeof save);
+    hooks_body_restore();   /* the ball's checks see its true position */
     timer_pass();
     memcpy(cpu.r, save, sizeof save);
     return 1;
@@ -845,6 +982,28 @@ uint32_t rt_load_800532fc(uint32_t v) {
     return on && v < 10 ? 10 : v;
 }
 
+/* Facing ease 8005165c (player 8004f930, 8007c99c, kart 80083aa8; 2026-12-24, adventure areas): the facing +0x24
+   moves toward the wanted heading +0x2c by at most gp+0x3b8 (114) a call, no ticks in it: at 120 fps a turn
+   finished 4x as fast, so walks set off sooner and took other lines (areas 22-32, 46, 59). That limit (loaded at
+   80051698, and again at 800516d8 for left turns in the same call) is now 114 x ticks / 10, the remainder carried
+   per object; 10 ticks (30 fps, the kart's steps) = 114 as before. RUGRATS_FACEFIX=0 = original. */
+static struct { uint32_t obj, carry; } fc[8];
+static uint32_t fc_now;
+uint32_t rt_load_80051698(uint32_t v) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_FACEFIX"); on = e ? atoi(e) != 0 : 1; }
+    const uint32_t t = mem_r32(0x800C71DCu);
+    if (!on || t == 10 || t > 80 || (int32_t)v <= 0) return fc_now = v;
+    const uint32_t o = cpu.r[5];
+    int k = 0; while (k < 8 && fc[k].obj && fc[k].obj != o) k++;
+    if (k == 8) { k = 0; fc[0].obj = 0; }
+    if (!fc[k].obj) { fc[k].obj = o; fc[k].carry = 0; }
+    const uint32_t a = v * t + fc[k].carry;
+    fc[k].carry = a % 10;
+    return fc_now = a / 10;
+}
+uint32_t rt_load_800516d8(uint32_t v) { (void)v; return fc_now; }
+
 /* level loop 80017f40: which level runs (hooks_level; also restored from gp+0x10 after a state load) */
 void f_80017f40(void);
 int rt_hook_80017f40(void) {
@@ -887,7 +1046,7 @@ int rt_hook_80019b3c(void) { file_read(cpu.r[4], "read2"); return 0; }
 int rt_hook_80019e8c(void) { file_read(cpu.r[4], "read3"); return 0; }
 int rt_hook_8001a150(void) { file_read(cpu.r[4], "read4"); return 0; }
 
-void timer_state(StateIO *s) { ST(s, prox_acc); ST(s, tm_node); ST(s, tm_ticks); ST(s, tm_secs); ST(s, tm_n); }
+void timer_state(StateIO *s) { ST(s, prox_acc); ST(s, tm_node); ST(s, tm_ticks); ST(s, tm_secs); ST(s, tm_n); if (st_loading(s)) tt_n = 0; }
 
 /* ---- widescreen culling (Reptar hooks.c 8009fd08 / 80031834; opt.widecull) --------------------------------------
    The GTE squeezes x for 16:9, but two visibility tests project on the CPU and so culled against the 4:3 picture:
@@ -961,70 +1120,239 @@ int rt_hook_80031bf8(void) {
     return 1;
 }
 
-/* ---- right-stick camera (Reptar hooks.c rcam_*, the core of it) -----------------------------------------------------
+/* Eye blink (Reptar 80075698, the same state machine; user 2026-12-24: facial animations run very fast). 80073f94(face,
+   character id) is called once per game frame per character (player 8004f930, other characters, cutscene packets) and
+   counts calls: obj+0x94 0 = open -> 1-in-32 chance -> 1 = shut, 2 calls -> 2 = half, 2 calls -> 0; the eye picture is
+   only uploaded on a change. At 120 fps blinks were 4x shorter and 4x more often. Steps at the PS1's 30 Hz (every 2
+   vblanks, decided once per game frame for all characters); the calls between do nothing. By vblanks, not by the
+   frame's ticks as in Reptar, so a caller that skips frames (cutscene packets) is not slowed down. Mouths need
+   nothing: cutscene packets set them (80073f30), or a timer in game ticks (80072c1c). RUGRATS_EYEBLINK=0 = old,
+   RUGRATS_BLINKLOG=1. */
+static uint32_t blink_next, blink_fc = 0xFFFFFFFFu, blink_vbl;
+static uint8_t blink_step = 1;
+int rt_hook_80073f94(void) {
+    static int on = -1, lg = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_EYEBLINK"); on = e ? atoi(e) != 0 : 1; lg = getenv("RUGRATS_BLINKLOG") != NULL; }
+    int skip = 0;
+    if (on && opt.fixed_timestep) {
+        const uint32_t fc = mem_r32(cpu.r[28] + 0xacu), v = hooks_frame();
+        if (fc != blink_fc || v - blink_vbl >= 2u) {
+            blink_fc = fc; blink_vbl = v;
+            const int32_t late = (int32_t)(v - blink_next);
+            blink_step = late >= 0 || late < -2;                          /* < -2: the clock went back (another state) */
+            if (blink_step) blink_next = late == 0 || late == 1 ? blink_next + 2 : v + 2;
+        }
+        skip = !blink_step;
+    }
+    if (lg) rt_logf("blink v%u id %d %s\n", hooks_frame(), (int16_t)cpu.r[5], skip ? "skip" : "step");
+    return skip;
+}
+void blink_state(StateIO *s) { ST(s, blink_next); ST(s, blink_fc); ST(s, blink_vbl); ST(s, blink_step); }
+
+/* ---- right-stick camera (Reptar hooks.c rcam_*, all of it since 2026-12-24) ------------------------------------------
    The gameplay camera update 8002b3b0(cam 0x800E20F0, player) moves the eye (cam+0x14); 8001f114(cam) copies it to
    its stack with the target and calls LookAt 80022210 (ra 8001f204; 8001f114's frame 0xd8 holds its ra 8002bdb0 at
-   +0xd0), then places the view at cam+0x14. The hook moves the eye around the target in both, and puts the game's own
-   eye back at the next 8002b3b0 (as Reptar's 8002953c hook does), so the game's follow camera never sees ours.
-   Once the stick turns it, the yaw is an ABSOLUTE world direction (a yaw offset would spiral while walking: movement
-   follows the camera, the follow camera swings behind the player, the offset adds again; Reptar 2026-11-06). Pitch is
-   an offset on the game's elevation, clamped to about -10..77 degrees. Distance and height are the game's. No stick =
-   untouched. opt.rcam 2 = eases back behind the player after 1.5 s; R1 (the game's "camera behind") hands back at once.
-   Not handled yet (Reptar has it): in-level cutscene shots. RUGRATS_RCAMLOG=1. */
-static int rcam_active, rcam_r1_prev;
+   +0xd0), then places the view at cam+0x14. The hook places the eye in both, and puts the game's own eye back at the
+   next 8002b3b0, so the game's follow camera never sees ours. Once the stick turns it, the yaw is an ABSOLUTE world
+   direction (why: see Reptar's comment). No stick = untouched. opt.rcam 2 = eases back behind the player after 1.5 s.
+   The first version only pulled the eye in when the line to it met a cell without floor: walking past the backstage
+   barn doors (level 48) with the stick held up dropped the camera from ~4900 to ~1250 units in one step (user,
+   2026-12-24). Now as Reptar: aims at the player, not the swinging pivot; the game's follow distance; the collision
+   grid with heights; a blocked direction turns to the nearest open one at full distance, thin edges are ignored, sliding
+   along room walls before pulling in; eased distance and direction; R1 points our view behind the player.
+   Studio's addresses for Reptar's: player+0x1f4 = its camera (+0x224), camera data *(cam+0xac): +0x28 follow distance
+   (gp+0xbcc), grid 8002d11c (8002b240, same code), rooms gp+0xa24 / +0xa34 (gp+0xc0c / +0xc1c), fixed views = modes
+   4 and 6 (8002b3b0 gives both a zero offset). Not handled yet (Reptar has it): in-level cutscene shots.
+   RUGRATS_RCAMLOG=1, RUGRATS_RCAMEXACT=0. */
+static uint32_t rcam_active, rcam_r1_prev;
 uint32_t rcam_cam;                         /* camera whose eye (+0x14) holds ours this frame, 0 = none */
 int32_t rcam_game[3], rcam_ours[3];        /* (also used by the freecam, studio_opts.c) */
 extern int rcam_in_lookat; int fc_lookat(uint32_t cam); void fc_update(uint32_t cam);
-int rcam_owns_view(void) { return rcam_active; }
+int rcam_owns_view(void) { return rcam_active != 0; }
 static double rcam_az, rcam_pitch, rcam_idle, rcam_w;
-/* Walls: the level is a set of axis-aligned room boxes (table *(gp+0xa24), count *(gp+0xa34), 0x70 bytes each, min
-   x/y/z at +0x10, max at +0x20; the game's own "room holding a point" 8002d3a0 reads the same). The manual eye is pulled
-   in along the line from the target to the last point still inside a room (100-unit steps), so it can't swing behind a
-   corridor wall, nor past the edge of the floor grid (rcam_grid). Pulling in is
-   quick, letting out slow (rcam_pull), so the view doesn't jump. RUGRATS_RCAMWALL=0 = off. */
-static double rcam_pull = -1;   /* current eye distance limit, -1 = none */
-static int in_a_room(const double p[3]) {
-    const uint32_t gp = cpu.r[28], tbl = mem_r32(gp + 0xa24);
-    const int n = (int32_t)mem_r32(gp + 0xa34);
-    if (n <= 0 || n > 4096 || tbl < 0x80000000u || tbl >= 0x80200000u) return -1;
-    for (int i = 0; i < n; i++) {
-        const uint32_t b = tbl + (uint32_t)i * 0x70 + 0x10;
-        int in = 1;
-        for (int k = 0; k < 3 && in; k++) in = p[k] >= (int32_t)mem_r32(b + k * 4) && p[k] <= (int32_t)mem_r32(b + 0x10 + k * 4);
-        if (in) return 1;
-    }
-    return 0;
+static double rcam_have;                   /* 1 once rcam_eye is valid (Reptar rcam_pull) */
+static double rcam_eye[3];                 /* eye actually used (follows the placed eye with ~0.06 s lag) */
+static double rcam_h, rcam_dy;             /* smoothed horizontal distance / height of eye over target */
+static double rcam_rest_h, rcam_rest_dy;   /* the game's distance / height while the player stands still */
+static double rcam_pp[3], rcam_still;      /* player x/z, target y last frame; seconds standing still */
+static double rcam_tprev[3];               /* target last frame (teleport test) */
+static double rcam_r, rcam_dn;             /* smoothed eye distance (0 = take the placed one); placed distance (debug) */
+static float rcam_sx, rcam_sy;             /* stick this frame */
+static double rcam_dt;
+static uint32_t rcam_recenter, rcam_miss;  /* R1: 2 = pressed, 1 = snap frame; ticks
+                                              without the gameplay camera's LookAt */
+static double wrap_pi(double a) { while (a > 3.141592653589793) a -= 6.283185307179586; while (a < -3.141592653589793) a += 6.283185307179586; return a; }
+static int rcam_fixed(uint32_t cam) { const int m = (int16_t)mem_r16(cam + 0x4a); return m == 4 || m == 6; }
+static void rcam_off(void) { rcam_active = 0; rcam_pitch = 0; rcam_have = 0; rcam_recenter = 0; }
+/* once per game frame from 8002b3b0: stick, R1, times */
+static void rcam_update(uint32_t cam) {
+    rcam_sx = rcam_sy = 0;
+    rcam_dt = 0;
+    if (!opt.rcam || rcam_fixed(cam)) { rcam_off(); return; }
+    uint32_t ticks = mem_r32(cpu.r[28] + GP_TICKS);
+    if (ticks > 40) ticks = 40;
+    rcam_dt = ticks / 300.0;
+    host_rstick(&rcam_sx, &rcam_sy);
+    if (opt.rcam_invert) rcam_sy = -rcam_sy;
+    const uint32_t r1 = !(host_pad_buttons(0) & 0x0800);
+    if (r1 && !rcam_r1_prev && (rcam_active || rcam_pitch != 0)) { rcam_recenter = 2; }
+    rcam_r1_prev = r1;
+    if (rcam_sx != 0 || rcam_sy != 0) { rcam_idle = 0; rcam_recenter = 0; }
+    else rcam_idle += rcam_dt;
+    if (rcam_miss < 1000000) rcam_miss += ticks;
+    if (rcam_miss > 300) { rcam_off(); rcam_rest_h = 0; }   /* camera call gone for 1 s: back to the game */
 }
-/* The level's floor grid: 8002cf04(pos*, &tile, mode 0) looks up the floor tile under pos (bounds box at *(gp+0xa10),
-   1024-unit columns at *(gp+0xa2c), diagonal half tiles); returns 0 = floor here, 1 = none (a wall, or outside the
-   walkable area), 2 = outside the grid. No heights. Run on scratch below the guest stack, all registers restored. */
-void f_8002cf04(void);
+/* Collision grid 8002d11c(pos*, &ceiling, &floor, &cell) = Reptar's 8002b240: 0 = pos in open space, 1 = inside solid,
+   2 = outside the grid. Run on scratch below the guest stack, all registers restored. The rest of the wall handling is
+   Reptar's text (reasons and history there). */
+void f_8002d11c(void);
+static int32_t rcam_grid_ceil, rcam_grid_floor;   /* spans of the last rcam_grid call */
 static int rcam_grid(const double p[3]) {
-    uint32_t save[32];
-    const uint32_t hi = cpu.hi, lo = cpu.lo;
+    uint32_t save[32], hi = cpu.hi, lo = cpu.lo;
     memcpy(save, cpu.r, sizeof save);
-    const uint32_t b = (save[29] - 0x100u) & ~7u;
+    uint32_t b = (save[29] - 0x100u) & ~7u;
     for (int a = 0; a < 3; a++) mem_w32(b + 0x10 + a * 4, (uint32_t)(int32_t)lround(p[a]));
     cpu.r[29] = b;
-    cpu.r[4] = b + 0x10; cpu.r[5] = b + 0x20; cpu.r[6] = 0;
-    f_8002cf04();
-    const int res = (int32_t)cpu.r[2];
+    cpu.r[4] = b + 0x10; cpu.r[5] = b + 0x20; cpu.r[6] = b + 0x24; cpu.r[7] = b + 0x28;
+    cpu.r[31] = save[31];
+    f_8002d11c();
+    int res = (int32_t)cpu.r[2];
+    rcam_grid_ceil = (int32_t)mem_r32(b + 0x20); rcam_grid_floor = (int32_t)mem_r32(b + 0x24);
     memcpy(cpu.r, save, sizeof save);
     cpu.hi = hi; cpu.lo = lo;
     return res;
 }
-static double rcam_reach(const double t[3], const double d[3], double r) {   /* open distance along unit d from t */
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("RUGRATS_RCAMWALL"); on = e ? atoi(e) != 0 : 1; }
-    if (!on || in_a_room(t) != 1 || rcam_grid(t) != 0) return r;   /* target not on known floor: leave the eye alone */
-    const int n = (int)(r / 100) + 1;
-    for (int i = 1; i <= n; i++) {
-        const double s = r * i / n, p[3] = { t[0] + d[0] * s, t[1] + d[1] * s, t[2] + d[2] * s };
-        if (!in_a_room(p) || rcam_grid(p) == 1) return r * (i - 1) / n;
+
+/* Level rooms are axis-aligned boxes: table *(gp+0xc0c), count *(gp+0xc1c), 0x70 bytes each, min x/y/z at +0x10,
+   max at +0x20. After 8001f114 the game asks 8002d3a0(eye, cam+0x80 room) which room holds the eye (that room, its
+   portal neighbours, then all rooms; -1 = none) and, when none, CLAMPS the eye into the box of room cam+0x80. A
+   manual eye behind a wall therefore got pinned to a corner of the last room until the player walked far enough
+   for the orbit point to land in a room again. rcam_room() is the same test (hint first, then all rooms). */
+static int rcam_room(const double p[3], int hint) {
+    uint32_t gp = cpu.r[28], tbl = mem_r32(gp + 0xa24);
+    int n = (int32_t)mem_r32(gp + 0xa34);
+    if (n <= 0 || n > 4096) return -1;
+    for (int k = -1; k < n; k++) {
+        int i = k < 0 ? hint : k;
+        if (i < 0 || i >= n) continue;
+        uint32_t b = tbl + (uint32_t)i * 0x70 + 0x10;
+        int in = 1;
+        for (int a = 0; a < 3 && in; a++) {
+            double lo = (int32_t)mem_r32(b + a * 4), hi = (int32_t)mem_r32(b + 0x10 + a * 4);
+            in = p[a] >= lo && p[a] <= hi;
+        }
+        if (in) return i;
     }
-    return r;
+    return -1;
 }
-static double wrap_pi(double a) { while (a > 3.141592653589793) a -= 6.283185307179586; while (a < -3.141592653589793) a += 6.283185307179586; return a; }
+/* Is the eye at azimuth az (elevation el, distance r) clear of solid ground by the collision grid? Tests the line
+   from the target to 300 units past the eye, and points 300 units left and right of the eye (the 16:9 view is wide;
+   an eye right next to a tunnel wall still shows the outside past the wall's edge). */
+static int rcam_az_open(const double t[3], double az, double el, double r) {
+    double ch = cos(el), sh = sin(el), dx = ch * cos(az), dy = -sh, dz = ch * sin(az);
+    double len = r + 300;
+    int n = (int)(len / 150) + 1;
+    for (int i = 1; i <= n; i++) {
+        double s = len * i / n, p[3] = { t[0] + dx * s, t[1] + dy * s, t[2] + dz * s };
+        if (rcam_grid(p) == 1) return 0;
+    }
+    double lx = -sin(az), lz = cos(az);
+    for (int k = -1; k <= 1; k += 2) {
+        double p[3] = { t[0] + dx * r + lx * 300 * k, t[1] + dy * r, t[2] + dz * r + lz * 300 * k };
+        if (rcam_grid(p) == 1) return 0;
+    }
+    return 1;
+}
+/* how far (0..1) along t->e the line stays in open space: inside the room boxes (if the target is in one) and not
+   inside solid ground by the collision grid (rcam_grid == 1; outside the grid counts as open). 1 = all the way.
+   *last = the room of the last open point (-1 if the target is in no room); *solid = the line was stopped by the grid */
+static int rcam_open(const double p[3], int room, int *r2) {
+    *r2 = room < 0 ? -1 : rcam_room(p, room);
+    if (room >= 0 && *r2 < 0) return 0;
+    return rcam_grid(p) != 1;
+}
+static double rcam_reach(const double t[3], const double e[3], int hint, int *last, int *solid) {
+    int room = rcam_room(t, hint), r2;
+    *last = room;
+    *solid = 0;
+    if (rcam_grid(t) == 1) return 1;  /* target itself in solid (shouldn't happen): leave the eye alone */
+    /* fixed 100-unit steps: with 24 steps over ~5000 units a thin pillar was hit on some frames and missed on
+       others, so the eye jumped in and out for single frames */
+    double len = sqrt((e[0] - t[0]) * (e[0] - t[0]) + (e[1] - t[1]) * (e[1] - t[1]) + (e[2] - t[2]) * (e[2] - t[2]));
+    int N = (int)(len / 100) + 1;
+    if (N < 24) N = 24;
+    if (N > 200) N = 200;
+    double ok = 0, bad = -1;
+    for (int i = 1; i <= N; i++) {
+        double s = (double)i / N, p[3];
+        for (int a = 0; a < 3; a++) p[a] = t[a] + (e[a] - t[a]) * s;
+        if (!rcam_open(p, room, &r2)) {
+            int grid = room < 0 || r2 >= 0;
+            if (grid) { /* thin solid (shelf edge, box corner; <= ~250 units along the line) with open space past it:
+                           ignore it like the game's camera does. Grazing such edges pulled the eye in and out
+                           while walking (toy store, 2026-11-07). Thick tunnel walls still stop the line. */
+                int j = i + 1, maxrun = (int)(250.0 / (len / N)), r3 = -1, past = 0;
+                for (; j <= N && j - i <= maxrun; j++) {
+                    double q[3];
+                    for (int a = 0; a < 3; a++) q[a] = t[a] + (e[a] - t[a]) * ((double)j / N);
+                    if (rcam_open(q, room, &r3)) { past = 1; break; }
+                }
+                if (past) { i = j; room = r3; ok = (double)j / N; continue; }
+            }
+            bad = s; *solid = grid; break;
+        }
+        room = r2;
+        ok = s;
+    }
+    *last = room;
+    if (bad < 0) return 1;
+    for (int it = 0; it < 6; it++) { /* refine the edge */
+        double s = (ok + bad) / 2, p[3];
+        for (int a = 0; a < 3; a++) p[a] = t[a] + (e[a] - t[a]) * s;
+        if (!rcam_open(p, room, &r2)) bad = s;
+        else { ok = s; room = r2; }
+    }
+    *last = room;
+    return ok;
+}
+/* Where to put the eye: the wanted spot if the line from the target stays open; else slide it along the walls
+   (clamp into the box of the room the line was in, like the game's own clamp but with the right room and a margin);
+   if that is blocked too, pull it in along the line (never closer than ~700 units when that spot is open; solid
+   ground from the grid keeps 250 units of margin, room walls 120). */
+static void rcam_place(const double t[3], const double want[3], int hint, double out[3]) {
+    int last, solid, l2, s2;
+    double f = rcam_reach(t, want, hint, &last, &solid);
+    for (int a = 0; a < 3; a++) out[a] = want[a];
+    if (f >= 1) return;
+    if (last >= 0 && !solid) {
+        uint32_t b = mem_r32(cpu.r[28] + 0xa24) + (uint32_t)last * 0x70 + 0x10;
+        double c[3];
+        const double m = 120;
+        for (int a = 0; a < 3; a++) {
+            double lo = (int32_t)mem_r32(b + a * 4) + m, hi = (int32_t)mem_r32(b + 0x10 + a * 4) - m;
+            if (lo > hi) lo = hi = (lo + hi) / 2;
+            c[a] = want[a] < lo ? lo : want[a] > hi ? hi : want[a];
+        }
+        double dx = c[0] - t[0], dz = c[2] - t[2];
+        if (rcam_reach(t, c, hint, &l2, &s2) >= 1 && dx * dx + dz * dz > 900.0 * 900.0) {
+            for (int a = 0; a < 3; a++) out[a] = c[a];
+            return;
+        }
+    }
+    double len = sqrt((want[0] - t[0]) * (want[0] - t[0]) + (want[1] - t[1]) * (want[1] - t[1]) +
+                      (want[2] - t[2]) * (want[2] - t[2]));
+    double g = f - (solid ? 250.0 : 120.0) / len, gmin = 700.0 / len;
+    if (g < gmin) {
+        double pm[3];
+        for (int a = 0; a < 3; a++) pm[a] = t[a] + (want[a] - t[a]) * gmin;
+        if (gmin <= 1 && rcam_reach(t, pm, hint, &l2, &s2) >= 1) g = gmin;
+        else if (g < 150.0 / len) g = 150.0 / len;
+    }
+    if (g > 1) g = 1;
+    for (int a = 0; a < 3; a++) out[a] = t[a] + (want[a] - t[a]) * g;
+}
+
+void f_80022210(void);
 int fp_lookat(uint32_t cam);     /* studio_opts.c */
 void fp_update(uint32_t cam);
 int rt_hook_80022210(void) {
@@ -1039,41 +1367,59 @@ int rt_hook_80022210(void) {
             rt_logf("%s\n", b);
         }
     }
-    if (cpu.r[31] == 0x8001f204u && mem_r32(cpu.r[29] + 0xd0) == 0x8002bdb0u && (fc_lookat(cpu.r[18]) || fp_lookat(cpu.r[18]))) {
-        rcam_active = 0; rcam_pitch = 0; rcam_pull = -1;   /* the freecam / first person drew this view */
-        return 1;
-    }
-    if (!opt.rcam || cpu.r[31] != 0x8001f204u || mem_r32(cpu.r[29] + 0xd0) != 0x8002bdb0u || !hooks_gameplay()) {
-        rcam_active = 0; rcam_pitch = 0;
-        return 0;
-    }
-    const uint32_t pe = cpu.r[4], pt = cpu.r[5];
+    if (cpu.r[31] != 0x8001f204u || mem_r32(cpu.r[29] + 0xd0) != 0x8002bdb0u) return 0;   /* gameplay camera only */
+    const uint32_t cam = cpu.r[18], pe = cpu.r[4], pt = cpu.r[5];
+    if (fc_lookat(cam) || fp_lookat(cam)) { rcam_off(); return 1; }   /* the freecam / first person drew this view */
+    if (!opt.rcam || !hooks_gameplay() || rcam_fixed(cam)) { rcam_off(); return 0; }
+    rcam_miss = 0;
     double e[3], t[3];
-    for (int i = 0; i < 3; i++) { e[i] = (int32_t)mem_r32(pe + i * 4); t[i] = (int32_t)mem_r32(pt + i * 4); }
-    const double dx = e[0] - t[0], dy = e[1] - t[1], dz = e[2] - t[2], h = sqrt(dx * dx + dz * dz);
-    if (h < 1) return 0;
-    uint32_t ticks = mem_r32(cpu.r[28] + GP_TICKS);
-    if (ticks > 40) ticks = 40;
-    const double dt = ticks / 300.0, game_az = atan2(dz, dx);
-    float sx = 0, sy = 0;
-    host_rstick(&sx, &sy);
-    if (opt.rcam_invert) sy = -sy;
-    {   /* R1: the game's own "camera behind the player" takes over again */
-        const int r1 = !(host_pad_buttons(0) & 0x0800);
-        if (r1 && !rcam_r1_prev) { rcam_active = 0; rcam_pitch = 0; }
-        rcam_r1_prev = r1;
+    for (int i = 0; i < 3; i++) {
+        e[i] = (int32_t)mem_r32(pe + i * 4);
+        t[i] = (int32_t)mem_r32(pt + i * 4);
     }
-    if (sx != 0 || sy != 0) rcam_idle = 0; else rcam_idle += dt;
-    if (sx != 0) {
-        if (!rcam_active) { rcam_active = 1; rcam_az = game_az; }
-        rcam_az = wrap_pi(rcam_az - sx * 3.0 * dt);   /* stick right = view turns right */
+    double dx = e[0] - t[0], dy = e[1] - t[1], dz = e[2] - t[2];
+    double h = sqrt(dx * dx + dz * dz);
+    if (h < 1) return 0;
+    double game_az = atan2(dz, dx);
+    const double yaw_speed = 3.0, pitch_speed = 1.6; /* radians per second at full tilt */
+    {   /* The game's eye only shows its real follow distance once the player has stood still for a moment:
+           while walking it lags behind or (in some rooms) barely moves, so its distance grew to ~6000 instead of
+           ~4000 when the player walked away from it with the camera turned (toy store, 2026-11-07). Learn the
+           distance / height only after 1 s standing still (tracked also while the game is in charge, so turning
+           the stick mid-walk starts from the resting distance). */
+        double px = (int32_t)mem_r32(cam_player + 0x18), pz = (int32_t)mem_r32(cam_player + 0x20);
+        double mx = px - rcam_pp[0], mz = pz - rcam_pp[1], my = t[1] - rcam_pp[2];
+        rcam_pp[0] = px; rcam_pp[1] = pz; rcam_pp[2] = t[1];
+        if (mx * mx + mz * mz > 4.0 * 4.0 || fabs(my) > 4.0 || rcam_dt <= 0) rcam_still = 0;
+        else if (rcam_still < 100) rcam_still += rcam_dt;
+        if (rcam_rest_h <= 0) { rcam_rest_h = h; rcam_rest_dy = dy; }
+        else if (rcam_still >= 1.0) {
+            double k = 1 - exp(-rcam_dt / 0.5);
+            rcam_rest_h += (h - rcam_rest_h) * k;
+            rcam_rest_dy += (dy - rcam_rest_dy) * k;
+        }
+    }
+    double az_before = rcam_az;   /* azimuth before this frame's stick turn (open last frame) */
+    int was_active = rcam_active != 0;
+    if (rcam_sx != 0) {
+        if (!rcam_active) { rcam_active = 1; rcam_az = game_az; rcam_h = h; rcam_dy = rcam_rest_dy; rcam_w = 1; }
+        rcam_az = wrap_pi(rcam_az - rcam_sx * yaw_speed * rcam_dt); /* stick right = view turns right */
         rcam_w = 1;
     }
-    rcam_pitch += sy * 1.6 * dt;
-    if (opt.rcam == 2 && rcam_idle > 1.5) {   /* untouched: ease back to the game's camera */
-        const double k = exp(-dt * 3.0);
+    rcam_pitch += rcam_sy * pitch_speed * rcam_dt;
+    if (rcam_active && rcam_h <= 0) { rcam_h = h; rcam_dy = rcam_rest_dy; }   /* a state from before the full port */
+    if (rcam_active) { /* ease toward the game's own follow distance (camera data +0x28: 4096, Reptar gp+0xbcc) and the
+                          resting height (time constant ~1 s), moving or not */
+        double k = 1 - exp(-rcam_dt / 1.0);
+        int32_t ideal = (int32_t)mem_r32(mem_r32(cam + 0xac) + 0x28);
+        double def_h = ideal >= 1000 && ideal <= 20000 ? ideal : rcam_rest_h;
+        rcam_h += (def_h - rcam_h) * k;
+        rcam_dy += (rcam_rest_dy - rcam_dy) * k;
+    }
+    if (opt.rcam == 2 && rcam_idle > 1.5) { /* 1.5 s untouched: ease back to the game's camera */
+        double k = exp(-rcam_dt * 3.0);
         if (rcam_active) {
-            const double d = wrap_pi(game_az - rcam_az);
+            double d = wrap_pi(game_az - rcam_az);
             rcam_az = wrap_pi(rcam_az + d * (1 - k));
             rcam_w *= k;
             if (fabs(d) < 0.01 && rcam_w < 0.01) rcam_active = 0;
@@ -1081,33 +1427,168 @@ int rt_hook_80022210(void) {
         rcam_pitch *= k;
         if (fabs(rcam_pitch) < 0.005) rcam_pitch = 0;
     }
-    if (!rcam_active && rcam_pitch == 0) { rcam_pull = -1; return 0; }
-    const double az = rcam_active ? rcam_az : game_az, r = sqrt(h * h + dy * dy), el = atan2(-dy, h);
-    double want = el - rcam_pitch;   /* rcam_pitch > 0 = look up = eye lower */
-    if (want > 1.35) { rcam_pitch += want - 1.35; want = 1.35; }
-    if (want < -0.17) { rcam_pitch -= -0.17 - want; want = -0.17; }
-    const double dir[3] = { cos(want) * cos(az), -sin(want), cos(want) * sin(az) };
-    double lim = rcam_reach(t, dir, r) - 250;   /* keep the eye a little off the wall */
-    if (lim < 600) lim = 600;
-    if (lim > r) lim = r;
-    if (rcam_pull < 0 || lim < rcam_pull) rcam_pull = lim;                        /* pull in at once */
-    else rcam_pull += (lim - rcam_pull) * (1 - exp(-dt / 0.4));                  /* let out over ~0.4 s */
-    const double rr = rcam_pull < r ? rcam_pull : r;
-    const double ne[3] = { t[0] + dir[0] * rr, t[1] + dir[1] * rr, t[2] + dir[2] * rr };
-    const uint32_t cam = cpu.r[18];   /* 8001f114's camera: its eye at +0x14 also places the view after LookAt */
+    if (rcam_recenter == 1) rcam_recenter = 0; /* last frame's snap is placed */
+    if (rcam_recenter == 2) { /* R1: behind the player in one frame. Reptar waits for its game's own snap and takes that
+                                 direction; this game's follow camera does not snap, it swings round over seconds, so the
+                                 direction comes from the player's facing (+0x24) */
+        if (rcam_active) rcam_az = wrap_pi(-1.5707963267948966 - (int16_t)mem_r16(cam_player + 0x24) * (6.283185307179586 / 4096.0));
+        rcam_pitch = 0;                       /* the game's height too */
+        rcam_have = 0;                        /* place the eye at once (no 0.06 s follow / distance easing) */
+        rcam_recenter = 1;                    /* this frame: no wall search (rcam_place still keeps the eye inside) */
+    }
+    {   /* debug: RUGRATS_RCAMLOG=1 logs the camera inputs every game frame */
+        static int lg = -1;
+        if (lg < 0) lg = getenv("RUGRATS_RCAMLOG") != NULL;
+        if (lg)
+            rt_logf("rcam f%u act %u w %.2f az %.1f game_az %.1f pitch %.2f | game eye %.0f %.0f %.0f tgt %.0f %.0f %.0f "
+                    "h %.0f dy %.0f sm %.0f %.0f | player %d %d %d | mode %d flags %08x room %d\n", present_count, rcam_active, rcam_w,
+                    rcam_az * 57.2958, game_az * 57.2958, rcam_pitch, e[0], e[1], e[2], t[0], t[1], t[2], h, dy, rcam_h,
+                    rcam_dy, (int32_t)mem_r32(cam_player + 0x18), (int32_t)mem_r32(cam_player + 0x1c),
+                    (int32_t)mem_r32(cam_player + 0x20), (int16_t)mem_r16(cam + 0x4a), mem_r32(mem_r32(cam + 0xac) + 0x30), (int32_t)mem_r32(cam + 0x80));
+    }
+    if (!rcam_active && rcam_pitch == 0) { rcam_have = 0; return 0; }
+    double az = game_az, w = 0;
+    if (rcam_active) {
+        az = rcam_az;
+        w = rcam_w;
+        if (mem_r32(cam_player + 0x1f4) == cam) { /* aim at the player, not the swinging pivot */
+            double px = (int32_t)mem_r32(cam_player + 0x18), pz = (int32_t)mem_r32(cam_player + 0x20);
+            t[0] += (px - t[0]) * w;
+            t[2] += (pz - t[2]) * w;
+        }
+        h += (rcam_h - h) * w;
+        dy += (rcam_dy - dy) * w;
+    }
+    double r = sqrt(h * h + dy * dy);
+    double el = atan2(-dy, h);                  /* y is down: eye above the target = positive elevation */
+    const double el_min = -0.17, el_max = 1.35; /* about -10 .. 77 degrees */
+    double want = el - rcam_pitch;              /* rcam_pitch > 0 = look up = eye lower */
+    if (want > el_max) { rcam_pitch += want - el_max; want = el_max; }
+    if (want < el_min) { rcam_pitch -= el_min - want; want = el_min; }
+    if (!rcam_az_open(t, az, want, r) && fabs(el - want) > 0.01) { /* tilted into a ceiling / floor: tilt back first */
+        double w2 = el;
+        for (int k = 1; k <= 20; k++) {
+            double c = want + (el - want) * k / 20;
+            if (rcam_az_open(t, az, c, r)) { w2 = c; break; }
+        }
+        if (rcam_az_open(t, az, w2, r)) { rcam_pitch = el - w2; want = w2; }
+    }
+    double nh = r * cos(want);
+    /* R1 snap frame: the game's own direction is valid, the edge search would stop it short (a hub pillar edge 65
+       degrees short, 2026-11-22); rcam_place still keeps the eye out of walls */
+    if (!rcam_recenter && !rcam_az_open(t, az, want, r)) { /* turned into solid ground (tunnels): nearest open direction, else the game's */
+        double sg = wrap_pi(game_az - az) >= 0 ? 1 : -1, found = game_az;
+        /* the stick just turned it from an open azimuth: stop at the edge between the two. The 6-degree search below
+           snapped the view back one whole step every few frames while the stick was held against a pillar (whole
+           picture shaking, toy store blocks, 2026-11-08). */
+        double d0 = wrap_pi(az - az_before);
+        int edge = rcam_active && was_active && fabs(d0) > 1e-6 && fabs(d0) < 0.5 && rcam_az_open(t, az_before, want, r);
+        if (edge) {
+            double lo = 0, hi = 1;   /* lo: open fraction of the turn, hi: blocked */
+            for (int it = 0; it < 10; it++) {
+                double m = (lo + hi) / 2;
+                if (rcam_az_open(t, wrap_pi(az_before + d0 * m), want, r)) lo = m; else hi = m;
+            }
+            found = wrap_pi(az_before + d0 * lo);
+        }
+        else for (int k = 1; k <= 30; k++) {
+            double d = k * (6.0 / 57.2958);
+            if (rcam_az_open(t, az + sg * d, want, r)) { found = wrap_pi(az + sg * d); break; }
+            if (rcam_az_open(t, az - sg * d, want, r)) { found = wrap_pi(az - sg * d); break; }
+        }
+        az = found;
+        if (rcam_active) rcam_az = found; /* the stick can't wind past the wall */
+    }
+    double want_e[3] = { t[0] + nh * cos(az), t[1] - r * sin(want), t[2] + nh * sin(az) };
+    /* keep the eye inside the level's rooms (slide along walls); moves toward the result quickly but not in one jump
+       when the wall handling switches between sliding and pulling in */
+    double pe2[3];
+    rcam_place(t, want_e, (int32_t)mem_r32(cam + 0x80), pe2);
+    double dd = 0, off[3]; /* teleport = the target jumped (a wall pull-in used to count too and popped for one frame) */
+    for (int a = 0; a < 3; a++) dd += (t[a] - rcam_tprev[a]) * (t[a] - rcam_tprev[a]);
+    for (int a = 0; a < 3; a++) { off[a] = rcam_eye[a] - rcam_tprev[a]; rcam_tprev[a] = t[a]; }
+    if (rcam_have <= 0 || dd > 2000.0 * 2000.0) { /* first frame / teleport */
+        for (int a = 0; a < 3; a++) rcam_eye[a] = pe2[a];
+        rcam_r = 0;
+    }
+    else {
+        /* distance from the target: in fast (walls), back out slowly. An edge the line clips on and off (climbing
+           onto a box) made the distance pump between ~1500 and ~4000 every few frames. Direction is not slowed. */
+        double dn = sqrt((pe2[0] - t[0]) * (pe2[0] - t[0]) + (pe2[1] - t[1]) * (pe2[1] - t[1]) +
+                         (pe2[2] - t[2]) * (pe2[2] - t[2]));
+        if (rcam_r <= 0) rcam_r = dn;
+        rcam_r += (dn - rcam_r) * (1 - exp(-rcam_dt / (dn > rcam_r ? 0.5 : 0.04)));
+        rcam_dn = dn;
+        if (dn > 1) for (int a = 0; a < 3; a++) pe2[a] = t[a] + (pe2[a] - t[a]) * (rcam_r / dn);
+        /* the lag is on the offset from the target, not on the world position: a world-space lag let the
+           eye trail the (fast) player, so walking toward / away from it changed the distance by ~400 */
+        double k = 1 - exp(-rcam_dt / 0.06);
+        double no[3], lo = 0, ln = 0, lw = 0;
+        for (int a = 0; a < 3; a++) {
+            no[a] = off[a] + (pe2[a] - t[a] - off[a]) * k;
+            lo += off[a] * off[a]; ln += no[a] * no[a]; lw += (pe2[a] - t[a]) * (pe2[a] - t[a]);
+        }
+        /* keep the length on a big swing (the wall search flips the azimuth): easing straight across the arc cut
+           the corner and dipped the distance by ~400 for a few frames */
+        double L = sqrt(lo) + (sqrt(lw) - sqrt(lo)) * k;
+        if (ln > 1) for (int a = 0; a < 3; a++) no[a] *= L / sqrt(ln);
+        for (int a = 0; a < 3; a++) rcam_eye[a] = t[a] + no[a];
+    }
+    rcam_have = 1;
+    static int lgd = -1; /* debug: RUGRATS_RCAMLOG also logs the placed eye */
+    if (lgd < 0) lgd = getenv("RUGRATS_RCAMLOG") != NULL;
+    if (lgd) {
+        double ex = rcam_eye[0] - t[0], ey = rcam_eye[1] - t[1], ez = rcam_eye[2] - t[2];
+        int l3, s3;
+        double f3 = rcam_reach(t, want_e, (int32_t)mem_r32(cam + 0x80), &l3, &s3);
+        rt_logf("rcamd f%u dist %.0f h %.0f dy %.0f want %.0f %.0f %.0f placed %.0f %.0f %.0f | t %.0f %.0f %.0f reach %.3f last %d solid %d gridt %d hint %d rest %.0f %.0f still %.2f\n", present_count,
+                sqrt(ex * ex + ey * ey + ez * ez), sqrt(ex * ex + ez * ez), ey, want_e[0] - t[0], want_e[1] - t[1],
+                want_e[2] - t[2], pe2[0] - t[0], pe2[1] - t[1], pe2[2] - t[2], t[0], t[1], t[2], f3, l3, s3,
+                rcam_grid(t), (int32_t)mem_r32(cam + 0x80), rcam_rest_h, rcam_rest_dy, rcam_still);
+        rt_logf("rcame eye %.2f %.2f %.2f r %.2f dn %.2f dt %.5f\n", rcam_eye[0], rcam_eye[1], rcam_eye[2], rcam_r, rcam_dn, rcam_dt);
+    }
+    int32_t ne[3] = { (int32_t)lround(rcam_eye[0]), (int32_t)lround(rcam_eye[1]), (int32_t)lround(rcam_eye[2]) };
     for (int i = 0; i < 3; i++) {
-        const int32_t v = (int32_t)lround(ne[i]);
-        mem_w32(pe + i * 4, (uint32_t)v);
         rcam_game[i] = (int32_t)mem_r32(cam + 0x14 + i * 4);
-        mem_w32(cam + 0x14 + i * 4, (uint32_t)v);
-        rcam_ours[i] = v;
+        mem_w32(pe + i * 4, (uint32_t)ne[i]);
+        mem_w32(pt + i * 4, (uint32_t)(int32_t)lround(t[i]));
+        mem_w32(cam + 0x14 + i * 4, (uint32_t)ne[i]);
+        rcam_ours[i] = ne[i];
     }
     rcam_cam = cam;
-    static int lg = -1;
-    if (lg < 0) lg = getenv("RUGRATS_RCAMLOG") != NULL;
-    if (lg) rt_logf("rcam f%u lim %.0f r %.0f az %.1f game_az %.1f pitch %.2f eye %.0f %.0f %.0f -> %.0f %.0f %.0f\n", present_count,
-                    lim, r, az * 57.2958, game_az * 57.2958, rcam_pitch, e[0], e[1], e[2], ne[0], ne[1], ne[2]);
-    return 0;
+    /* The original LookAt now aims from the moved eye at the (moved) target. It builds the rotation from the whole-unit
+       difference target - eye, so while walking (eye ~4300 away, its distance easing by ~0.1 unit a frame) the x and z
+       of that difference stepped by one unit on different frames and the view direction zigzagged by ~0.01 degrees
+       frame to frame: the whole picture shifted a pixel back and forth and thin edge-on faces (door frame inner face,
+       db 5 doorway, 2026-11-12) flickered; also while the eye settled after a load or a stop. The game's own camera
+       does not do this. Fix: after the original, rebuild the same matrix (rows as in 80022210, then MatrixNormal
+       800a18a4-style normalise) from the exact direction, so a steady direction gives a steady matrix. Position stays whole units
+       (<= 0.5 unit off, invisible). RUGRATS_RCAMEXACT=0 = old. */
+    static int exact = -1;
+    if (exact < 0) { const char *e = getenv("RUGRATS_RCAMEXACT"); exact = e ? atoi(e) != 0 : 1; }
+    if (!exact) return 0;
+    uint32_t m = cpu.r[6];
+    rcam_in_lookat = 1;
+    f_80022210();                /* the original: keeps all its side effects (GTE registers, stack) */
+    rcam_in_lookat = 0;
+    double f[3] = { t[0] - rcam_eye[0], t[1] - rcam_eye[1], t[2] - rcam_eye[2] };
+    double fl = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (fl < 1) return 1;
+    for (int a = 0; a < 3; a++) f[a] /= fl;
+    double r0[3] = { f[2], 0, -f[0] }, r1[3] = { -f[0] * f[1], f[0] * f[0] + f[2] * f[2], -f[1] * f[2] };
+    double r2[3] = { r0[1] * r1[2] - r0[2] * r1[1], r0[2] * r1[0] - r0[0] * r1[2], r0[0] * r1[1] - r0[1] * r1[0] };
+    double q0[3] = { r1[1] * r2[2] - r1[2] * r2[1], r1[2] * r2[0] - r1[0] * r2[2], r1[0] * r2[1] - r1[1] * r2[0] };
+    double *rows[3] = { q0, r1, r2 };
+    int16_t mv[9], gv[9];
+    for (int i = 0; i < 3; i++) {
+        double l = sqrt(rows[i][0] * rows[i][0] + rows[i][1] * rows[i][1] + rows[i][2] * rows[i][2]);
+        if (l < 1e-9) return 1;
+        for (int j = 0; j < 3; j++) mv[i * 3 + j] = (int16_t)lround(rows[i][j] / l * 4096.0);
+    }
+    for (int k = 0; k < 9; k++) { gv[k] = (int16_t)mem_r16(m + (uint32_t)k * 2); mem_w16(m + (uint32_t)k * 2, (uint16_t)mv[k]); }
+    if (lgd) rt_logf("rcamm game %d %d %d %d %d %d %d %d %d ours %d %d %d %d %d %d %d %d %d\n", gv[0], gv[1], gv[2], gv[3],
+                     gv[4], gv[5], gv[6], gv[7], gv[8], mv[0], mv[1], mv[2], mv[3], mv[4], mv[5], mv[6], mv[7], mv[8]);
+    return 1;
 }
 /* gameplay camera update 8002b3b0(cam, player): the game's own eye back in cam+0x14 before its follow camera runs */
 static uint64_t pos_gtime;   /* RUGRATS_POSLOG: game ticks summed since start / load */
@@ -1132,6 +1613,16 @@ int rt_hook_8002b3b0(void) {
                 for (int i = 0; i < dump; i++) m += snprintf(b + m, sizeof b - m, " %08x", mem_r32(pl + i * 4));
                 rt_logf("posdump t%llu:%s\n", (unsigned long long)pos_gtime, b);
             }
+            static int nw = -1; static uint32_t wa[16];   /* RUGRATS_WATCH=<hex addr>,...: those words too, hex */
+            if (nw < 0) {
+                nw = 0; const char *e = getenv("RUGRATS_WATCH");
+                while (e && *e && nw < 16) { char *q; wa[nw] = (uint32_t)strtoul(e, &q, 16); if (q == e) break; nw++; e = *q == ',' ? q + 1 : q; }
+            }
+            if (nw) {
+                char b[16 * 9 + 8]; int m = 0;
+                for (int i = 0; i < nw; i++) m += snprintf(b + m, sizeof b - m, " %08x", mem_r32(wa[i] & ~3u));
+                rt_logf("watch t%llu:%s\n", (unsigned long long)pos_gtime, b);
+            }
         }
     }
     if (rcam_cam && rcam_cam == cam) {
@@ -1142,9 +1633,15 @@ int rt_hook_8002b3b0(void) {
     rcam_cam = 0;
     fc_update(cam);
     fp_update(cam);
+    rcam_update(cam);
     return 0;
 }
-void rcam_state(StateIO *s) { ST(s, rcam_cam); ST(s, rcam_game); ST(s, rcam_ours); ST(s, rcam_pull); ST(s, rcam_active); ST(s, rcam_az); ST(s, rcam_pitch); ST(s, rcam_idle); ST(s, rcam_w); }
+void rcam_state(StateIO *s) {
+    if (st_loading(s)) { rcam_have = rcam_h = rcam_rest_h = rcam_still = 0; rcam_recenter = rcam_miss = rcam_r1_prev = 0; }   /* states from before the full port have none of these */
+    ST(s, rcam_cam); ST(s, rcam_game); ST(s, rcam_ours); ST(s, rcam_active); ST(s, rcam_az); ST(s, rcam_pitch); ST(s, rcam_idle); ST(s, rcam_w);
+    ST(s, rcam_have); ST(s, rcam_eye); ST(s, rcam_h); ST(s, rcam_dy); ST(s, rcam_rest_h); ST(s, rcam_rest_dy); ST(s, rcam_pp);
+    ST(s, rcam_still); ST(s, rcam_tprev); ST(s, rcam_r); ST(s, rcam_recenter); ST(s, rcam_miss); ST(s, rcam_r1_prev);
+}
 
 /* ---- renderer and GTE (depth classes: studio_render.c; no packet ring) ---- */
 int hooks_pkt_room(void) { return 1; }

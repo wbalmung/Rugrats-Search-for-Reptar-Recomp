@@ -1,5 +1,6 @@
 /* Rugrats: Studio Tour: F1 options that work through the game's own code: Skip intro, Skip scenes with, Analog
-   Movement, Golf aim speed, Debug Freecam, Smooth Cutscenes, and the GTE-drawn HUD quads in widescreen.
+   Movement, Golf aim speed, Debug Freecam, Smooth Cutscenes, the GTE-drawn HUD quads and the controller screen's arrows in
+   widescreen.
    Ported from Search for Reptar's hooks.c (the long explanations are there, at the Reptar function named in each
    comment); every address, field offset and register here is Studio Tour's. */
 #include <math.h>
@@ -44,6 +45,32 @@ int rt_hook_8002515c(void) {
     inside = 1; opt.widescreen = WS_OFF;
     f_8002515c();
     opt.widescreen = ws; inside = 0;
+    return 1;
+}
+
+/* ---- Controller screen arrows ------------------------------------------------------------------------------------
+   The stage menu's controller screen (state in 8003d4a0) shows a 3D controller and, for the button pressed, an arrow:
+   one font glyph ({ up, | down, } left, ~ right) in the text entry 0x800E70B8, at a fixed x from the screen centre
+   (8003f354). The widescreen squeeze pulls the controller toward the centre but not the 2D arrow, which then pointed
+   beside its button. The arrow's middle gets the same squeeze for the draw; its shape and the entry stay as they are.
+   Not with Stretch 2D off: the whole 2D layer is squeezed there. RUGRATS_PADARROWS=0 = off. */
+#define FONT_GLYPHS 0x800BA524u   /* 4 bytes a character from ' ': u, v, width */
+int32_t gte_ws_x(int32_t x);
+int gpu_sq_mode(void);
+void f_8002ff2c(void);
+int rt_hook_8002ff2c(void) {
+    static int inside, env = -1;
+    if (inside || cpu.r[31] != 0x8003e8acu || !opt.widescreen) return 0;
+    if (env < 0) { const char *e = getenv("RUGRATS_PADARROWS"); env = e ? atoi(e) != 0 : 1; }
+    const uint32_t t = cpu.r[4], str = mem_r32(t + 12);
+    const uint32_t c = str ? mem_r8(str) : 0;
+    if (!env || gpu_sq_mode() || c < '{' || c > '~') return 0;
+    const int32_t x = (int16_t)mem_r16(t + 8), half = mem_r8(FONT_GLYPHS + (c - ' ') * 4 + 2) / 2;
+    mem_w16(t + 8, (uint32_t)(gte_ws_x(x + half) - half));
+    inside = 1;
+    f_8002ff2c();                 /* copies the entry into the frame's text list */
+    inside = 0;
+    mem_w16(t + 8, (uint32_t)x);
     return 1;
 }
 
@@ -209,7 +236,10 @@ static int32_t meter_step(int32_t imm) {
     if (n > room) { n = room; meter_rem = 0; }
     return imm < 0 ? -n : n;
 }
-int32_t rt_step_8007d020(int32_t imm) { return meter_step(imm); }
+/* 8007d020 (-3, going back) sits in the branch's delay slot, so it also runs while filling, before 8007d024: its value is
+   thrown away then (v0 = +0x22a, the direction, is still 0), and it must not use up the carried fraction (it did: 4 per
+   PS1 frame instead of 3 at 60 / 120 fps) */
+int32_t rt_step_8007d020(int32_t imm) { return cpu.r[2] == 0 ? imm : meter_step(imm); }
 int32_t rt_step_8007d024(int32_t imm) { return meter_step(imm); }
 
 /* ---- Debug Freecam (Reptar fc_*) ------------------------------------------------------------------------------------
