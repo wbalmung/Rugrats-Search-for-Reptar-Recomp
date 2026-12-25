@@ -49,6 +49,14 @@ static const char hw_src[] =
     "P vs_main(VI i) { P o; o.p = float4((i.p.x + HP) * rt.x - 1, 1 - (i.p.y + HP) * rt.y, i.z, 1);\n"
     "  float w = i.pw > 0 ? i.pw : 1.0;\n" /* perspective: uv * w and w, divided per pixel (w 1 = affine, exact) */
     "  o.c = i.c; o.tw = float3(i.t * w, w); o.a = i.a; o.zn = i.zn; o.r = i.r; return o; }\n"
+    /* models kept on the GPU (hw_mesh_*, as vs_mesh in gpu_sdl.hlsl): x * w, y * w, w = camera z from the model's
+       position; the GPU divides and clips. z / w = 64 / camera z, the same depth value as the polygons' */
+    "cbuffer M : register(b1) { float4 mx; float4 my; float4 mw; uint4 mf; };\n"
+    "struct MI { float3 p : POS; float4 c : COLOR0; };\n"
+    "P vs_mesh(MI i) { float4 v = float4(i.p, 1); P o;\n"
+    "  float w = dot(mw, v), x = dot(mx, v) + HP * w, y = dot(my, v) + HP * w;\n"
+    "  o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);\n"
+    "  o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }\n"
     "Texture2D<uint> vr : register(t0);\n"
     /* texture packs (texpack.c): atlas slices, 2 float4 per record {atlas rect}, {slice, half texel} */
     "Texture2DArray<float4> ta : register(t2);\n"
@@ -452,7 +460,11 @@ static const char ao_src[] =
     "  int2 m = r.xy + int2(p.xy);\n"
     "  float d = LD(dz, m), o = LD(oz, m);\n"
     "  if (d > 0.998) return -1;\n"
-    "  return max(max(64.0 * d / max(1.0 - 64.0 * d * a.x, 0.001), o / (1.0 + o * a.y)), xz.Load(int3(m, 0)));\n"
+    /* a model kept on the GPU (hw_mesh_*) stores its own depth in dz, without the gap: known by its id in oz
+       (OID_DECOR), or with the object sort off by the same depth in xz */
+    "  float x = xz.Load(int3(m, 0)), z = 64.0 * d;\n"
+    "  bool own = (o > 0 && (asuint(o) & 0xFFFu) == 4088u) || (x > 0 && abs(x - z) < z * 0.002);\n"
+    "  return max(max(own ? z : z / max(1.0 - z * a.x, 0.001), o / (1.0 + o * a.y)), x);\n"
     "}\n"
     /* p from here on = pixel of the shown region; -1 outside it */
     "float IZ(int2 p) { return any(p < 0) || any(p > q.xy) ? -1.0 : zt.Load(int3(p, 0)); }\n"
@@ -602,10 +614,20 @@ static int S, W, H, shaders_ok;
 
 #define VB_MAX (1 << 18)
 #define RUN_MAX 16384
+#define SEG_MAX 32768
 static HwVert *verts;
 static int nverts;
-static struct { int sub, dm, x0, y0, x1, y1, first, n; } runs[RUN_MAX];
+static struct { int sub, dm, x0, y0, x1, y1, first, n, mesh; } runs[RUN_MAX];   /* mesh: index into insts, -1 = polygons */
 static int nruns, nsegs;
+/* models kept on the GPU (gpu_d3d11.h, as in gpu_sdl.c): each is a run of its own; its `verts` are only the cover */
+#define INST_MAX 512
+static ID3D11VertexShader *vs_mesh[2];                /* [1] = the MSAA build */
+static ID3D11InputLayout *layout_m;
+static ID3D11Buffer *cb_m;
+static ID3D11RasterizerState *rs_m;                   /* back faces and what is nearer than 64 units are left out */
+static struct { ID3D11Buffer *b; int n; } meshes[HW_MESHES];
+static struct { float m[12]; uint32_t flags[4]; int id; } insts[INST_MAX];   /* (m and flags = cbuffer M) */
+static int ninst, mesh_next = -1, mesh_tried;
 uint64_t hw_prof_tests;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1; /* native area queued draws read */
 static int dirty_y0 = 0, dirty_y1 = 511;              /* native rows to upload */
@@ -629,6 +651,30 @@ static int compile(pD3DCompile comp, const char *entry, const char *target, ID3D
         ID3D10Blob_Release(err);
     }
     return SUCCEEDED(hr);
+}
+
+/* what the models need; anything missing = they stay polygons */
+static void mesh_init(void) {
+    static const D3D_SHADER_MACRO def[] = { { "MS", "1" }, { NULL, NULL } };
+    static const D3D11_INPUT_ELEMENT_DESC el[2] = {
+        { "POS", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    };
+    pD3DCompile comp = (pD3DCompile)d3d_compiler();
+    if (mesh_tried || !comp) return;
+    mesh_tried = 1;
+    for (int k = 0; k < 2; k++) {
+        ID3DBlob *b = NULL;
+        if (!compile_src(comp, hw_src, sizeof hw_src - 1, k ? def : NULL, "vs_mesh", k ? "vs_4_1" : "vs_4_0", &b)) continue;
+        ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &vs_mesh[k]);
+        if (!k) ID3D11Device_CreateInputLayout(dev, el, 2, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), &layout_m);
+        ID3D10Blob_Release(b);
+    }
+    D3D11_BUFFER_DESC cd = { sizeof insts[0].m + sizeof insts[0].flags, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    ID3D11Device_CreateBuffer(dev, &cd, NULL, &cb_m);
+    D3D11_RASTERIZER_DESC r = { 0 };
+    r.FillMode = D3D11_FILL_SOLID; r.CullMode = D3D11_CULL_BACK; r.ScissorEnable = TRUE; r.DepthClipEnable = TRUE;
+    ID3D11Device_CreateRasterizerState(dev, &r, &rs_m);
 }
 
 static int init_shared(void) {
@@ -745,6 +791,7 @@ static int init_shared(void) {
     shaders_ok = vs && ps && layout && vb && cb && bs_dual && bs_sub && rs && vsrv && verts && ds_off && ds_write && ds_test && ds_pre && bs_none;
     if (!shaders_ok) rt_logf("hwgpu: setup failed\n");
     for (int k = 0; k < NSH; k++) sh_ss[k] = *sh_slot(k);
+    if (shaders_ok) mesh_init();
     return shaders_ok;
 }
 
@@ -933,7 +980,7 @@ again:;
     NS = n;
     for (int k = 0; k < NSH; k++) *sh_slot(k) = NS > 1 ? sh_ms[k] : sh_ss[k];   /* MS builds with MSAA */
     S = s; W = 1024 * s; H = 512 * s;
-    nverts = nruns = nsegs = 0;
+    nverts = nruns = nsegs = ninst = 0;
     rd_x0 = 1 << 30; rd_x1 = -1;
     /* start as a nearest-neighbour copy of the native VRAM */
     dirty_y0 = 0; dirty_y1 = 511;
@@ -947,10 +994,47 @@ again:;
 }
 
 int hw_deco(void) { return 0; }
-int hw_mesh_on(void) { return 0; }
-int hw_mesh_set(int id, const HwMeshVert *v, int n) { (void)id; (void)v; (void)n; return 0; }
+/* Models kept on the GPU (2026-12-25; first in gpu_sdl.c): sorted by the depth buffer, which their colour draw also
+   writes, so they need the early-Z room depth (hw_flush: ez). Without it seasonal.c sends polygons. */
+int hw_mesh_on(void) {
+    return S && dsv && vs_mesh[NS > 1] && layout_m && cb_m && rs_m && gpu_room_test() && early_z() && ps_pw && ps_toe && ps_owe && ps_oce && ps_ome;
+}
+int hw_mesh_set(int id, const HwMeshVert *v, int n) {
+    if (!shaders_ok || id < 0 || id >= HW_MESHES || n <= 0) return 0;
+    D3D11_BUFFER_DESC d = { (UINT)n * (UINT)sizeof *v, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0 };
+    D3D11_SUBRESOURCE_DATA sd = { v, 0, 0 };
+    ID3D11Buffer *b = NULL;
+    if (FAILED(ID3D11Device_CreateBuffer(dev, &d, &sd, &b))) { rt_logf("hwgpu: model %d: no buffer\n", id); return 0; }
+    if (meshes[id].b) ID3D11Buffer_Release(meshes[id].b);
+    meshes[id].b = b; meshes[id].n = n;
+    return 1;
+}
 void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int dm, int cx0, int cy0, int cx1, int cy1) {
-    (void)id; (void)m; (void)cover; (void)ncover; (void)dm; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
+    if (!S || id < 0 || id >= HW_MESHES || !meshes[id].b || ncover <= 0) return;
+    if (ninst >= INST_MAX || nverts + ncover > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
+    for (int k = 0; k < 12; k++) insts[ninst].m[k] = m[k] * (k < 8 ? (float)S : 1.0f);
+    insts[ninst].flags[0] = cover[0].flags; insts[ninst].id = id;
+    mesh_next = ninst++;
+    hw_add(cover, ncover, 0, dm, cx0, cy0, cx1, cy1);
+    mesh_next = -1;
+}
+/* run i with the pixel shader, blend and depth states set by the caller */
+static void draw_run(int i) {
+    if (runs[i].mesh < 0) { ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first); return; }
+    const int in = runs[i].mesh, id = insts[in].id;
+    UINT stride = sizeof(HwMeshVert), off = 0;
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0);
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout_m);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &meshes[id].b, &stride, &off);
+    ID3D11DeviceContext_VSSetShader(ctx, vs_mesh[NS > 1], NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(ctx, 1, 1, &cb_m);
+    ID3D11DeviceContext_RSSetState(ctx, rs_m);
+    ID3D11DeviceContext_Draw(ctx, (UINT)meshes[id].n, 0);
+    stride = sizeof(HwVert);   /* back to the polygons' */
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &off);
+    ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+    ID3D11DeviceContext_RSSetState(ctx, rs);
 }
 void hw_mark(int y0, int y1) {
     if (y1 > 511 || y0 < 0) { y0 = 0; y1 = 511; }
@@ -1006,7 +1090,6 @@ static int tri_overlap(const HwVert *a, const HwVert *b) {
    every TW / room run costs a render target switch (colour -> oz -> colour) that stalls the GPU. The space station
    (db 7?) had ~1000 runs per frame -> ~4.7 ms of GPU time at any resolution (2026-11-12). Vertices stay in add order
    in `verts` (segments); hw_flush writes them to the vertex buffer grouped by run. */
-#define SEG_MAX 32768
 #define LOOK_RUNS 24      /* how far back (in runs) a piece may look for a run with the same state */
 #define LOOK_TRIS 2048    /* most triangles / segments checked for one piece (else it starts a new run) */
 static struct { int run, first, n, next; float x0, y0, x1, y1; } segs[SEG_MAX];   /* next: the run's next segment */
@@ -1055,11 +1138,12 @@ static int seg_clear(int K, int self, const HwVert *v, int n, const float *bb) {
 void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
     if (!S || n <= 0) return;
     if (!dsv) dm = HW_DM_NONE;
+    const int mesh = mesh_next;
     if (nverts + n > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     if (n > VB_MAX) return;
     int K = -1;
-    for (int i = nruns - 1; i >= 0 && i >= nruns - LOOK_RUNS; i--)
-        if (runs[i].sub == sub && runs[i].dm == dm && runs[i].x0 == cx0 && runs[i].y0 == cy0 && runs[i].x1 == cx1 && runs[i].y1 == cy1) { K = i; break; }
+    for (int i = nruns - 1; mesh < 0 && i >= 0 && i >= nruns - LOOK_RUNS; i--)
+        if (runs[i].mesh < 0 && runs[i].sub == sub && runs[i].dm == dm && runs[i].x0 == cx0 && runs[i].y0 == cy0 && runs[i].x1 == cx1 && runs[i].y1 == cy1) { K = i; break; }
         else if (!run_merge()) break;
     float bb[4];
     tri_box(v, n, bb);
@@ -1074,7 +1158,7 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
     } else {
         K = nruns++;
         runs[K].sub = sub; runs[K].dm = dm; runs[K].x0 = cx0; runs[K].y0 = cy0; runs[K].x1 = cx1; runs[K].y1 = cy1;
-        runs[K].n = n;
+        runs[K].n = n; runs[K].mesh = mesh;
         run_seg0[K] = run_segl[K] = -1;
         memcpy(run_bb[K], bb, sizeof bb);
     }
@@ -1245,7 +1329,7 @@ static void x_draw(void) {
         }
         ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sc);
         ID3D11DeviceContext_OMSetBlendState(ctx, clr ? NULL : bs_max, NULL, 0xFFFFFFFF);   /* fills have depth 0 */
-        ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first);
+        draw_run(i);
     }
     if (set) ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);
 }
@@ -1261,7 +1345,7 @@ void hw_flush(void) {
     }
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        nverts = nruns = nsegs = 0;
+        nverts = nruns = nsegs = ninst = 0;
         return;
     }
     {   /* runs get consecutive vertex ranges; segments keep their add order within a run */
@@ -1356,13 +1440,14 @@ void hw_flush(void) {
     const int ro = ozon && ps_rt && ps_rh && ps_r && ps_om && ps_omh && bs_min && gpu_room_obj();   /* room over object */
     if (ozon) ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 1, &osrv);
     for (int i = 0; i < nruns; i++) {
-        if (runs[i].dm != dmode) {
+        const int mesh = runs[i].mesh >= 0;
+        if (runs[i].dm != dmode || mesh) {
             dmode = runs[i].dm;
             int tst = dmode == HW_DM_TEST || dmode == HW_DM_TW || (rtest && dmode == HW_DM_WRITE);   /* gap test, no depth write */
             int wr = !rtest && (dmode == HW_DM_WRITE || dmode == HW_DM_WNT || dmode == HW_DM_CLEAR);  /* (room test: done in the pass above) */
             /* HUD protection: overlays write 1.0; HTEST (and unsure room pieces after the room pass) skip HUD pixels */
             int hud = dmode == HW_DM_HUD, htst = ps_h && (dmode == HW_DM_HTEST || (rtest && dmode == HW_DM_WNT));
-            ID3D11DeviceContext_OMSetDepthStencilState(ctx, tst || htst ? ds_test : wr || hud ? ds_write : ds_off, 0);
+            ID3D11DeviceContext_OMSetDepthStencilState(ctx, mesh && ez ? ds_pre : tst || htst ? ds_test : wr || hud ? ds_write : ds_off, 0);
             const int obj = dmode == HW_DM_TEST || dmode == HW_DM_TW;
             const int room = ro && (dmode == HW_DM_WRITE || (dmode == HW_DM_WNT && gpu_room_obj_wnt()));   /* skips nearer object pixels */
             if (ez)   /* testers without SV_Depth: ps_test -> ps, ps_rt -> ps_r, ps_to -> ps_toe */
@@ -1378,7 +1463,8 @@ void hw_flush(void) {
         if (!runs[i].sub) {
             if (pass != 0) { set_pass(0); pass = 0; }
             ID3D11DeviceContext_OMSetBlendState(ctx, bs_dual, NULL, 0xFFFFFFFF);
-            ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first);
+            draw_run(i);
+            if (mesh) dmode = -1;   /* the next run sets its own states again */
         } else {
             set_pass(1); /* opaque texels */
             ID3D11DeviceContext_OMSetBlendState(ctx, NULL, NULL, 0xFFFFFFFF);
@@ -1402,7 +1488,7 @@ void hw_flush(void) {
             ID3D11DeviceContext_OMSetDepthStencilState(ctx, zt ? ds_test : ds_off, 0);
             ID3D11DeviceContext_PSSetShader(ctx, zp, NULL, 0);
             ID3D11DeviceContext_OMSetBlendState(ctx, m == HW_DM_TW || rm ? bs_max : NULL, NULL, 0xFFFFFFFF);
-            ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first);
+            draw_run(i);
             if (rm && bs_min && gpu_room_obj_span()) {   /* second mark (MIN): object values nearer than the whole polygon */
                 set_pass(3); pass = -1;
                 ID3D11DeviceContext_OMSetBlendState(ctx, bs_min, NULL, 0xFFFFFFFF);
@@ -1424,7 +1510,7 @@ void hw_flush(void) {
     }
     hw_prof_runs += (uint64_t)nruns;
     for (int i = 0; i < nruns; i++) { hw_prof_dm[runs[i].dm & 7]++; hw_prof_dmv[runs[i].dm & 7] += (uint64_t)runs[i].n; }
-    nverts = nruns = nsegs = 0;
+    nverts = nruns = nsegs = ninst = 0;
     gt_end();
 }
 

@@ -49,7 +49,7 @@ void hw_note_read(int x0, int y0, int x1, int y1); /* native area queued draws r
 void hw_guard(int x0, int y0, int x1, int y1);     /* native VRAM is about to be written here */
 void hw_mark(int y0, int y1);                      /* native rows changed (upload before next draws) */
 int hw_deco(void);   /* 1 = this renderer sorts OID_DECOR models (hw.h) in its depth buffer (gpu_sdl.c) */
-/* models kept on the GPU (gpu_sdl.c; seasonal.c hanging decorations): triangles with a flat colour each, uploaded once.
+/* models kept on the GPU (gpu_sdl.c, gpu_d3d11.c; seasonal.c hanging decorations): triangles with a flat colour each, uploaded once.
    m: native VRAM x * w, y * w and w (= camera z) from the model's x, y, z, 1. cover: screen triangles (as for hw_add)
    that hide at least everything the model paints; they only decide the order of the draws */
 typedef struct { float x, y, z; uint8_t c[4]; } HwMeshVert;
