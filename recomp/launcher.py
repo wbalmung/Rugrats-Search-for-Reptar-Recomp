@@ -393,6 +393,9 @@ SETTINGS = [
      "the backyard and behind the windows, under a grey sky and with snow on the lawn, the hedges, the big tree and the roofs. Reptar wears a Santa hat on the TV. "
      "Paper chains and snowflakes hang from the living room's ceiling, and a toy Reptar flies rounds under it in a sleigh with reindeer. "
      "The tree applies when the house loads."),
+    ("Enhancements", "Xmas Paper Chains", "game", "paper_chains", 1, BOOL, OFF_ON,
+     "On: paper chains hang from the living room's ceiling (part of Seasonal Decorations, which must be on too). "
+     "Off: only the chains are gone, all other decorations stay."),
     ("Enhancements", "Egg Hunt Enhancements", "game", "egg_angelica", 1, BOOL, OFF_ON,
      "On: Egg Hunt is a race against Angelica with no clock. Drop your eggs off at the basket with the arrow, "
      "right of the living room TV; hers is on the left. The first with 18 of the 35 eggs in the basket wins. She steals eggs you still carry, and shoves you aside if you stand in her way. The counters read "
@@ -471,7 +474,7 @@ STUDIO_HIDDEN = {("audio", "chatter"), ("audio", "voice_restore"), ("audio", "vo
                  ("input", "rcam_override"),
                  ("game", "wall_bonk"), ("game", "shot_walk"), ("game", "circus_jump"), ("game", "light_fixes"),
                  ("game", "cookie_fixes"), ("game", "minor_fixes"), ("game", "hub_world"), ("game", "seasonal"),
-                 ("game", "egg_angelica"), ("game", "golf_fixes"),
+                 ("game", "paper_chains"), ("game", "egg_angelica"), ("game", "golf_fixes"),
                  ("game", "final_level"),
                  ("discord", "enabled")}
 STUDIO_INI = """[game]

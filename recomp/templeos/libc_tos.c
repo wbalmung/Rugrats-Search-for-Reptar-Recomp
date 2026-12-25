@@ -396,6 +396,7 @@ void abort(void) { snd_stop(); rt_logf("abort\n"); tos_exit_asm(); }
 
 /* ---- plat.h ---- */
 uint64_t plat_ticks(void) { return HC(usec, 0, 0, 0); }
+clock_t clock(void) { return (clock_t)HC(usec, 0, 0, 0); }
 uint64_t plat_tick_freq(void) { return 1000000; }
 uint32_t plat_ms(void) { return (uint32_t)(plat_ticks() / 1000); }
 void plat_sleep_ms(unsigned ms) { (void)ms; }

@@ -777,7 +777,8 @@ uint8_t *seasonal_pane_snow(int cols, int rows, int dim, uint32_t seed, double t
    sparkles. No objects of the house: drawn after the room they are in, as hooks.c's wall decorations (no collision, there at
    once, also in older quick saves). The models are built once and turned by their object's matrix; only the trail and the
    reins are new every frame. The clock is the snow's. The living room is three rooms in the game's list, one flat ceiling
-   at y -4096. RUGRATS_CEILING=0 = none; 1 / 2 / 4 = only chains / snowflakes / sleigh (added up). */
+   at y -4096. RUGRATS_CEILING=0 = none; 1 / 2 / 4 = only chains / snowflakes / sleigh (added up).
+   Xmas Paper Chains (opt.paper_chains, 2026-12-25, user) leaves out only the chains. */
 #define HANG_RAM  0x807A0000u     /* 0x100 per object, from + 0x4000 the models, 0x1000 each (up to 0x807B1000; mods.c ends at 0x8079CA80) */
 #define HANG_MESH(m) (HANG_RAM + 0x4000u + (uint32_t)(m) * 0x1000u)
 #define CEIL_Y    (-4096.0)
@@ -1196,7 +1197,7 @@ int seasonal_ceiling_want(uint32_t room) {   /* 1 + the living room's part this 
 void seasonal_ceiling_draw(int part, uint32_t cam, uint32_t rect, uint32_t room, double t) {
     const int g = --part, on = hang_env();
     int ob = g * 20;                              /* 8 chain halves, up to 5 snowflakes, 5 for the sleigh */
-    if (on & 1) for (int c = 0; c < 4; c++, ob += 2) {
+    if (on & 1 && opt.paper_chains) for (int c = 0; c < 4; c++, ob += 2) {
         if (c + 1 == hang_part[g].skip) continue;
         const int big = hang_part[g].big, mesh = big ? HM_CHAIN_L : HM_CHAIN_S;
         const double sx = c & 1 ? 1 : -1, sz = c & 2 ? 1 : -1, dx = sx * (big ? 4744 : 5200), dz = sz * (big ? 7456 : 3400);

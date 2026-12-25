@@ -218,6 +218,7 @@ void config_load(void) {
     opt.final_level = ini_int("game", "final_level", 1) != 0;
     opt.hub_world = ini_int("game", "hub_world", 1) != 0;
     opt.seasonal = ini_int("game", "seasonal", 1) != 0;
+    opt.paper_chains = ini_int("game", "paper_chains", 1) != 0;
     opt.cookie_fixes = ini_int("game", "cookie_fixes", 1) != 0;
     opt.egg_angelica = ini_int("game", "egg_angelica", 1) != 0;
     opt.golf_fixes = ini_int("game", "golf_fixes", 1) != 0;

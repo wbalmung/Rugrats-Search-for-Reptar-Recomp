@@ -58,4 +58,5 @@ float atan2f(float y, float x) { return (float)atan2(y, x); }
 float powf(float x, float y) { return (float)pow(x, y); }
 double fmin(double a, double b) { return a < b || b != b ? a : b; }
 double fmax(double a, double b) { return a > b || b != b ? a : b; }
+double hypot(double a, double b) { return sqrt(a * a + b * b); }   /* no care for overflow: small numbers only */
 double copysign(double a, double b) { return __builtin_copysign(a, b); }

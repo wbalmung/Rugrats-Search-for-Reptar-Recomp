@@ -35,7 +35,8 @@ memory card is separate from the Windows version's. It is in `templeos/saves-fla
 The **F1 menu** pauses the game. It has the settings that do something in this version: volumes and other audio options,
 dithering, golf aim speed, skipping the intro and scenes, camera, all enhancements and fixes, puzzle pieces, Reptar bars
 and Level Select. Changes apply at once and are kept on the save disk (separate from the Windows version's `rugrats.ini`)
-when the menu closes. Seasonal Decorations are always on here: in TempleOS it is always Christmas.
+when the menu closes. Seasonal Decorations are always on here: in TempleOS it is always Christmas. Only the paper chains can be
+turned off (Xmas Paper Chains).
 
 ## If the automatic start fails
 

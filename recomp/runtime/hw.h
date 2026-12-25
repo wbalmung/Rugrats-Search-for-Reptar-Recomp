@@ -222,6 +222,8 @@ typedef struct {
                             house loads, with or without Hub World Enhancements) and a wreath on the inside of the
                             front door, stockings and a fire at the fireplace, lights on the banister, garlands around the
                             doorways and a mistletoe (hooks.c decor[], at once), light snow outside (snow_*), grey sky, snow on lawn, hedges, tree and roofs, a Santa hat on the TV's Reptar (win_frame), two presents to carry to the tree for a Reptar bar each (gq_*), paper chains, snowflakes and a flying sleigh under the living room ceiling (seasonal_ceiling_draw). 0 = none. RUGRATS_SEASONAL overrides it. */
+    int paper_chains;    /* Xmas Paper Chains (F1 Enhancements, ini [game] paper_chains, default 1): the paper chains under the living
+                            room's ceiling, part of Seasonal Decorations (seasonal_ceiling_draw). 0 = only they are left out. */
     int cookie_fixes;    /* Cookie Race Fixes (F1 Enhancements, ini [game] cookie_fixes, default 1). 1 = Fixed: Cookie
                             Race's (db 13) bathroom as in the house (textured toilet, sink cabinet, ...); crbath.c.
                             0 = original. RUGRATS_CRBATH overrides it. */

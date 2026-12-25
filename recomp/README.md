@@ -1430,7 +1430,7 @@ tries another sound.
 Under the living room's ceiling (`seasonal_ceiling_draw` in seasonal.c, called after each of the room's three parts is drawn): paper chains
 from the corners to each part's middle (not to the corner with the tree), twelve turning paper snowflakes, and Reptar in a sleigh with four
 reindeer and a trail of sparkles, one round in 26 s, with a hop over the arc lamp. Like the wall decorations they are no objects: no collision,
-there at once, also in older quick saves. `RUGRATS_CEILING=0` turns only these off; 1 / 2 / 4 (added up) = only chains / snowflakes / sleigh. On the SDL_GPU renderer (Android, Linux) the chains, snowflakes, door garlands and stair lights are drawn by the graphics chip as whole models; `RUGRATS_GPUDECO=0` = all through the game's polygon code as before, 2 = only the chains and snowflakes by the chip.
+there at once, also in older quick saves. Xmas Paper Chains (Enhancements page, below Seasonal Decorations; ini `[game] paper_chains`: 1 On = default, 0 Off) leaves out only the chains, at once. `RUGRATS_CEILING=0` turns only these off; 1 / 2 / 4 (added up) = only chains / snowflakes / sleigh. On Windows (Direct3D 11) and on the SDL_GPU renderer (Android, Linux) the chains, snowflakes, door garlands and stair lights are drawn by the graphics chip as whole models; `RUGRATS_GPUDECO=0` = all through the game's polygon code as before, 2 = only the chains and snowflakes by the chip.
 
 Hub World Enhancements (Enhancements page, ini `[game] hub_world`: 1 On = default, 0 Off = original;
 `RUGRATS_HUBWORLD`). On: the house's hall door and kitchen door lead into the family room and the garage. The game
