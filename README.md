@@ -1,11 +1,25 @@
-# Rugrats: Search for Reptar — native PC port (static recompilation)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="recomp/brand/babygames-dark.svg">
+    <img alt="Babygames: Rugrats Recomps" src="recomp/brand/babygames-light.svg" width="465">
+  </picture>
+</p>
 
-<a href="https://recomplauncher.com/game/rugrats-search-for-reptar-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<p align="center">
+  <b>Native PC ports of the Rugrats PlayStation games, made by static recompilation.</b><br>
+  <i>Rugrats: Search for Reptar</i> · <i>Rugrats: Studio Tour</i> · more coming
+</p>
 
-An unofficial native Windows version of the 1998 PlayStation game *Rugrats: Search for Reptar*. It is not a
-traditional emulator: a build tool statically recompiles the game's code from **your own disc image** into C ahead
-of time, which is compiled into a native x86 Windows program. A runtime recreates the PS1 hardware the game talks to
-(graphics, sound, CD, video), the same approach as other recompilation projects such as N64Recomp.
+<p align="center">
+  <a href="https://recomplauncher.com/game/rugrats-search-for-reptar-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
+Unofficial native versions of the Rugrats games for the original PlayStation: *Rugrats: Search for Reptar* (1998) and
+*Rugrats: Studio Tour* (1999) so far. It is not a traditional emulator: a build tool statically recompiles the game's
+code from **your own disc image** into C ahead of time, which is compiled into a native x86 Windows program (Linux and
+Android builds exist too). A runtime recreates the PS1 hardware the game talks to (graphics, sound, CD, video), the same
+approach as other recompilation projects such as N64Recomp. One launcher, *Babygames: Rugrats Recomps*, holds all the
+games. The rest of this page is about *Search for Reptar*, the first and most complete one.
 
 ## How to play
 
@@ -203,5 +217,5 @@ dr_flac (public domain / MIT-0), each licence in its files).
 ## Disclaimer
 
 Rugrats, Reptar and related titles and characters are trademarks of their respective owners (Nickelodeon).
-*Rugrats: Search for Reptar* was developed by n-Space and published by THQ. This project is not affiliated with, endorsed by or connected to any of
+*Rugrats: Search for Reptar* and *Rugrats: Studio Tour* were developed by n-Space and published by THQ. This project is not affiliated with, endorsed by or connected to any of
 them. It contains only original code (plus the open-source library listed under Licence); you must own the game to use it.

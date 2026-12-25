@@ -41,6 +41,10 @@ copy of one, or a `.bps` patch (patches carry the changed game bytes; they belon
 `recomp/templeos/icon.txt` is the one picture in the repo: the TempleOS version's icon (one hex digit per pixel), made from
 a picture the owner of this repo chose and decided to publish (2026-12-22). It passes `release_check.py` only because it is
 text, so nobody checked it for that reason: no other picture may be added this way.
+The README's logo + name, `recomp/brand/babygames-dark.svg` and `babygames-light.svg`, are the only other pictures
+(the owner's decision, 2026-12-25): our own Babygames logo, written by `python -I recomp/tools/brand.py --readme` from the
+same code that draws it in the launchers. `release_check.py` allows them by name and only if they are exactly what
+brand.py draws; change the logo in brand.py and run that command again, never edit the files by hand.
 `recomp/templeos/tos_play.py` carries the 94 characters of TempleOS's 8x8 font (public domain) to read its screen.
 TempleOS itself is never shipped: the launcher downloads it from templeos.org and checks its SHA256.
 

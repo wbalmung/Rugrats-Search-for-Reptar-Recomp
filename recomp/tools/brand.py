@@ -2,6 +2,7 @@
 (launcher.py), the Android app's icon and header (app_icon.py) and the Linux app (make_linux.py).
 
   python -I recomp/tools/brand.py <out dir>     writes block.png and header.png there, to look at
+  python -I recomp/tools/brand.py --readme      writes the README's logo + name, recomp/brand/babygames-{dark,light}.svg
 """
 import math
 import os
@@ -80,6 +81,31 @@ def art(w, h, *parts):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
             chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b""))
+
+
+def svg(w, h, *parts):
+    """The same parts as art() as an SVG picture (text): for the README, where a picture has to be a file"""
+    def f(v):
+        return f"{v:.2f}".rstrip("0").rstrip(".")
+
+    def one(p):
+        if p[0] == "box":
+            _, x0, y0, x1, y1, r, c = p
+            return f'<rect x="{f(x0)}" y="{f(y0)}" width="{f(x1 - x0)}" height="{f(y1 - y0)}" rx="{f(r)}" fill="{c}"/>'
+        if p[0] == "dot":
+            return f'<circle cx="{f(p[1])}" cy="{f(p[2])}" r="{f(p[3])}" fill="{p[4]}"/>'
+        if p[0] == "face":
+            ox, oy, ux, uy, vx, vy = p[1]
+            m = " ".join(f(v) for v in (ux / 100, uy / 100, vx / 100, vy / 100, ox, oy))
+            return f'<g transform="matrix({m})">{one(p[2])}</g>'
+        if p[0] == "poly":
+            return f'<polygon points="{" ".join(f(x) + "," + f(y) for x, y in p[2:])}" fill="{p[1]}"/>'
+        pts = " ".join(f(x) + "," + f(y) for x, y in p[3:])
+        return (f'<polyline points="{pts}" fill="none" stroke="{p[2]}" stroke-width="{f(p[1])}" '
+                'stroke-linecap="round" stroke-linejoin="round"/>')
+    body = "\n".join(one(p) for p in parts)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n'
+            f'<title>{NAME}: {SUB}</title>\n{body}\n</svg>\n')
 
 
 def place(parts, k=1.0, dx=0.0, dy=0.0):
@@ -184,6 +210,33 @@ def header(k):
     return art(round(HEADER[0] * k), round(HEADER[1] * k), *place(parts, k))
 
 
+def header_parts(k, name=("#ffffff", ACCENT), sub=(LAVENDER,)):
+    """header()'s parts at k, with other colours for the name and the second line"""
+    parts = place(block(46), 1, 0, 1)
+    for text, y, look in ((NAME, 0, name), (SUB, 28.5, sub)):
+        parts += place(wordmark(text, 130, *look)[1], 1, 55, y)
+    return place(parts, k)
+
+
+README_SVG = {   # the README's top (README.md uses <picture>): name, file and the colours of the two lines
+    "dark": ("recomp/brand/babygames-dark.svg", ("#ffffff", ACCENT), (LAVENDER,)),
+    "light": ("recomp/brand/babygames-light.svg", (PLUM, ACCENT), (ACCENT,)),
+}
+
+
+def readme_svg(name, sub, k=2.5):
+    """One of README_SVG's pictures as text (release_check.py checks the files against this)"""
+    return svg(round(HEADER[0] * k), round(HEADER[1] * k), *header_parts(k, name, sub))
+
+
+def write_readme_svgs(root):
+    """README_SVG's files under root (the repo): python -I recomp/tools/brand.py --readme"""
+    for path, name, sub in README_SVG.values():
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), "w", encoding="utf-8", newline="\n") as f:
+            f.write(readme_svg(name, sub))
+
+
 def rail(k):
     """The top of launcher.py's rail: the logo over the name, 196k x 180k at most; returns (width, height, PNG bytes) at k = 1"""
     parts, y = list(place(block(72), 1, (196 - 72) / 2, 0)), 82
@@ -201,6 +254,8 @@ def soon(k):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--readme"]:
+        sys.exit(write_readme_svgs(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")))
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     for name, png in (("block.png", art(512, 512, *block(512))), ("header.png", header(4))):

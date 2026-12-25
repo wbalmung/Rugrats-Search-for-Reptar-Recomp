@@ -32,6 +32,9 @@ SOURCE_EXT = {".c", ".h", ".py", ".lua", ".md", ".txt", ".hlsl", ".java", ".html
 # .hc, .s, .ld: recomp/templeos/ (HolyC loader, start-up assembly, linker script);
 # .java: recomp/android/ (the Android installer app, packed by tools/make_installer.py); .html: tools/posekit.html (pose editor)
 MOD_INI = re.compile(r"recomp/mods/[A-Za-z0-9_.\-]{1,63}/mod\.ini")  # example mods (our own text, MODDING.md)
+# The README's logo + name: the only pictures, allowed by name and only exactly as tools/brand.py draws them
+# (python -I recomp/tools/brand.py --readme), so no other picture can come in this way.
+BRAND_SVG = {"recomp/brand/babygames-dark.svg", "recomp/brand/babygames-light.svg"}
 MAX_BYTES = 256 * 1024          # most source files are well under 100 KB
 # Hand-written files allowed to be bigger (the content checks below still apply to them).
 SIZE_OK = {"recomp/runtime/hooks.c": 640 * 1024}   # all game hooks in one file, 512 KB on 2026-12-22
@@ -122,7 +125,13 @@ def check_file(path, data, priv):
     if not top and not path.startswith("recomp/"):
         bad.append("outside recomp/")
     ext = os.path.splitext(path)[1].lower()
-    if not top and ext not in SOURCE_EXT and not MOD_INI.fullmatch(path):
+    if path in BRAND_SVG:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import brand
+        want = {f: look for f, *look in brand.README_SVG.values()}
+        if path not in want or data != brand.readme_svg(*want[path]).encode():
+            bad.append("not the picture tools/brand.py --readme draws")
+    elif not top and ext not in SOURCE_EXT and not MOD_INI.fullmatch(path):
         bad.append(f"file type {ext or '(none)'} is not plain source")
     if len(data) > SIZE_OK.get(path, MAX_BYTES):
         bad.append(f"too big ({len(data)} bytes)")
