@@ -13,8 +13,8 @@
    keys, each bone's quaternion = nlerp of the two keys' game quaternions (eased as the editor: smooth = smoothstep,
    linear, hold) written into the skeleton (part = skel + 0x34 + slot * 40, quaternion at +4, bone -> slot byte map at
    skel + 0x14); facing Euler (obj+0x24) = 0 (the project folds the yaw into bone 0, as hooks.c's posed parents do);
-   position = the key's position corrected for the root offset turned by the yaw (the editor turns the whole
-   character about its origin, the game only bone 0); room updated by 8004a218 when it moves; bone matrices by
+   position = the key's position as it is (the game puts the first joint exactly there, without the skeleton's root
+   offset, and so does the editor); room updated by 8004a218 when it moves; bone matrices by
    8002b240 (same calls as pa_frame in hooks.c). RUGRATS_POSELOG=1 logs loads and placements. */
 #include <stdlib.h>
 #include <string.h>
@@ -30,7 +30,7 @@ void f_800461f4(void); void f_8004a218(void); void f_8002b240(void);
 
 #define PF_MAXA 16
 #define PF_MAXB 24
-typedef struct { double t; int ease; double pos[3], yaw; uint8_t has[PF_MAXB]; double q[PF_MAXB][4]; } PfKey;
+typedef struct { double t; int ease; double pos[3]; uint8_t has[PF_MAXB]; double q[PF_MAXB][4]; } PfKey;
 typedef struct { char name[48]; int id; int nk; PfKey *k; uint32_t obj; } PfActor;
 static PfActor pf_a[PF_MAXA];
 static int pf_n, pf_db = -1, pf_mode;          /* mode 0 loop, 1 back and forth, 2 once */
@@ -148,7 +148,6 @@ static void pf_load(void) {
             J *K = &keys->kid[k], *pos = jget(K, "pos"), *bones = jget(K, "bones"), *ease = jget(K, "ease");
             PfKey *P = &A->k[A->nk];
             P->t = jnum(K, "t", 0);
-            P->yaw = jnum(K, "yaw", 0);
             P->ease = ease && ease->str ? (!strcmp(ease->str, "linear") ? 1 : !strcmp(ease->str, "hold") ? 2 : 0) : 0;
             for (int c = 0; pos && pos->type == 3 && c < 3 && c < pos->n; c++) P->pos[c] = pos->kid[c].num;
             for (int b = 0; bones && bones->type == 4 && b < bones->n; b++) {
@@ -211,17 +210,8 @@ static void pf_actor(PfActor *A, double t) {
     const PfKey *k0 = &A->k[i], *k1 = &A->k[i + 1 < A->nk ? i + 1 : i];
     double u = 0;
     if (k1 != k0 && t > k0->t && k1->t > k0->t) u = pf_ease(k0->ease, fmin(1.0, (t - k0->t) / (k1->t - k0->t)));
-    double pos[3], yaw = k0->yaw + (k1->yaw - k0->yaw) * u;
+    double pos[3];
     for (int c = 0; c < 3; c++) pos[c] = k0->pos[c] + (k1->pos[c] - k0->pos[c]) * u;
-    {   /* the editor turns the whole character about its origin; the game turns bone 0 about its joint */
-        const uint32_t s0 = mem_r8(skel + 0x14);
-        if (s0 != 0xff && yaw != 0) {
-            const uint32_t p = skel + 0x34 + s0 * 40u;
-            const double ox = (int32_t)mem_r32(p + 0x14), oz = (int32_t)mem_r32(p + 0x1c), a = yaw * 3.14159265358979 / 180.0;
-            pos[0] += ox * cos(a) + oz * sin(a) - ox;
-            pos[2] += -ox * sin(a) + oz * cos(a) - oz;
-        }
-    }
     mem_w16(obj + 0x24, 0); mem_w16(obj + 0x26, 0); mem_w16(obj + 0x28, 0);
     int moved = 0;
     for (int c = 0; c < 3; c++) {
