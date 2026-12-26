@@ -5,7 +5,7 @@
    here: when db 8 is requested we read the four old files from the player's own disc, convert them in memory to
    the released formats and serve them as extra sectors after the end of the disc (cdrom.c asks icm_sector first).
 
-   Old -> released formats (worked out from the loaders; see HANDOFF "Ice Cream Mountain"):
+   Old -> released formats (worked out from the loaders; released formats also in TECHNICAL.md):
    - LEVEL08.BIN: old = u32 0, u32 nrooms, nrooms x 1000-byte room headers {s32 origin/min/max (16 bytes each),
      u32 portal count, portals x 48}, nrooms x u32 sizes, room mesh blobs. Released = u32 0 (section A), u32 n +
      portals x 48 (corner 3 w = 66, bytes 40..42 = 05 05 7b), u32 0 (section B), u32 n + rooms x 112 (first 52

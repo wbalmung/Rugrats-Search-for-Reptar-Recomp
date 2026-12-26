@@ -6,7 +6,7 @@ any): high frame rate (pacing, time step, flips, timers, proximity, frame-counte
 ramp jumps, start boost and step, wall slide, golf meter),
 widescreen, right-stick camera, movies, the level loop for Level Select, the F1 options (studio_opts.c) and depth
 classes for the renderer (studio_render.c).
-Function matches against Reptar's hooks (for porting them): HANDOFF "Studio Tour".
+Function matches against Reptar's hooks (for porting them): recomp/TECHNICAL.md "Studio Tour".
 """
 
 # address -> purpose: the function starts with `if (rt_hook_XXXXXXXX()) return;` (studio/studio_hooks.c)

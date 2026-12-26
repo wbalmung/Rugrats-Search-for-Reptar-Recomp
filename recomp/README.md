@@ -5,6 +5,8 @@ into `Rugrats.exe`, a native x86-64 Windows program. No emulator core: the game'
 code is translated to C and compiled. A small native runtime stands in for the PS1 hardware
 (GPU, GTE, SPU, CD, pad, BIOS).
 
+Findings about the games and the engine, file formats and common pitfalls are in [TECHNICAL.md](TECHNICAL.md).
+
 ## Build
 
 ```
@@ -889,8 +891,8 @@ these 4 are skipped (`--levels all` runs them anyway), because the released game
 - 19 Be Bad: a cut level. Its file-table slots (table `0x800B2C40`, 8 bytes per id: sector, size) are zeroed, e.g.
   id 453 = LEVEL19.BIN, so the loader reads stack junk as the size and MemAlloc fails. Most of its data IS on the
   disc, orphaned, in `DATA/DB19/` (LEVEL19.BIN/.COL, DB19A.RAW, DB19ANM, DB19LP, TEXPOS; no MOD/FRM/ROT/HIE, SFX or
-  voice). With the slots filled and models borrowed from another level it loads and renders (see HANDOFF Session
-  log 2026-11-24 "Be Bad").
+  voice). With the slots filled and models borrowed from another level it loads and renders (see
+  [TECHNICAL.md](TECHNICAL.md#cut-levels), "Cut levels").
 - 22 Unused House: a cut house level (the living room, front room and closet) that nothing in the released game
   enters. Its FRM / ROT slots (ids 328 / 360) are zeroed, so from the hub it fails to load. The game's name table
   calls it Multiplayer Golf and its camera table gives it the multiplayer camera, but the menu's Multiplayer
@@ -1100,8 +1102,8 @@ and 15 single models, n-Space test content) are baked once each into room 38's g
 and the Pig Cop scaled to 1560 units, a little taller than Tommy's 1421; rest pose, static, no collision, simple baked light; sub-meshes kept within the released limits of ~110 vertices / ~128
 polygons, larger ones blacked out the room). Debug: `RUGRATS_ICMDUMP=<dir>` writes the converted files (private).
 Be Bad (db 19) is restored on the way there (`bebad_restore` in hooks.c: file slots, models and animations from the
-Training Level, db 16, which has Tommy's stair animations; single-player camera; unfinished greybox level, see HANDOFF
-Session log 2026-11-24).
+Training Level, db 16, which has Tommy's stair animations; single-player camera; unfinished greybox level, see
+[TECHNICAL.md](TECHNICAL.md#cut-levels), "Cut levels").
 Unused House (db 22) is restored the same way (`db22_restore` in hooks.c, `db22_start` in cdrom.c): its own
 animation files hang the keyframe loader (`800551a8`), so it gets Touchdown Tommy's (db 21; `RUGRATS_DB22ANIM=<db>`
 picks another); single-player camera; db 21's music. Tommy's start record (LP record 46, read from the disc sector)

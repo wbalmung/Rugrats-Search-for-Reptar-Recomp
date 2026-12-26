@@ -165,7 +165,9 @@ version or an emulator); the disc screen offers **Import saves** too. The APK co
 `python -I recomp/tools/make_installer.py` (details in [recomp/README.md](recomp/README.md#android)).
 
 Full details (controls, every option, how the recompiler and runtime work, debugging switches):
-[recomp/README.md](recomp/README.md).
+[recomp/README.md](recomp/README.md). What we learned about both games and the engine (addresses, file formats, high frame
+rate and widescreen pitfalls, cut levels), for modders and other recompilation projects:
+[recomp/TECHNICAL.md](recomp/TECHNICAL.md).
 
 ## Linux
 

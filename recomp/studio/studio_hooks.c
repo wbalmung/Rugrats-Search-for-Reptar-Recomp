@@ -270,7 +270,7 @@ int rt_hook_80088790(void) {
     return 1;
 }
 
-/* Kart wall slide finish (off by default; RUGRATS_SLIDEFIX=1 = on: mixed results, see HANDOFF). A kart that touches a wall at a glancing angle slides along
+/* Kart wall slide finish (off by default; RUGRATS_SLIDEFIX=1 = on: mixed results: some races bounce less, some more). A kart that touches a wall at a glancing angle slides along
    it: the probe 8005d74c finds the wall (+0x2e0 0x200), 80054900 probes along it (8005e394) and moves on. Head on, or
    when that probe is blocked too, 80084cac bounces it (8008ad74, speed x -0.6). Found 2026-12-24 in race db 19 (state
    kart_race_db19_wall, Cross held into the first wall): sliding there the kart meets a small step in the wall (z

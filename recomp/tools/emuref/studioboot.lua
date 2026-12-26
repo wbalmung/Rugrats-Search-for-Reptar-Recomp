@@ -1,5 +1,5 @@
 -- Rugrats: Studio Tour boot in PCSX-Redux (no injection): Start at vsync 900, then from 1700 every 400 vsyncs Start
--- and 200 later Cross (the presses of the port test runs in HANDOFF "Studio Tour"); raw 16-bit screenshots
+-- and 200 later Cross (the same presses as the port's own test runs); raw 16-bit screenshots
 -- sNNNNN_WxH_16.raw every SB_EVERY vsyncs (raw2png.py). SB_DIR = output folder (forward slashes), SB_VSYNCS = length.
 local DIR = os.getenv('SB_DIR')
 local LAST = tonumber(os.getenv('SB_VSYNCS') or '12000')

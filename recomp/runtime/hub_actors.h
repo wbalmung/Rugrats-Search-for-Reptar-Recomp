@@ -91,7 +91,7 @@ static PosedActor pa_stu = { "stu", "STU", 0xf, 35194, 4512, 1, 426, 536, { 1838
        joint's rotation axes are a MIRRORED frame of the mesh frame (det -1) and entries apply as Rx*Ry*Rz in it
        (verified: predicted matrices of four combined angles to 0.003). Wrist angles above = the turn that maps the
        measured matrix (freecam 15800,6050,-13700,0,0, no wrist entries) to fingers -> monitor, face up; re-solve if the
-       arm entries change (scratch solvefor.py, notes in HANDOFF). */
+       arm entries change (solved offline). */
 } };
 /* Angelica under the backyard tree (2026-12-17, user): sits on the lawn with her back to the trunk (tree prop 565,
    trunk centre 27530,42443, floor y 1393), in the notch of its flared foot that faces the yard (40 degrees from +x

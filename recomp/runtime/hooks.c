@@ -1298,7 +1298,7 @@ static int hubblk_done;   /* hub alphabet block shown this level load (hooks_hub
 void hooks_gifts_reset(void);
 int rt_hook_80046340(void) { hubblk_done = 0; hooks_gifts_reset(); hubrooms_pool(cpu.r[4]); return 0; }
 void hooks_keep_progress_snap(void);
-/* Cutscene Music (opt.cine_music, user 2026-11-28; game bug, HANDOFF Session log). 8006ee14 = the game's music stop:
+/* Cutscene Music (opt.cine_music, user 2026-11-28; game bug, see TECHNICAL.md). 8006ee14 = the game's music stop:
    for the level's sequences (music block gp+0x4b8: +8 SEP id, +0xa / +0xb seq, -1 = none) it calls libsnd SsSepStop
    800a8d00 only when 800a5e88 says the sequence is playing (libsnd seq struct [0x800E9D00 + 4*sep] + 176*seq, byte
    +0x14). That byte is set by libsnd's tick, not by the play / resume call itself (those only set +0x98 bit 0, plus
@@ -5473,7 +5473,7 @@ int rt_hook_800818e0(void) {
 
 /* Restored Lines (opt.voice_restore). Each level's SPEECHTB.DAT lists its voice clips by id; 116 ids (133 entries,
    ~5.7 min) are never requested by the game: not by any call site, id list in the EXE (0x800B9220.., 0x800B96C8..),
-   level trigger or hint object (survey 2026-11-17, HANDOFF). 2026-11-24: 44 ids taken out that the game does request
+   level trigger or hint object (survey 2026-11-17). 2026-11-24: 44 ids taken out that the game does request
    (the survey missed computed ids and literals far from the call): golf hole ends / ball lines 70 270 336-338 347
    586-589 598 809-812 820 868 939 949 995 (8007a9d8, golf chatter; audible through Golf Reactions); Reptar 2010's
    chatter 80080cd8 1123-1132 (1123 + rand%10), 1181 (once), 1182 1184 1186-1194 (1182 + rand%13, 1183/1185 -> +1);
@@ -5637,7 +5637,7 @@ int rt_hook_8008d8e8(void) {
     return 0;
 }
 
-/* ---- Golf Reactions (opt.voice_golf, user 2026-11-18; HANDOFF has the trace) ------------------------------------
+/* ---- Golf Reactions (opt.voice_golf, user 2026-11-18) ------------------------------------
    Golf holes are db 23..31 (all use Ice Cream Mountain's DB08 voice bank). Golf character = player obj +0x15c:
    1 Tommy, 2 Chuckie, 3 Angelica, 4 Lil, 5 Phil. Hole index = 80057d50(db) (table below), par = byte 0x800B7FFC[idx],
    strokes = player +0x1b6[idx] (counted at ball launch, 8005fcb8).
@@ -5883,7 +5883,7 @@ int rt_hook_8005fcb8(void) {
    result): on the target (player +248 = object type 812) stage 3 calls 8007db6c EVERY frame, which queues event 57
    -> 8007dbf4 (player swap to object 600, object 508's callback starts a cinematic from CINEPAKA.BIN, which takes
    the CD drive at once, event 58 -> diving board, stage 5); miss -> event 56, ride again. The game says nothing
-   there; 762 has no call site, list or trigger (HANDOFF). Here: the first 8007db6c call starts 762 (or waits for a
+   there; 762 has no call site, list or trigger (TECHNICAL.md, Sound). Here: the first 8007db6c call starts 762 (or waits for a
    ride line 743 766 804 still playing) and is skipped (circus_hold). While it plays, stage 3 keeps running each
    frame: both its outcomes are skipped, 8007db6c (hit) and 8007db90 (miss, event 56: the hit must not turn into a
    miss if the object under the trike changes meanwhile). When the voice is idle again (or after 5 s) we call the

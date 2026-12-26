@@ -87,7 +87,7 @@ int cd_disc_file(const char *path, uint32_t *lba, uint32_t *size) {
    rewritten as their sectors are read: the green entry of a neighbouring ceiling quad, corners in that quad's order
    (theirs are turned 90 degrees, same facing). Only when the sector still holds the disc's bytes (USA disc, SHA1
    checked by the installer; a mod's own file is left alone). Gate: Minor Fixes (opt.bath_ceiling; Hub World /
-   Let There Be Light Fixes until 2026-12-03). Table made offline from the disc files (HANDOFF 2026-12-01). RUGRATS_BATHCEIL=0/1. */
+   Let There Be Light Fixes until 2026-12-03). Table made offline from the disc files (same rule as hubrooms.c bath_ceiling_fix). RUGRATS_BATHCEIL=0/1. */
 static const struct { uint32_t lba; uint16_t off; uint8_t db, old[8], neu[8]; } bath_fix[] = {
     { 116258u, 0x744,  1, { 0x26, 0x23, 0x31, 0x2e, 0x8c, 0x02, 0x00, 0x00 }, { 0x23, 0x2e, 0x26, 0x31, 0x01, 0x01, 0x00, 0x00 } }, /* entry 652 -> 257 */
     { 116258u, 0x74c,  1, { 0x1b, 0x18, 0x26, 0x23, 0x65, 0x01, 0x00, 0x00 }, { 0x18, 0x23, 0x1b, 0x26, 0x01, 0x01, 0x00, 0x00 } }, /* entry 357 -> 257 */
