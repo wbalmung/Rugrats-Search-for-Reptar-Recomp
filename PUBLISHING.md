@@ -32,8 +32,8 @@ would have to be rewritten and the repo may already be copied). These rules are 
 `RecompLauncher.cmd` (what that file runs: starts `recomp/launcher.py` with the bundled Python), `.gitignore`,
 `.gitattributes`, and `recomp/` source files (`.c .h .py
 .lua .md .txt .hlsl .java .html .HC .S .ld`; the last three are `recomp/templeos/`; shader source we wrote, never compiled shaders: `.spv` files are build output; `.java` is the
-Android installer app in `recomp/android/`; `.html` is the pose editor `recomp/tools/posekit.html`, which loads three.js
-from a CDN and never holds game data: character exports from `posekit.py` and saved `.pose.json` projects stay local), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
+Android installer app in `recomp/android/`; `.html` is the level / model viewer and pose editor `recomp/tools/posekit.html`, which loads three.js
+from a CDN, reads the player's own disc in the browser and never holds game data: character exports from `posekit.py` and saved `.pose.json` projects stay local), plus `recomp/mods/<id>/mod.ini` (example mods we wrote: names, addresses and values only;
 never a file from the game, never a mod someone else made without their licence). Example mods may also carry
 `.txt` files we wrote ourselves (e.g. `custom_hint/hint01.txt`); never a file extracted from the disc, an edited
 copy of one, or a `.bps` patch (patches carry the changed game bytes; they belong to mod authors, not this repo). Hardware constants from the psx-spx docs are fine; tables copied out of the game are not.

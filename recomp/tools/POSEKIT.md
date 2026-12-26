@@ -1,55 +1,59 @@
-# Pose Kit editor (`posekit.html`)
+# Viewer and Pose Kit (`posekit.html`)
 
-Pose and animate the game's characters, then play the result in the game. It also shows the whole level, so you
-can look down on it from above and place characters by clicking. The editor is one HTML file: open it in
-Chrome or Edge (double-click). It needs the internet once to load three.js; nothing else is installed.
+Look at every level, model and animation in the game, and pose and animate the characters. It is one HTML file: open
+it in Chrome or Edge (double-click). It needs the internet to load three.js; nothing else is installed.
 
-## 1. Get a character export
+## 1. Open your disc
 
-The editor shows the characters of one level, taken from a save state of that level. For the backyard, use any
-save in the house (the hub, db 1):
+**Open disc…** and pick your own disc image, the `.bin` file (or drop it on the view). Any region works; a `.chd`
+must be turned into `.bin` first. The page reads the levels straight from it. It never changes it, copies it or sends
+it anywhere. Next time, one click on **Reopen** is enough (Chrome and Edge).
 
-```bat
-python -I recomp\tools\posekit.py "Rugrats - Test Build\saves\rugrats_slot1.state"
-```
+Pick a level at the top left, or step with ◀ ▶. The cut levels and the test level are in the list too.
 
-This takes a few seconds and writes `build\posekit\rugrats_slot1.json`. It lists where every character stood;
-a save made where you want to put someone gives you that spot's coordinates (Tommy's position).
+## 2. Level tab
 
-The export also holds the level as it was loaded in that save: every room, the furniture and other props, with
-their textures. With the Hub World Enhancements option on, that includes the family room, garage and closet.
+The level opens in an **aerial view**: all of it, seen from straight above. **Start point** goes to where the player
+starts.
 
-The export holds models and textures from your disc: keep it on your PC, never share or commit it.
+- Left-drag turns, right-drag pans, the wheel zooms. **W A S D** fly, **Q** / **E** go down / up, **Shift** is faster.
+  Double-click a spot to turn around it.
+- **Click** anything to see what it is: object number, script id, model, room, position, and where a level entrance
+  leads. **Show the model** opens it in the Models tab.
+- *Rooms* and *Objects* list everything in the level. The filter takes a name, a number or `room 12`.
+- **Cut above** hides everything higher than the height you set. The house has two floors: drag it until the upstairs
+  disappears to see into the ground floor.
+- **Paths** shows the routes characters walk. **Unused** shows objects the level file lists but the game never shows;
+  a red box marks an object with no model in this level.
+- **Back faces** also draws walls and ceilings from behind. The game never does, which is why walls you look at from
+  outside the room are see-through.
 
-Exports made before the level viewer existed have no level in them: make the export again.
+You see the level as its files describe it. What the game or the port adds, moves or hides while playing (the hub's
+added rooms, for example) is not there. To see a level as it was at one moment, see *Exports* at the end.
 
-## 2. Load it
+Ice Cream Mountain is stored in an older format: its rooms and models show, its objects don't, and grey checks stand
+for textures that are not on the disc (the test level's walls have none either). Be Bad has no models of its own and borrows the Training Level's, as in the port.
 
-**Load characters…** (or drop the file on the view) and pick the export. If you worked on a scene before, the
-editor offers to bring it back.
+## 3. Models tab
 
-## 3. Look around the level
+**This level** or **Entire game**: every character and model as a picture. Click one to look at it. **Find it in the
+level** goes to it (press again for the next one); **Which levels have it?** lists them.
 
-The editor opens on an **aerial view**: the whole level seen from straight above.
+Characters play their animations: pick one on the right, change the speed, or drag *Frame*. The numbers are the game's
+own action numbers. Dimmed animations belong to other characters with the same bones, or are started some other way.
 
-- **Aerial view** goes back to it at any time. **Above actor** looks straight down on the selected actor.
-- Left-drag orbits, right-drag pans, the wheel zooms.
-- **Level** / **Props** show or hide the rooms and the furniture.
-- **Cut above** hides everything higher than the height you set. The house has two floors: drag it until the
-  upstairs disappears to see into the ground floor (kitchen, living room, stairs). It also takes off ceilings and
-  tree tops that are in the way.
-- **Back faces** also draws walls and ceilings from behind. The game never does, which is why walls you look at
-  from outside the room are see-through: that is normal.
+The disc has no names for models or characters. The character names here were given by hand from what they look like.
+
+The rest of this page is the **Pose** tab.
 
 ## 4. Add actors
 
-Pick a character in *Actors in this scene* and press **Add**. A character the save parks off the map (the babies
-and Angelica, when they aren't in the hub) is put on the floor in the middle of the view, so point the view at the
-spot first. Each character exists once in the level, so each can be
+Pick a character in *Actors in this scene* and press **Add**. A character without a place in the level (in the hub:
+everyone but Tommy) is put on the floor in the middle of the view, so point the view at the spot first. Each character exists once in the level, so each can be
 added once (Tommy is the player and does nothing in the game). **Remove** takes the selected actor out.
 
 *Selected actor* sets its name, spot (x, y, z) and turn (yaw, degrees). The numbers are the game's world coordinates:
-y points **down**, so a smaller y is higher. Or press **Move actor** (G) and drag the arrows.
+y points **down**, so a smaller y is higher, and a character's position is its hip, not its feet. Or press **Move actor** (G) and drag the arrows.
 
 **Shift+click** the level to put the selected actor on that spot (floor, lawn, table top). With Auto key on, it
 becomes a key, so you can move a character across the yard by Shift+clicking at different times.
@@ -57,13 +61,15 @@ becomes a key, so you can move a character across the yard by Shift+clicking at 
 ## 5. Pose
 
 - **Start from a game pose:** *Poses from the game's cutscenes* lists poses of that character from the intro and the
-  other cutscenes. Pick one or step with ◀ ▶. The actor keeps its facing unless *also the facing direction* is
+  other cutscenes (press **Read the cutscenes** once). Pick one or step with ◀ ▶. The actor keeps its facing unless *also the facing direction* is
   ticked.
+- **Start from an animation:** *Poses from the level's animations*: pick one and drag *Frame*. **Use whole animation**
+  turns all of it into keys, with the game's timing.
 - **Pick a bone:** click a body part in the view, or a name in *Bones*. Grey rows are parts the game gives no bone
   number (they follow their parent and cannot be posed).
 - **Turn it:** drag the rings (**Rotate bone**, R), or use the x / y / z sliders. Numbers can be typed. **Local axes**
   (L) switches the rings between the bone's own axes and the world's.
-- **Pose tools:** *Reset bone* / *Reset pose* go back to the pose in the save state, *Build pose* is the model with
+- **Pose tools:** *Reset bone* / *Reset pose* go back to the pose the actor was added with, *Build pose* is the model with
   no rotations (arms out), *Copy pose* / *Paste pose* work between actors with the same skeleton.
 
 Bone names: 0 pelvis, 1-3 left thigh / shin / foot, 5-7 right, 9 chest, 10-12 left upper arm / forearm / hand, 13-15
@@ -100,14 +106,28 @@ everyone.
 A `.pose.json` holds only our own numbers (rotations, positions, times), so it can be shared. Hand it over when a
 scene is done and it gets built into the game.
 
+## Exports: a level at one moment
+
+The disc has the level at its start. To pose against the level as it was in a save (with the hub's added rooms, moved
+furniture, and everyone's current spot), make an export and open it with **Load export…**:
+
+```bat
+python -I recomp\tools\posekit.py "Rugrats - Test Build\saves\rugrats_slot1.state"
+```
+
+It writes `build\posekit\rugrats_slot1.json`. That file holds models and textures from your disc: keep it on your PC,
+never share or commit it. Projects work the same with both.
+
 ## Keys
 
 | Key | Does |
 | --- | --- |
 | Left-drag / right-drag / wheel | orbit / pan / zoom |
+| 1 / 2 / 3 | Level / Models / Pose tab |
+| W A S D, Q / E, Shift | fly, down / up, faster |
 | R / G | rotate bone / move actor |
 | L | local or world axes |
-| F | focus on the selected actor |
+| F | look at the selection |
 | Shift+click | put the selected actor on the clicked spot |
 | Space | play / pause |
 | K | set key |

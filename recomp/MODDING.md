@@ -296,28 +296,23 @@ player's own disc to work. Don't put files extracted from the disc (or edited co
 share. `[files]` is meant for files that are entirely your own work: your own text, pictures you drew, sounds you
 recorded.
 
-## Posing and animating characters: the Pose Kit
+## Viewing the game's levels and models, and posing characters: the Pose Kit
 
-Two parts: `recomp/tools/posekit.py` exports a level's characters (models, textures, current poses, plus about 2,900
-poses from the cutscenes on your disc), and `recomp/tools/posekit.html` is the editor. The game plays what you save.
-The editor also shows the level (rooms and props read from the same save, so the hub's added rooms are in it), with an
-aerial view, a height cut for the house's two floors, and Shift+click to place a character.
-The editor's own instructions: [tools/POSEKIT.md](tools/POSEKIT.md).
+`recomp/tools/posekit.html` opens your own disc image in the browser and shows every level, model, character and
+animation in the game: no exports, no extracted files. Handy for modding: click an object in a level for its object
+number, model number, script id, room and position. It is also a pose editor, and the game plays what you save.
+Instructions: [tools/POSEKIT.md](tools/POSEKIT.md).
 
-1. Export, from a save state of the level (the hub, db 1, for the backyard):
+To put your own pose or animation in the game:
 
-   ```bat
-   python -I recomp\tools\posekit.py "Rugrats - Test Build\saves\rugrats_slot1.state"
-   ```
-
-   It runs the dev build (`build\Rugrats.exe`) on the state for a few seconds and writes
-   `build\posekit\rugrats_slot1.json`. That file holds game data: keep it on your PC, never share it.
-2. Open `recomp\tools\posekit.html` in Chrome or Edge (double-click; it needs the internet once for three.js).
-   **Load characters…** and pick the export. **Add** a character, type its spot (x y z yaw, the game's world
-   coordinates; the export lists where everyone was, so a save near the spot you want gives you the numbers),
-   pick a starting pose under *Poses from the game's cutscenes*, then click body parts and drag the rings (or use
-   the x / y / z sliders). With **Auto key** on, every change is a key at the current time; move the time, change
-   the pose, and the editor blends between keys. **Back and forth** plays the clip forwards then backwards.
+1. Open `recomp\tools\posekit.html` in Chrome or Edge (double-click; it needs the internet for three.js), press
+   **Open disc…** and pick your `.bin`. Choose the level and the **Pose** tab.
+2. **Add** a character and Shift+click the spot it should stand on. Pick a starting pose (from the level's animations or
+   the game's cutscenes), then click body parts and drag the rings (or use the x / y / z sliders). With **Auto key** on,
+   every change is a key at the current time; move the time, change the pose, and the editor blends between keys.
+   **Back and forth** plays the clip forwards then backwards.
+   To work in a level as it was in a save (the hub's added rooms are only there), `posekit.py` exports it:
+   see *Exports* in the instructions. Exports hold game data: never share them.
 3. **Save as…** `posekit.pose.json` into the game's folder (next to `Rugrats.exe`) and tick **Live**: every change
    is written at once and the running game picks it up within a second. Without Chrome / Edge's file access the
    file goes to your downloads folder: copy it next to `Rugrats.exe`. `RUGRATS_POSEFILE=<path>` points the game at

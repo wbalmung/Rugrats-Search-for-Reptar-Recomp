@@ -2,19 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Rugrats Pose Kit</title>
-<!-- Pose editor for the native port's posed characters. Open this file in a browser (no server needed), load a
-     character export made by recomp/tools/posekit.py, pose and animate, then Save the project (.pose.json).
-     The project holds only our own numbers (bone rotations, positions, times), never game data. -->
+<title>Rugrats Viewer and Pose Kit</title>
+<!-- Level and model viewer for the whole game, and the pose editor for the native port's posed characters. Open this
+     file in a browser (no server needed) and pick your own disc image: every level, model and animation is read from it
+     here in the page. Pose and animate in the Pose tab, then Save the project (.pose.json), which holds only our own
+     numbers (bone rotations, positions, times). This file holds no game data. How to use it: POSEKIT.md. -->
 <style>
   :root { --bg:#1d1f24; --panel:#262930; --line:#3a3e48; --text:#e4e6eb; --dim:#9aa0ac; --acc:#5aa2ff; --key:#ffb648; }
   * { box-sizing: border-box; }
+  :root { color-scheme: dark; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px system-ui, sans-serif; overflow:hidden; }
   #app { display:grid; grid-template-columns: 290px 1fr 270px; grid-template-rows: 1fr 132px; height:100%; }
+  body:not([data-tab=pose]) #app { grid-template-rows: 1fr; }
+  body:not([data-tab=pose]) #left { grid-row:1; }
+  body:not([data-tab=pose]) #timeline { display:none; }
+  body[data-tab=level] [data-in]:not([data-in~=level]), body[data-tab=models] [data-in]:not([data-in~=models]), body[data-tab=pose] [data-in]:not([data-in~=pose]), [hidden] { display:none !important; }
   #left, #right { background:var(--panel); overflow-y:auto; padding:10px; }
   #left { grid-row:1 / 3; border-right:1px solid var(--line); }
   #right { grid-row:1; grid-column:3; border-left:1px solid var(--line); }
-  #view { position:relative; grid-row:1; grid-column:2; }
+  #view { position:relative; min-width:0; overflow:hidden; grid-row:1; grid-column:2; }
   #view canvas { display:block; }
   #timeline { grid-column:2 / 4; grid-row:2; background:var(--panel); border-top:1px solid var(--line); padding:8px 10px; }
   h3 { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
@@ -44,6 +50,18 @@
   #bar .key { position:absolute; top:5px; width:11px; height:11px; margin-left:-5px; background:var(--key); transform:rotate(45deg); border:1px solid #0008; cursor:grab; }
   #bar .key.sel { background:#fff; }
   #bar .head { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--acc); margin-left:-1px; pointer-events:none; }
+  .tabs { display:flex; margin:10px 0 4px; }
+  .tabs button { flex:1; border-radius:0; margin-left:-1px; }
+  .tabs button:first-child { border-radius:4px 0 0 4px; margin-left:0; } .tabs button:last-child { border-radius:0 4px 4px 0; }
+  .checks { gap:4px 12px; } .checks label { min-width:0; }
+  .dim, .item.other { color:var(--dim); } h3 span { text-transform:none; }
+  .item .dim { font-size:12px; }
+  table { border-collapse:collapse; margin:6px 0; } td { padding:2px 10px 2px 0; vertical-align:top; } td:first-child { color:var(--dim); white-space:nowrap; }
+  #tiles { display:grid; grid-template-columns: repeat(3, 1fr); gap:5px; margin-top:6px; }
+  .tile { height:108px; border:1px solid var(--line); border-radius:4px; cursor:pointer; text-align:center; font-size:11px; overflow:hidden; position:relative; background:#2b2f38; }
+  .tile canvas { display:block; width:100%; height:88px; object-fit:contain; }
+  .tile span { position:absolute; left:0; right:0; bottom:1px; }
+  .tile:hover { border-color:#6d7380; } .tile.sel { border-color:var(--acc); background:#2f4a6e; }
   kbd { background:#333845; border:1px solid #4a5060; border-radius:3px; padding:0 4px; font-size:11px; }
 </style>
 <script type="importmap">
@@ -53,100 +71,179 @@
 } }
 </script>
 </head>
-<body>
+<body data-tab="level">
 <div id="app">
   <div id="left">
-    <h3>Files</h3>
+    <h3>Game disc</h3>
     <div class="row">
-      <button id="bLoadChars" title="A character export made by posekit.py (build/posekit/*.json)">Load characters…</button>
+      <button id="bDisc" title="Your own Rugrats: Search for Reptar disc image (the .bin file). It is only read, never changed or sent anywhere.">Open disc…</button>
+      <button id="bReopen" hidden></button>
     </div>
-    <div class="row">
-      <button id="bOpen">Open project…</button>
-      <button id="bSave" title="Ctrl+S">Save project</button>
-      <button id="bSaveAs">Save as…</button>
+    <div class="hint" id="discInfo">Pick your disc's .bin file.</div>
+    <div class="row" id="levelRow" style="flex-wrap:nowrap" hidden>
+      <button id="lvPrev" title="Previous level">◀</button>
+      <select id="lvSel" style="flex:1; min-width:0" title="Level"></select>
+      <button id="lvNext" title="Next level">▶</button>
     </div>
-    <div class="row"><label style="min-width:0" title="Every change is written to the saved file at once. Save it as posekit.pose.json in the game's folder and the running game shows it within a second."><input type="checkbox" id="live"> Live: write every change to the file</label></div>
-    <div class="hint" id="fileInfo">No characters loaded.</div>
+    <div class="tabs">
+      <button data-go="level" title="1">Level</button><button data-go="models" title="2">Models</button><button data-go="pose" title="3">Pose</button>
+    </div>
 
-    <h3>Level</h3>
-    <div class="row">
-      <label style="min-width:0"><input type="checkbox" id="lvShow" checked> Level</label>
-      <label style="min-width:0"><input type="checkbox" id="lvProps" checked> Props</label>
-      <label style="min-width:0" title="Draw walls and ceilings from behind too (the game doesn't)"><input type="checkbox" id="lvBack"> Back faces</label>
+    <div data-in="level pose">
+      <h3>Show</h3>
+      <div class="row checks">
+        <label><input type="checkbox" id="lvShow" checked> Rooms</label>
+        <label><input type="checkbox" id="lvProps" checked> Objects</label>
+        <label data-in="level"><input type="checkbox" id="lvChars" checked> Characters</label>
+        <label data-in="level"><input type="checkbox" id="lvPick" checked> Pickups</label>
+        <label data-in="level" title="The points and lines the characters walk along"><input type="checkbox" id="lvPath"> Paths</label>
+        <label data-in="level" title="Objects the level file lists but the game never shows. Red box: its model is not in this level's files."><input type="checkbox" id="lvCutObj"> Unused</label>
+        <label title="Draw walls and ceilings from behind too (the game doesn't)"><input type="checkbox" id="lvBack"> Back faces</label>
+      </div>
+      <div class="row">
+        <button id="lvAerial" title="Look straight down on the whole level">Aerial view</button>
+        <button id="lvInside" title="Stand where the player starts" data-in="level">Start point</button>
+        <button id="lvAerialSel" title="Look straight down on the selected actor" data-in="pose">Above actor</button>
+      </div>
+      <div class="slider" style="grid-template-columns: 70px 1fr 58px" title="Hide everything higher than this (game y: smaller = higher). Use it to look into a floor from above.">
+        <label style="min-width:0">Cut above</label><input type="range" id="lvCut"><input type="number" id="lvCutN">
+      </div>
     </div>
-    <div class="row">
-      <button id="lvAerial" title="Look straight down on the whole level">Aerial view</button>
-      <button id="lvAerialSel" title="Look straight down on the selected actor">Above actor</button>
-    </div>
-    <div class="slider" style="grid-template-columns: 70px 1fr 58px" title="Hide everything higher than this (game y: smaller = higher). Use it to look into a floor from above.">
-      <label style="min-width:0">Cut above</label><input type="range" id="lvCut"><input type="number" id="lvCutN">
-    </div>
-    <div class="hint">Shift+click the level to put the selected actor there.</div>
 
-    <h3>Actors in this scene</h3>
-    <div class="row">
-      <select id="addChar"></select>
-      <button id="bAdd">Add</button>
-      <button id="bDel" title="Remove the selected actor">Remove</button>
+    <div data-in="level">
+      <h3>Rooms</h3>
+      <div class="row"><label style="min-width:0"><input type="checkbox" id="roomOnly"> Only the selected room</label></div>
+      <div class="list" id="rooms" style="max-height:150px"></div>
+      <h3>Objects <span id="objCount"></span></h3>
+      <div class="row"><input type="text" id="objFilter" placeholder="Filter: name, id, model, room 12" style="width:100%"></div>
+      <div class="list" id="objects" style="max-height:360px"></div>
     </div>
-    <div class="list" id="actors"></div>
 
-    <h3>Selected actor</h3>
-    <div id="actorPanel" class="hint">Select or add an actor.</div>
+    <div data-in="models">
+      <div class="row" style="margin-top:10px">
+        <button id="mdLevel" class="on">This level</button><button id="mdGame">Entire game</button>
+      </div>
+      <div class="row"><input type="text" id="mdFilter" placeholder="Filter: name, model or object number" style="width:100%"></div>
+      <div class="hint" id="mdInfo"></div>
+      <div id="tiles"></div>
+    </div>
 
-    <h3>Bones</h3>
-    <div class="list" id="bones" style="max-height:330px"></div>
+    <div data-in="pose">
+      <h3>Files</h3>
+      <div class="row">
+        <button id="bOpen">Open project…</button>
+        <button id="bSave" title="Ctrl+S">Save project</button>
+        <button id="bSaveAs">Save as…</button>
+      </div>
+      <div class="row">
+        <button id="bRestore" hidden></button>
+        <button id="bLoadChars" title="A level as it was in a save state, made by posekit.py (build/posekit/*.json). Not needed for the disc's own levels.">Load export…</button>
+      </div>
+      <div class="row"><label style="min-width:0" title="Every change is written to the saved file at once. Save it as posekit.pose.json in the game's folder and the running game shows it within a second."><input type="checkbox" id="live"> Live: write every change to the file</label></div>
+      <div class="hint" id="fileInfo">No characters loaded.</div>
+
+      <h3>Actors in this scene</h3>
+      <div class="row">
+        <select id="addChar" style="max-width:150px"></select>
+        <button id="bAdd">Add</button>
+        <button id="bDel" title="Remove the selected actor">Remove</button>
+      </div>
+      <div class="list" id="actors"></div>
+      <div class="hint">Shift+click the level to put the selected actor there.</div>
+
+      <h3>Selected actor</h3>
+      <div id="actorPanel" class="hint">Select or add an actor.</div>
+
+      <h3>Bones</h3>
+      <div class="list" id="bones" style="max-height:330px"></div>
+    </div>
   </div>
 
   <div id="view">
-    <div id="drop">Load a character export (<b>build/posekit/*.json</b>, made by<br><code>python -I recomp/tools/posekit.py &lt;save state&gt;</code>)<br>or drop it here.</div>
+    <div id="drop"><div>Open your <b>Rugrats: Search for Reptar</b> disc image (<b>.bin</b>)<br>with <b>Open disc…</b>, or drop it here.<br><br>
+      <span class="hint">Every level, model and animation is read straight from it.<br>Nothing is changed, copied or uploaded.</span></div></div>
     <div id="hud">
-      <button id="mRot" class="on" title="R">Rotate bone</button>
-      <button id="mMove" title="G">Move actor</button>
-      <button id="mLocal" class="on" title="Gizmo axes follow the bone (L)">Local axes</button>
-      <button id="mShade" title="Simple lighting, easier to judge depth">Shading</button>
+      <button id="mRot" class="on" title="R" data-in="pose">Rotate bone</button>
+      <button id="mMove" title="G" data-in="pose">Move actor</button>
+      <button id="mLocal" class="on" title="Gizmo axes follow the bone (L)" data-in="pose">Local axes</button>
+      <button id="mShade" title="Simple lighting, easier to judge depth" data-in="models pose">Shading</button>
       <button id="mFocus" title="F">Focus</button>
     </div>
     <div id="status"></div>
   </div>
 
   <div id="right">
-    <h3>Bone rotation</h3>
-    <div id="bonePanel" class="hint">Click a body part or pick a bone.</div>
+    <div data-in="level">
+      <h3>Selected</h3>
+      <div id="inspector" class="hint">Click something in the level, or pick it from the lists.</div>
+      <h3>Help</h3>
+      <div class="hint">
+        Left-drag turns, right-drag pans, wheel zooms. Fly with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>Q</kbd> down,
+        <kbd>E</kbd> up, <kbd>Shift</kbd> faster. Double-click a spot to turn around it.<br>
+        Click an object or a wall to see what it is. <kbd>F</kbd> looks at the selection, <kbd>Esc</kbd> clears it.<br>
+        Walls seen from outside a room are see-through, as in the game; <b>Back faces</b> fills them in.<br>
+        The level is shown as its files describe it: things the game (or the port) moves, adds or hides while playing are at
+        their starting places.
+      </div>
+    </div>
+    <div data-in="models">
+      <h3>Model</h3>
+      <div id="modelInfo" class="hint">Pick a model on the left.</div>
+      <div id="animBox" hidden>
+        <h3>Animations</h3>
+        <div class="row">
+          <button id="anPlay" title="Space">❚❚ Pause</button>
+          <label>Speed</label><select id="anSpeed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+        </div>
+        <div class="slider" style="grid-template-columns: 44px 1fr 58px"><label>Frame</label><input type="range" id="anFrame" min="0" step="1"><span id="anFrameN" class="hint"></span></div>
+        <div class="list" id="anims" style="max-height:420px"></div>
+        <div class="hint" id="animHint"></div>
+      </div>
+    </div>
+    <div data-in="pose">
+      <h3>Bone rotation</h3>
+      <div id="bonePanel" class="hint">Click a body part or pick a bone.</div>
 
-    <h3>Pose tools</h3>
-    <div class="row">
-      <button id="bResetBone" title="This bone back to the pose it had in the save state">Reset bone</button>
-      <button id="bResetAll" title="Every bone back to the save state's pose">Reset pose</button>
-    </div>
-    <div class="row">
-      <button id="bRest" title="Every bone with no rotation (the model's build pose)">Build pose</button>
-      <button id="bCopy">Copy pose</button>
-      <button id="bPaste">Paste pose</button>
-    </div>
-    <div class="row">
-      <button id="bUndo" title="Ctrl+Z">Undo</button>
-      <button id="bRedo" title="Ctrl+Y">Redo</button>
-    </div>
+      <h3>Pose tools</h3>
+      <div class="row">
+        <button id="bResetBone" title="This bone back to the pose the actor was added with">Reset bone</button>
+        <button id="bResetAll" title="Every bone back to the pose the actor was added with">Reset pose</button>
+      </div>
+      <div class="row">
+        <button id="bRest" title="Every bone with no rotation (the model's build pose)">Build pose</button>
+        <button id="bCopy">Copy pose</button>
+        <button id="bPaste">Paste pose</button>
+      </div>
+      <div class="row">
+        <button id="bUndo" title="Ctrl+Z">Undo</button>
+        <button id="bRedo" title="Ctrl+Y">Redo</button>
+      </div>
 
-    <h3>Poses from the game's cutscenes</h3>
-    <div class="row">
-      <button id="pPrev" title="Previous pose">◀</button>
-      <select id="pSel" style="width:150px"></select>
-      <button id="pNext" title="Next pose">▶</button>
-    </div>
-    <div class="row"><label style="min-width:0"><input type="checkbox" id="pRoot"> also the facing direction</label></div>
-    <div class="hint">Picking one puts that pose on the actor (undo with Ctrl+Z). Then adjust it.</div>
+      <h3>Poses from the level's animations</h3>
+      <div class="row"><select id="paSel" style="width:220px"></select></div>
+      <div class="slider" style="grid-template-columns: 44px 1fr 58px"><label>Frame</label><input type="range" id="paFrame" min="0" max="0" value="0"><span id="paN" class="hint"></span></div>
+      <div class="row"><button id="paKeys" title="Every frame of this animation becomes a key, with the game's own timing (replaces the actor's keys)">Use whole animation</button></div>
 
-    <h3>Help</h3>
-    <div class="hint">
-      Left-drag orbits, right-drag pans, wheel zooms. Click a body part to pick its bone, then drag the rings.<br>
-      With <b>Auto key</b> on, every change is stored as a key at the current time. Keys are in the bar below:
-      click one to jump to it, drag it to retime it, <kbd>Del</kbd> removes the selected key.<br>
-      <kbd>Space</kbd> play, <kbd>,</kbd>/<kbd>.</kbd> previous / next key, <kbd>K</kbd> set key,
-      <kbd>R</kbd>/<kbd>G</kbd> rotate / move, <kbd>F</kbd> focus.<br>
-      Coordinates are the game's (hub world units, y points down). <b>Save project</b> writes a .pose.json:
-      that file is what gets put into the game.
+      <h3>Poses from the game's cutscenes</h3>
+      <div class="row" id="pLoadRow"><button id="pLoad" title="Goes through the cutscenes on the disc once">Read the cutscenes</button></div>
+      <div class="row">
+        <button id="pPrev" title="Previous pose">◀</button>
+        <select id="pSel" style="width:150px"></select>
+        <button id="pNext" title="Next pose">▶</button>
+      </div>
+      <div class="row"><label style="min-width:0"><input type="checkbox" id="pRoot"> also the facing direction</label></div>
+      <div class="hint">Picking one puts that pose on the actor (undo with Ctrl+Z). Then adjust it.</div>
+
+      <h3>Help</h3>
+      <div class="hint">
+        Click a body part to pick its bone, then drag the rings.<br>
+        With <b>Auto key</b> on, every change is stored as a key at the current time. Keys are in the bar below:
+        click one to jump to it, drag it to retime it, <kbd>Del</kbd> removes the selected key.<br>
+        <kbd>Space</kbd> play, <kbd>,</kbd>/<kbd>.</kbd> previous / next key, <kbd>K</kbd> set key,
+        <kbd>R</kbd>/<kbd>G</kbd> rotate / move, <kbd>F</kbd> focus, <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly.<br>
+        Coordinates are the game's (y points down); a character's position is its hip. <b>Save project</b> writes a
+        .pose.json: that file is what gets put into the game.
+      </div>
     </div>
   </div>
 
@@ -167,8 +264,526 @@
     <div id="bar"></div>
   </div>
 </div>
+<input type="file" id="fDisc" accept=".bin,.img" hidden>
 <input type="file" id="fChars" accept=".json" hidden>
 <input type="file" id="fProj" accept=".json" hidden>
+
+<script id="disclib">
+// ---- The disc reader: every level, model, skeleton and animation, read straight from the player's own disc image.
+// A plain script (no imports, no page access), so it can be tested outside the browser. Formats: recomp/TECHNICAL.md,
+// "File formats". Nothing here holds game data.
+const RugDisc = (() => {
+  const SECTOR = 2352;
+  const LEVELS = {   // db -> name (the port's Level Select names)
+    1: "Pickles' Home (hub)", 2: "Grandpa's Teeth", 3: 'Incident on Aisle 7', 4: '7 Voyages of Cynthia', 5: 'Visitors from Outer Space',
+    6: 'Toy Palace', 7: 'Reptar 2010', 9: 'The Mysterious Mr. Friend', 10: "Chuckie's Glasses", 11: 'Circus Angelicus',
+    12: 'Let There Be Light', 13: 'Cookie Race', 14: 'The Return of Mr. Friend', 15: 'Mirrorland', 16: 'Training Level',
+    17: 'Gold Rush', 18: 'Egg Hunt', 20: 'No More Cookies', 21: 'Touchdown Tommy', 25: 'Golf: hole 1', 28: 'Golf: hole 2',
+    24: 'Golf: hole 3', 29: 'Golf: hole 4', 23: 'Golf: hole 5', 30: 'Golf: hole 6', 26: 'Golf: hole 7', 31: 'Golf: hole 8',
+    27: 'Golf: hole 9', 8: 'Ice Cream Mountain (cut level)', 19: 'Be Bad (cut level)', 22: 'Unused House (cut level)',
+    0: 'Animation Testing Database (test level)' };
+  const LEVEL_ORDER = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 25, 28, 24, 29, 23, 30, 26, 31, 27, 8, 19, 22, 0];
+  const nn = n => String(n).padStart(2, '0');
+
+  // little-endian reader over a Uint8Array
+  class Bin {
+    constructor(u8) { this.b = u8; this.v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); this.n = u8.length; }
+    u8(o) { return this.b[o]; }
+    u16(o) { return this.v.getUint16(o, true); }
+    s16(o) { return this.v.getInt16(o, true); }
+    u32(o) { return this.v.getUint32(o, true); }
+    s32(o) { return this.v.getInt32(o, true); }
+  }
+
+  // ------------------------------------------------------------------ ISO9660 on a MODE2/2352 image (a File / Blob)
+  class Disc {
+    static async open(blob) {
+      const d = new Disc();
+      d.blob = blob; d.files = {};
+      const h = new Uint8Array(await blob.slice(16 * SECTOR, 17 * SECTOR).arrayBuffer());
+      if (h.length < SECTOR || String.fromCharCode(...h.subarray(25, 30)) !== 'CD001')
+        throw new Error('This is not a raw PlayStation disc image. Pick the .bin file (2352 bytes per sector), not the .cue or a .chd.');
+      const pvd = new Bin(h.subarray(24, 24 + 2048));
+      await d.walk(pvd.u32(158), pvd.u32(166), '');
+      const cnf = d.files['/SYSTEM.CNF'] ? String.fromCharCode(...await d.read('/SYSTEM.CNF')) : '';
+      const m = /BOOT\s*=\s*cdrom:\\*([^;\s]+)/i.exec(cnf);
+      d.boot = m ? m[1].toUpperCase() : '';
+      if (!d.files['/DATA/DB01/LEVEL01.BIN'] || !d.files['/DATA/DB00/TEMPLATE.BIN'] || !d.files['/DATA/DB00/CHARACTR.RAW'])
+        throw new Error('No Rugrats: Search for Reptar level files on this disc.');
+      d.template = new Bin(await d.read('/DATA/DB00/TEMPLATE.BIN'));
+      d.charSheet = await d.read('/DATA/DB00/CHARACTR.RAW');
+      d.animTable = null;
+      try { d.animTable = animTables(new Bin(await d.read('/' + d.boot))); } catch (e) { /* unknown exe: animations are matched by bones only */ }
+      return d;
+    }
+    async raw(lba, n) { return new Uint8Array(await this.blob.slice(lba * SECTOR, (lba + n) * SECTOR).arrayBuffer()); }
+    async extent(lba, size) {
+      const n = Math.ceil(size / 2048), r = await this.raw(lba, n), out = new Uint8Array(n * 2048);
+      for (let i = 0; i < n; i++) out.set(r.subarray(i * SECTOR + 24, i * SECTOR + 24 + 2048), i * 2048);
+      return out.slice(0, size);
+    }
+    async walk(lba, size, prefix) {
+      const d = new Bin(await this.extent(lba, size));
+      for (let i = 0; i < size;) {
+        const n = d.u8(i);
+        if (!n) { i = (Math.floor(i / 2048) + 1) * 2048; continue; }
+        const nl = d.u8(i + 32), name = String.fromCharCode(...d.b.subarray(i + 33, i + 33 + nl));
+        const at = d.u32(i + 2), sz = d.u32(i + 10), dir = d.u8(i + 25) & 2;
+        i += n;
+        if (name === '\0' || name === '\x01') continue;
+        const full = (prefix + '/' + name.split(';')[0]).toUpperCase();
+        if (dir) await this.walk(at, sz, full); else this.files[full] = [at, sz];
+      }
+    }
+    async read(name) { const f = this.files[name]; return f ? this.extent(f[0], f[1]) : null; }
+    // kind: LEVEL, A (texture sheet), LP, MOD, HIE, ANM, FRM, ROT
+    async db(n, kind) {
+      const p = '/DATA/DB' + nn(n) + '/';
+      const b = await this.read(p + (kind === 'LEVEL' ? 'LEVEL' + nn(n) + '.BIN' : kind === 'A' ? 'DB' + nn(n) + 'A.RAW' : 'DB' + nn(n) + kind + '.BIN'));
+      return b && b.length ? new Bin(b) : null;
+    }
+    levels() { return LEVEL_ORDER.filter(n => this.files['/DATA/DB' + nn(n) + '/LEVEL' + nn(n) + '.BIN']); }
+  }
+
+  // ------------------------------------------------------------------ which animation slots belong to which skeleton
+  // The exe has a switch (skeleton number - 2 -> two pointers): rows of 4 s16 animation slots, played together (legs,
+  // right arm, left arm, body + head), and an action number -> row table (66 s16). Right before the default (Tommy's)
+  // action table: 66 u16 flags, how each action plays (1 ends, and the game
+  // starts it again or picks the next one; 2 loop; 4 back and forth; 8 stop on the last frame).
+  // Found by its first two instructions, so it works in every region.
+  function animTables(x) {
+    const base = x.u32(0x18), size = x.u32(0x1C), at = a => a - base + 0x800, ok = a => a >= base && a < base + size;
+    const s16 = v => v << 16 >> 16;
+    let p = -1;
+    for (let o = 0x800; o + 48 < x.n; o += 4) if (x.u32(o) === 0x2483FFFE && x.u32(o + 4) === 0x2C62002E) { p = o; break; }
+    if (p < 0) return null;
+    const count = x.u32(p + 4) & 0xFFFF;
+    // run one straight piece of code (lui / addiu / sw to a1 / the level number test) -> [rows, actions]
+    const run = (a, golf) => {
+      const r = new Array(32).fill(0), out = [0, 0];
+      let o = at(a), jump = -1;
+      for (let k = 0; k < 40; k++) {
+        const w = x.u32(o), op = w >>> 26, rs = w >>> 21 & 31, rt = w >>> 16 & 31, im = w & 0xFFFF, next = jump;
+        jump = -1;
+        if (op === 0x0F) r[rt] = im << 16 >>> 0;
+        else if (op === 9) r[rt] = r[rs] + s16(im) >>> 0;
+        else if (op === 0x23) r[rt] = golf ? 23 : 1;                      // lw: the level number
+        else if (op === 0x0B) r[rt] = r[rs] >>> 0 < s16(im) >>> 0 ? 1 : 0;
+        else if (op === 0x2B && rs === 5) out[im >> 2] = r[rt];
+        else if ((op === 4 || op === 5) && (r[rs] === r[rt]) === (op === 4)) jump = o + 4 + s16(im) * 4;
+        else if (op === 2) jump = at(((a & 0xF0000000) | (w & 0x3FFFFFF) << 2) >>> 0);
+        else if (w === 0x03E00008) jump = -2;
+        if (next === -2) break;                                            // the delay slot after the return is done
+        o = next >= 0 ? next : o + 4;
+      }
+      return out;
+    };
+    let hi = 0, tab = 0, deflt = 0;   // the jump table: lui + addiu after the range check; the check's target = default
+    for (let k = 2; k < 12; k++) {
+      const w = x.u32(p + 4 * k), op = w >>> 26;
+      if (op === 4 && !deflt) deflt = p + 4 * k + 4 + s16(w & 0xFFFF) * 4 - 0x800 + base;
+      if (op === 0x0F) hi = (w & 0xFFFF) << 16 >>> 0;
+      if (op === 9 && hi && !tab) tab = hi + s16(w & 0xFFFF) >>> 0;
+    }
+    if (!ok(tab) || !ok(deflt)) return null;
+    const read = (a, golf) => {
+      const [rows, acts] = run(a, golf);
+      if (!ok(rows) || !ok(acts)) return null;
+      const list = [];
+      for (let i = 0; i < 66; i++) {
+        const row = x.s16(at(acts) + 2 * i);
+        if (row < 0 || row > 512) continue;
+        const slots = [];
+        for (let k = 0; k < 4; k++) { const s = x.s16(at(rows) + 8 * row + 2 * k); if (s >= 0 && s < 1280 && !slots.includes(s)) slots.push(s); }
+        if (slots.length) list.push({ action: i, slots });
+      }
+      return list;
+    };
+    const out = { def: read(deflt, false), sk: {}, golf: {}, flags: [] }, fl = at(run(deflt, false)[1]) - 132;
+    for (let i = 0; i < 66; i++) out.flags.push(x.u16(fl + 2 * i));
+    for (let i = 0; i < count; i++) {
+      const a = x.u32(at(tab) + 4 * i);
+      if (a !== deflt) { out.sk[i + 2] = read(a, false); out.golf[i + 2] = read(a, true); }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ models
+  // Bank file DBnnMOD.BIN: u32, u32 count, count x (bank << 21 | offset), records.
+  function bankTable(mod) {
+    const n = mod.u32(4), base = 8 + 4 * n, out = new Map();
+    for (let i = 0; i < n; i++) { const e = mod.u32(8 + 4 * i); out.set(e >>> 21, base + (e & 0x1FFFFF)); }
+    return out;
+  }
+  // record: +0x10 vertices | colours << 16, +0x14 vertices, +0x18 colour table, +0x1c face groups (all from the record)
+  // -> {v: [x, y, z...], f: [{i, ds, t: [tpage, clut, u0, v0...] or c: [[r, g, b]...]}]}, as posekit.py's mesh()
+  const QUAD = new Set([0x28, 0x2C, 0x38, 0x3C]), TEXD = new Set([0x24, 0x2C, 0x34, 0x3C]);
+  function mesh(r, m) {
+    if (m + 0x20 > r.n) return null;
+    const nv = r.u16(m + 0x10), nc = r.u16(m + 0x12), vo = m + r.u32(m + 0x14), co = m + r.u32(m + 0x18);
+    let a = m + r.u32(m + 0x1C);
+    if (nv > 2000 || vo + 8 * nv > r.n || a >= r.n) return null;
+    const V = [], C = [], F = [];
+    for (let i = 0; i < nv; i++) V.push(r.s16(vo + 8 * i), r.s16(vo + 8 * i + 2), r.s16(vo + 8 * i + 4));
+    if (co + 4 * nc <= r.n) for (let i = 0; i < nc; i++) C.push([r.u8(co + 4 * i), r.u8(co + 4 * i + 1), r.u8(co + 4 * i + 2)]);
+    for (let g = 0; g < 64 && a + 4 <= r.n; g++) {
+      const t = r.u16(a), c = r.u16(a + 2);
+      a += 4;
+      if (t === 0xFF || !c || t < 0x20 || t > 0x3C || t & 3) break;
+      const st = TEXD.has(t) ? 0x18 : 0xC, n = QUAD.has(t) ? 4 : 3;
+      if (a + st * c > r.n) break;
+      for (let j = 0; j < c; j++, a += st) {
+        const i = []; for (let k = 0; k < n; k++) i.push(r.u8(a + 4 + k));
+        if (Math.max(...i) >= nv) continue;
+        const f = { i, ds: r.u8(a) & 1 };
+        if (st === 0x18) f.t = texInfo(r, a + 0xC, n);
+        else if (t === 0x30 || t === 0x38) f.c = i.map((_, k) => C[r.u8(a + 8 + k)] || [200, 0, 200]);
+        else f.c = i.map(() => [r.u8(a + 8), r.u8(a + 9), r.u8(a + 10)]);
+        F.push(f);
+      }
+    }
+    return { v: V, f: F };
+  }
+  // 12-byte texture entry {uv0, clut, uv1, tpage, uv2, uv3} -> [tpage, clut, u0, v0, u1, v1, u2, v2(, u3, v3)]
+  function texInfo(r, e, n = 4) {
+    const t = [r.u16(e + 6), r.u16(e + 2), r.u8(e), r.u8(e + 1), r.u8(e + 4), r.u8(e + 5), r.u8(e + 8), r.u8(e + 9)];
+    if (n === 4) t.push(r.u8(e + 10), r.u8(e + 11));
+    return t;
+  }
+
+  // ------------------------------------------------------------------ skeletons: DBnnHIE.BIN, 256 offsets
+  // header 52 bytes (+0 parts, +0x14 bone -> part map), parts x 40 {depth << 16, quaternion, offset from parent, bank}
+  function skeletons(hie, hdr = 52) {
+    const out = new Map();
+    for (let i = 0; i < 256 && 4 * i + 4 <= hie.n; i++) {
+      const o = hie.u32(4 * i);
+      if (!o || o + 2 > hie.n) continue;
+      const n = hie.u16(o);
+      if (!n || n > 64 || o + hdr + 40 * n > hie.n) continue;
+      const bones = []; for (let b = 0; b < 24; b++) bones.push(hdr === 52 ? hie.u8(o + 0x14 + b) : b < n ? b : 255);
+      const parts = [];
+      for (let k = 0; k < n; k++) {
+        const p = o + hdr + 40 * k;
+        parts.push({ depth: hie.u16(p + 2), off: [hie.s32(p + 20), hie.s32(p + 24), hie.s32(p + 28)], bank: hie.u32(p + 36) });
+      }
+      out.set(i, { bones, parts });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ animations
+  // ANM: 1280 slots x {u16 first frame (0xffff = none), u16 frames}; FRM: {u16 event, u16 time to reach this frame in
+  // 1/60 s (the loader makes it 1/300 s ticks), u16 first ROT, u16 n};
+  // ROT: 8 bytes, s14 x, s14 y (w0), s14 z, s13 w, u5 bone (w1); w0 bit 29 set = a movement of the whole body instead.
+  const sx = (v, b) => v << 32 - b >> 32 - b;
+  function animations(anm, frm, rot) {
+    const out = new Map(), nf = frm.n >> 3, nr = rot.n >> 3;
+    for (let s = 0; s < anm.n >> 2; s++) {
+      const f0 = anm.u16(4 * s), n = anm.u16(4 * s + 2);
+      if (f0 === 0xFFFF || !n || f0 + n > nf) continue;
+      const frames = [];
+      let bones = 0;
+      for (let f = f0; f < f0 + n; f++) {
+        const ticks = frm.u16(8 * f + 2), r0 = frm.u16(8 * f + 4), c = frm.u16(8 * f + 6), q = {};
+        let move = null;
+        for (let k = r0; k < r0 + c && k < nr; k++) {
+          const w0 = rot.u32(8 * k), w1 = rot.u32(8 * k + 4);
+          const v = [sx(w0 & 0x3FFF, 14), sx(w0 >>> 14 & 0x3FFF, 14), sx(w1 & 0x3FFF, 14), sx(w1 >>> 14 & 0x1FFF, 13)];
+          if (w0 & 0x20000000) move = v.slice(0, 3); else { q[w1 >>> 27] = v; bones |= 1 << (w1 >>> 27); }
+        }
+        frames.push({ ticks: Math.max(1, 5 * ticks), q, move });
+      }
+      out.set(s, { slot: s, frames, bones: bones >>> 0, ticks: frames.reduce((a, f) => a + f.ticks, 0) });
+    }
+    return out;
+  }
+  const popcount = v => { let n = 0; for (v >>>= 0; v; v >>>= 1) n += v & 1; return n; };
+  // The animations a skeleton can play in this level: its own (by the exe's tables), then any others that fit its bones.
+  // One animation = up to four slots played together. {layers, own, actions, mode, count (frames), ticks (one round)}
+  function animsFor(lv, skel) {
+    const S = lv.skels.get(skel);
+    if (!S || !lv.anims.size) return [];
+    let mask = 0; S.bones.forEach((p, b) => { if (p !== 255 && p < S.parts.length) mask |= 1 << b; });
+    const out = [], rows = new Map(), seen = new Set(), T = lv.animTable, golf = lv.db >= 23 && lv.db <= 31;
+    const make = (layers, mode, more) => {
+      const a = { layers: layers.map(l => layer(l, mode)), mode, ...more };
+      a.main = a.layers.reduce((x, y) => y.ticks > x.ticks ? y : x);
+      a.count = a.main.seq.length; a.ticks = a.main.ticks; a.slot = Math.min(...layers.map(l => l.slot));
+      out.push(a);
+      return a;
+    };
+    const list = !T ? [] : (golf && T.golf[skel]) || T.sk[skel] || (skel === 1 ? T.def : null) || [];
+    for (const { action, slots } of list) {
+      const key = slots.join(), f = T.flags[action], mode = f & 4 ? 'pingpong' : f & 8 ? 'once' : 'loop';
+      if (rows.has(key)) { rows.get(key).actions.push(action); continue; }
+      const layers = slots.map(s => lv.anims.get(s)).filter(Boolean);
+      if (!layers.length) continue;
+      layers.forEach(l => seen.add(l.slot));
+      rows.set(key, make(layers, mode, { own: true, actions: [action], ends: !(f & 6) }));
+    }
+    const groups = new Map();   // slots come in fours
+    for (const a of lv.anims.values()) if (!seen.has(a.slot) && (a.bones & ~mask) === 0) { const k = a.slot >> 2; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
+    for (const g of groups.values()) if (popcount(g.reduce((m, a) => m | a.bones, 0)) >= Math.min(popcount(mask), 12) * 0.75) make(g, 'loop', { own: false, actions: [] });
+    return out;
+  }
+  // a slot ready to play: every frame with the latest rotation of all its bones, the frames in playing order, and when
+  // each is reached (the game blends into a frame during that frame's own time; a loop blends from the last to the first)
+  function layer(a, mode) {
+    let cur = {}, y = 0;
+    for (const f of a.frames) cur = { ...f.q, ...cur };   // bones that only show up later
+    const poses = a.frames.map(f => { cur = { ...cur, ...f.q }; y += f.move ? f.move[1] : 0; return { q: cur, y }; }), n = poses.length;
+    const seq = [...poses.keys()];
+    if (mode === 'pingpong') for (let i = n - 2; i > 0; i--) seq.push(i);
+    const at = [0];
+    for (let i = 1; i < seq.length; i++) at.push(at[i - 1] + a.frames[seq[i]].ticks);
+    const end = at[at.length - 1], ticks = mode === 'once' ? end : end + a.frames[seq[0]].ticks;
+    return { slot: a.slot, poses, seq, at, end, ticks: Math.max(1, ticks), mode };
+  }
+  // the pose of an animation t ticks (1/300 s) in: {q: {bone: game quaternion}, y: how far the body has moved down}
+  function poseAt(a, t) {
+    const out = { q: {}, y: 0 };
+    for (const L of a.layers) {
+      const u = L.mode === 'once' ? Math.min(t, L.end) : t % L.ticks, n = L.seq.length;
+      let i = 0;
+      while (i < n - 1 && L.at[i + 1] <= u) i++;
+      const last = i === n - 1, A = L.poses[L.seq[i]], B = last && L.mode === 'once' ? A : L.poses[L.seq[last ? 0 : i + 1]];
+      const next = last ? L.ticks : L.at[i + 1], f = next > L.at[i] ? (u - L.at[i]) / (next - L.at[i]) : 0;
+      for (const b in A.q) {
+        const p = A.q[b], q = B.q[b], s = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3] < 0 ? -1 : 1;
+        const v = p.map((x, k) => s * x + (q[k] - s * x) * f), l = Math.hypot(...v) || 1;
+        out.q[b] = v.map(x => x * 4096 / l);
+      }
+      if (last && L.mode !== 'once') { if (A.y) out.y = A.y * (1 - f); } else if (A.y || B.y) out.y = A.y + (B.y - A.y) * f;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ spawn rotation
+  // As the game does it (8001f684, 800202b8, 80020ee0): conjugate -> matrix -> angles (4096 = 360) -> matrix. The angles
+  // step reads two elements from the wrong side of the diagonal, which only shows on objects that are not upright:
+  // Mirrorland's upside-down furniture stands the way it does because of it. -> obj+4's matrix (world = M^T v), 1 = 1.0.
+  function spawnMatrix(q) {
+    const n2 = (q[0] ** 2 + q[1] ** 2 + q[2] ** 2 + q[3] ** 2) / 16777216;
+    if (!n2) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const k = 1 / Math.sqrt(n2) / 4096, x = -q[0] * k, y = -q[1] * k, z = -q[2] * k, w = q[3] * k;
+    // the textbook matrix of the conjugate, transposed (the game transposes at the end)
+    const m = [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), 2 * (x * y - w * z), 1 - 2 * (x * x + z * z),
+      2 * (y * z + w * x), 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+    const c = v => Math.max(-1, Math.min(1, v)), z0 = v => Math.abs(v) < 1 / 2048 ? 0 : v;
+    let ax, ay = -Math.asin(c(m[7])), az;
+    if (Math.abs(Math.abs(ay) - Math.PI / 2) < Math.PI / 4096) { ax = Math.atan2(z0(m[3]), z0(m[5])); az = 0; }
+    else { ax = Math.atan2(z0(-m[2]), z0(m[8])); az = Math.atan2(z0(-m[3]), z0(m[4])); }
+    const s = Math.sin, C = Math.cos, X = s(ax), Y = s(ay), Z = s(az), cX = C(ax), cY = C(ay), cZ = C(az);
+    const e = [cZ * cX + Z * X * Y, Z * cY, -cZ * X + Z * cX * Y, -Z * cX + cZ * X * Y, cZ * cY, Z * X + cZ * cX * Y, cY * X, -Y, cY * cX];
+    return [e[0], e[3], e[6], e[1], e[4], e[7], e[2], e[5], e[8]];
+  }
+
+  // ------------------------------------------------------------------ level geometry
+  // LEVELnn.BIN: three lists (u32 count + 56 / 48 (portals) / 24-byte entries), u32 rooms + 112-byte records, per room a
+  // count byte + that many room numbers, padding, u32 blob size per room, blobs, u32 count + 12-byte texture entries.
+  function rooms(r) {
+    let p = 0;
+    for (const size of [56, 48, 24]) p += 4 + size * r.u32(p);
+    const nr = r.u32(p), tbl = p + 4;
+    if (nr < 1 || nr > 256) throw new Error('unexpected room count ' + nr);
+    let e = tbl + 112 * nr, used = 0;
+    for (let i = 0; i < nr; i++) { const c = r.u8(e); e += 1 + c; used += 1 + c; }
+    const lens = e + 4 - used % 4, out = [];
+    let b = lens + 4 * nr;
+    for (let i = 0; i < nr; i++) {
+      const rec = tbl + 112 * i, len = r.u32(lens + 4 * i), v3 = o => [r.s32(rec + o), r.s32(rec + o + 4), r.s32(rec + o + 8)];
+      out.push({ o: v3(0), min: v3(16), max: v3(32), v: [], c: [], f: [], blob: b, len });
+      b += len;
+    }
+    const nt = r.u32(b), tex = [];
+    if (b + 4 + 12 * nt > r.n) throw new Error('texture table out of range');
+    for (let i = 0; i < nt; i++) tex.push(texInfo(r, b + 4 + 12 * i));
+    for (const R of out) sections(r, R, a => { const t = r.u32(a + 4); return t < nt ? t : -1; }, 8);
+    return { rooms: out, tex };
+  }
+  // blob: u32 sections, sizes, sections {28-byte header (+20 vertices, +24 faces at), 12-byte vertices, face groups}
+  function sections(r, R, texOf, stride) {
+    const ns = r.u32(R.blob);
+    if (!R.len || ns > 256) return;
+    let q = R.blob + 4 + 4 * ns;
+    for (let k = 0; k < ns; k++) {
+      const size = r.u32(R.blob + 4 + 4 * k), nv = r.u32(q + 20), fo = r.u32(q + 24), base = R.v.length / 3;
+      if (nv <= 4096 && fo === 28 + 12 * nv) {
+        for (let v = 0; v < nv; v++) { const a = q + 28 + 12 * v; R.v.push(r.s16(a), r.s16(a + 2), r.s16(a + 4)); R.c.push(r.u8(a + 8), r.u8(a + 9), r.u8(a + 10)); }
+        for (let g = q + fo; g + 4 <= q + size;) {
+          const t = r.u16(g), c = r.u16(g + 2), n = t === 97 ? 4 : 3;
+          if (t !== 96 && t !== 97) break;
+          for (let j = 0, a = g + 4; j < c; j++, a += stride) {
+            const idx = []; for (let m = 0; m < n; m++) idx.push(r.u8(a + m));
+            const ti = texOf(a, n);
+            if (Math.max(...idx) < nv && ti >= 0) R.f.push([...idx.map(m => base + m), ti]);
+          }
+          g += 4 + stride * c;
+        }
+      }
+      q += size;
+    }
+  }
+
+  // ------------------------------------------------------------------ Ice Cream Mountain: files of an older format
+  function oldRooms(r) {
+    const n = r.u32(4), lens = 8 + 1000 * n, tex = [], out = [], at = new Map();
+    let b = lens + 4 * n;
+    for (let i = 0; i < n; i++) {
+      const rec = 8 + 1000 * i, len = r.u32(lens + 4 * i), v3 = o => [r.s32(rec + o), r.s32(rec + o + 4), r.s32(rec + o + 8)];
+      const R = { o: v3(0), min: v3(16), max: v3(32), v: [], c: [], f: [], blob: b, len };
+      sections(r, R, (a, k) => {
+        const t = texInfo(r, a + 4, k), key = t.join();
+        if (!at.has(key)) { at.set(key, tex.length); tex.push(t); }
+        return at.get(key);
+      }, 16);
+      out.push(R); b += len;
+    }
+    return { rooms: out, tex };
+  }
+  const OLD_SZ = { 0x3C: 20, 0x34: 20, 0x2C: 24, 0x24: 24, 0x28: 12, 0x30: 8 };
+  function oldBanks(mod) {
+    const out = new Map(), seen = new Set();
+    for (let i = 1; i < 768; i++) { const o = mod.u32(4 * i); if (o && !seen.has(o)) { seen.add(o); out.set(i, 3072 + o); } }
+    return out;
+  }
+  function oldMesh(r, m) {
+    const nv = r.u16(m + 24), co = m + r.u32(m + 28), V = [], C = [], F = [];
+    let a = m + r.u32(m + 32);
+    for (let i = 0; i < nv; i++) {   // every second vertex is stored z, x, y
+      const p = m + 36 + 6 * i, v = [r.s16(p), r.s16(p + 2), r.s16(p + 4)];
+      V.push(...(i & 1 ? [v[1], v[2], v[0]] : v)); C.push([r.u8(co + 4 * i), r.u8(co + 4 * i + 1), r.u8(co + 4 * i + 2)]);
+    }
+    for (let g = 0; g < 64 && a + 4 <= r.n; g++) {
+      const t = r.u16(a), c = r.u16(a + 2), st = OLD_SZ[t];
+      a += 4;
+      if (t === 0xFF || !st) break;
+      const n = t === 0x3C || t === 0x2C || t === 0x28 ? 4 : 3;
+      for (let j = 0; j < c; j++, a += st) {
+        const i = []; for (let k = 0; k < n; k++) i.push(r.u8(a + 4 + k));
+        if (Math.max(...i) >= nv) continue;
+        if (st >= 20) F.push({ i, ds: 0, t: texInfo(r, a + (st === 24 ? 12 : 8), n) });
+        else F.push({ i, ds: 0, c: i.map(k => C[k]) });
+      }
+    }
+    return { v: V, f: F };
+  }
+
+  // ------------------------------------------------------------------ video memory: level sheet + shared character sheet
+  function makeVram(disc, sheet, db) {
+    const v = new Uint16Array(1024 * 512);
+    const put = (b, x0, y0, w) => {
+      const h = Math.min(512 - y0, Math.floor(b.length / 2 / w));
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = 2 * (y * w + x); v[(y0 + y) * 1024 + x0 + x] = b[o] | b[o + 1] << 8; }
+    };
+    put(disc.charSheet, 576, 256, 384);
+    if (sheet) { if (db === 8) put(sheet.b, 512, 0, 448); else put(sheet.b, 0, 256, db === 0 ? 512 : 576); }
+    return v;
+  }
+
+  // ------------------------------------------------------------------ one level
+  const NEVER = new Set([0x4DA, 0x411, 0x4F3, 0x342, 0x17E, 0x271]);   // spawn records the game's loader skips
+  const DONOR = { 19: 16 };   // Be Bad has no model files of its own: the port borrows the Training Level's
+  async function loadLevel(disc, db) {
+    const old = db === 8, src = DONOR[db] || db;
+    const [lev, sheet, lp, mod, hie, anm, frm, rot] = await Promise.all([
+      disc.db(db, 'LEVEL'), disc.db(db, 'A'), disc.db(db, 'LP'), disc.db(src, 'MOD'), disc.db(src, 'HIE'),
+      disc.db(src, 'ANM'), disc.db(src, 'FRM'), disc.db(src, 'ROT')]);
+    const geo = old ? oldRooms(lev) : rooms(lev), T = disc.template;
+    const lv = { db, name: LEVELS[db] || 'Level ' + db, old, borrowed: src !== db ? src : -1, level: geo, vram: makeVram(disc, sheet, db),
+      animTable: disc.animTable, skels: skeletons(hie, old ? 44 : 52), banks: old ? oldBanks(mod) : bankTable(mod),
+      anims: anm && frm && rot && !old ? animations(anm, frm, rot) : new Map(), objects: [], pickups: [], path: [], missing: 0 };
+    if (src !== db) lv.donorVram = makeVram(disc, await disc.db(src, 'A'), src);   // the borrowed models' own textures
+    const cache = new Map();
+    lv.mesh = bank => { if (!cache.has(bank)) cache.set(bank, lv.banks.has(bank) ? (old ? oldMesh : mesh)(mod, lv.banks.get(bank)) : null); return cache.get(bank); };
+    const roomOf = p => { const i = geo.rooms.findIndex(R => [0, 1, 2].every(a => p[a] >= R.min[a] && p[a] <= R.max[a])); return i < 0 ? 255 : i; };
+    const add = o => { if (!o.shown) lv.missing++; lv.objects.push(o); };
+    if (lp && !old) for (let i = 0, n = lp.u32(0); i < n && 4 + 96 * (i + 1) <= lp.n; i++) {
+      const p = 4 + 96 * i, type = lp.u32(p), v3 = o => [lp.s32(p + o), lp.s32(p + o + 4), lp.s32(p + o + 8)];
+      if (type === 1) {
+        const id = lp.u32(p + 4), t = 56 * id;
+        if (t + 56 > T.n) continue;
+        const pos = v3(8), q = [...v3(24), lp.s32(p + 36)];
+        const o = { rec: i, id, pos, q, m: spawnMatrix(q), room: roomOf(pos), script: lp.s16(p + 0x2A), target: lp.s16(p + 0x42),
+          cut: NEVER.has(id) || db === 16 && id >= 391 && id <= 395 || db === 10 && id === 403 };
+        let b = T.u16(t + 0x10);
+        if (T.u32(t) & 1) {
+          if (db === 12 && b === 6) b = 45;                      // the loader's night Spike
+          o.skel = b; o.shown = lv.skels.has(b);
+        } else { o.bank = b; o.shown = b > 0 && lv.banks.has(b); }
+        add(o);
+      } else if (type === 7) lv.pickups.push({ rec: i, kind: lp.u8(p + 17), pos: v3(4) });
+      else if (type === 2) lv.path.push({ n: lp.u32(p + 4), pos: v3(8), next: [20, 21, 22, 23].map(k => lp.u8(p + k)) });
+    }
+    if (old && lp) for (let i = 0; 40 * (i + 1) <= lp.n; i++) {   // 40-byte records: old object number, position
+      const p = 40 * i, pos = [lp.s32(p + 4), lp.s32(p + 8), lp.s32(p + 12)], q = [0, 0, 0, 4096];
+      add({ rec: i, id: lp.u32(p), pos, q, m: spawnMatrix(q), room: roomOf(pos), script: 0, target: 0, bank: 0, shown: false, cut: false });
+    }
+    return lv;
+  }
+
+  // ------------------------------------------------------------------ poses from the cutscenes (as posekit.py)
+  // every step-th packet (30 a second) of OPEN.BIN and the CINEPAK files (4 interleaved streams)
+  const POSE_IDS = new Set([0x5D4, 0x6F0, 0x261, 0x260, 0x258, 0xD, 0xE, 0xF, 0x10]);
+  async function cutscenePoses(disc, step = 45, progress = () => {}) {
+    const names = ['/DATA/CINEMAT/OPEN.BIN', ...Object.keys(disc.files).filter(k => k.startsWith('/DATA/CINEMAT/CINEPAK/')).sort()]
+      .filter(k => disc.files[k] && disc.files[k][1]);
+    const total = names.reduce((a, k) => a + Math.ceil(disc.files[k][1] / 2048), 0), CHUNK = 2048, out = [];
+    let done = 0;
+    for (const name of names) {
+      const [lba, size] = disc.files[name], ns = Math.ceil(size / 2048), pre = name.endsWith('OPEN.BIN') ? 0 : 4;
+      const short = name.split('/').pop().replace(/\.[^.]*$/, '');
+      for (let s = 0; s < ns; s += CHUNK) {
+        const n = Math.min(CHUNK, ns - s), raw = await disc.raw(lba + s, n);
+        for (let i = 0; i < n; i++) {
+          const at = i * SECTOR;
+          if (raw[at + 18] !== 8) continue;
+          const p = new Bin(raw.subarray(at + 24 + pre, at + 24 + 2048)), w0 = p.u32(0);
+          if (!w0 || w0 === 0xDDDDDDDD || w0 === 0xF00DBABE || w0 === 0xBABED00D || (w0 & 0xFFFF) % step) continue;
+          const stream = pre ? new Bin(raw.subarray(at + 24, at + 28)).u32(0) : 0;
+          if (stream > 8) continue;
+          let o = 0x18 + (p.u32(0x10) >>> 26) * 0x18;
+          for (let k = p.u32(0x14) >>> 26; k > 0; k--) {
+            if (o + 0x10 > p.n) break;
+            const nb = p.u8(o + 0xE), id = p.u16(o + 0xC);
+            if (nb > 24 || o + 0x10 + nb * 8 > p.n) break;
+            if (POSE_IDS.has(id) && nb >= 10) {
+              const bones = {};
+              for (let b = 0; b < nb; b++) {
+                const a = p.u32(o + 0x10 + b * 8), c = p.u32(o + 0x14 + b * 8);
+                bones[a >>> 26] = [sx(a & 0x1FFF, 13), sx(a >>> 13 & 0x1FFF, 13), sx(c & 0x1FFF, 13), sx(c >>> 13 & 0x1FFF, 13)];
+              }
+              out.push({ src: `${short} ${pre ? `s${stream} ` : ''}#${w0 & 0xFFFF}`, id, bones });
+            }
+            o += 0x10 + nb * 8;
+          }
+        }
+        done += n; progress(done / total);
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ the whole game: which level has which model
+  // keys: bank / skeleton numbers; Ice Cream Mountain's own numbering gets an x in front
+  async function gameIndex(disc, progress = () => {}) {
+    const banks = new Map(), skels = new Map(), users = new Map(), T = disc.template, list = disc.levels();
+    const add = (map, key, v) => { if (!map.has(key)) map.set(key, []); map.get(key).push(v); };
+    for (let id = 0; 56 * id < T.n; id++) if (!(T.u32(56 * id) & 1)) add(users, String(T.u16(56 * id + 0x10)), id);
+    let k = 0;
+    for (const db of list) {
+      const [mod, hie] = await Promise.all([disc.db(db, 'MOD'), disc.db(db, 'HIE')]), x = db === 8 ? 'x' : '';
+      const have = mod ? x ? oldBanks(mod) : bankTable(mod) : new Map();
+      for (const b of have.keys()) add(banks, x + b, db);
+      if (hie) for (const [s, S] of skeletons(hie, x ? 44 : 52)) if (S.parts.some(p => have.has(p.bank))) add(skels, x + s, db);
+      progress(++k / list.length);
+    }
+    return { banks, skels, users };
+  }
+
+  return { Disc, Bin, LEVELS, loadLevel, animsFor, poseAt, cutscenePoses, gameIndex, spawnMatrix };
+})();
+</script>
 
 <script type="module">
 import * as THREE from 'three';
@@ -189,8 +804,7 @@ const SPIKE = { 0:'hips', 1:'hind leg', 2:'hind knee', 3:'hind paw', 5:'hind leg
 const boneName = (ch, b) => (ch.skeleton === 6 ? SPIKE[b] : HUMAN[b]) || '';
 
 // ---------------------------------------------------------------- state
-let data = null;          // the loaded character export
-let vram = null;          // Uint16Array 1024 x 512
+let data = null;          // the open level: {db, name, src, msrc, level, objects, pickups, path, characters, poses, bundle (disc levels)}
 let actors = [];          // { uid, char (index), name, pos[3], yaw, keys: [{t, ease, pos, yaw, q: [[x,y,z,w] per slot]}], group, parts[], meshes[] }
 let sel = null, selSlot = -1, selKey = -1;
 let time = 0, length = 4, mode = 'loop', playing = false, speed = 1, autoKey = true;
@@ -198,7 +812,6 @@ let clipboard = null;
 let undoStack = [], redoStack = [];
 let uidNext = 1;
 let shading = false;
-const texCache = new Map();
 
 // ---------------------------------------------------------------- three.js scene
 const view = $('view');
@@ -211,7 +824,7 @@ scene.background = new THREE.Color(0x2b2f38);
 const camera = new THREE.PerspectiveCamera(45, 1, 10, 400000);
 camera.position.set(2500, 1500, 3500);
 const orbit = new OrbitControls(camera, renderer.domElement);
-orbit.enableDamping = true;
+orbit.enableDamping = true; orbit.dampingFactor = 0.15; orbit.zoomSpeed = 1.6;
 // the game's world: y down. Turned 180 degrees about x for display (a rotation, so nothing is mirrored).
 const world = new THREE.Group();
 world.rotation.x = Math.PI;
@@ -245,22 +858,32 @@ function resize() {
 }
 new ResizeObserver(resize).observe(view);
 
-// ---------------------------------------------------------------- textures (decoded from the VRAM dump)
+// ---------------------------------------------------------------- textures, materials, meshes
+// A source = one level's video memory + its models, with everything built from them. mesh(i) -> {v, f}: i is the
+// game's model number for a disc level, a list index for a posekit.py export.
+class Source {
+  constructor(vram, mesh, hole) { this.vram = vram; this.mesh = mesh; this.hole = hole || (() => false); this.tex = new Map(); this.mats = new Map(); this.geo = new Map(); }
+  dispose() {
+    for (const m of [this.tex, this.mats]) { for (const x of m.values()) x.dispose(); m.clear(); }
+    for (const g of this.geo.values()) if (g) g.geo.dispose();
+    this.geo.clear();
+  }
+}
+const texKey = t => (t[0] & 0x19F) + ':' + t[1];   // page + depth, colour table (the blend bits don't change the picture)
 const c15 = h => [(h & 31) * 255 / 31 | 0, ((h >> 5) & 31) * 255 / 31 | 0, ((h >> 10) & 31) * 255 / 31 | 0];
-function texture(tpage, clut) {
-  const key = tpage + ':' + clut;
-  if (texCache.has(key)) return texCache.get(key);
+function texture(src, key) {
+  if (src.tex.has(key)) return src.tex.get(key);
+  const [tpage, clut] = key.split(':').map(Number), vram = src.vram;
   const px = (tpage & 15) * 64, py = ((tpage >> 4) & 1) * 256, depth = (tpage >> 7) & 3;
-  const cx = (clut & 63) * 16, cy = (clut >> 6) & 511;
+  const cx = (clut & 63) * 16, cy = (clut >> 6) & 511, hole = src.hole(tpage);
   const img = new Uint8Array(256 * 256 * 4);
   for (let v = 0; v < 256; v++) for (let u = 0; u < 256; u++) {
-    const y = py + v;
-    if (y >= 512) continue;
+    const y = py + v, o = (v * 256 + u) * 4;
+    if (hole) { const c = (u >> 3) + (v >> 3) & 1 ? 120 : 90; img[o] = img[o + 1] = img[o + 2] = c; img[o + 3] = 255; continue; }   // texture not on the disc
     let h;
     if (depth === 0) { const w = vram[y * 1024 + ((px + (u >> 2)) & 1023)]; h = vram[cy * 1024 + cx + ((w >> ((u & 3) * 4)) & 15)]; }
     else if (depth === 1) { const w = vram[y * 1024 + ((px + (u >> 1)) & 1023)]; h = vram[cy * 1024 + ((cx + ((w >> ((u & 1) * 8)) & 255)) & 1023)]; }
     else h = vram[y * 1024 + ((px + u) & 1023)];
-    const o = (v * 256 + u) * 4;
     if (h === 0) { img[o + 3] = 0; continue; }   // colour 0 = see-through
     const c = c15(h);
     img[o] = c[0]; img[o + 1] = c[1]; img[o + 2] = c[2]; img[o + 3] = 255;
@@ -268,59 +891,89 @@ function texture(tpage, clut) {
   const t = new THREE.DataTexture(img, 256, 256, THREE.RGBAFormat);
   t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
   t.needsUpdate = true;
-  texCache.set(key, t);
+  src.tex.set(key, t);
   return t;
 }
-const materials = new Map();
-function material(key, tex) {
-  const k = key + (shading ? 'L' : 'B');
-  if (materials.has(k)) return materials.get(k);
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e9);   // keeps display y <= constant
+// key: 'c' = coloured faces, else a texKey; kind: 'level' (rooms: one-sided, vertex light), 'prop' (cut by the height
+// slider), 'free' (actors and the model viewer: can be shaded)
+function material(src, key, kind) {
+  const lit = kind === 'free' && shading, k = key + kind + (lit ? 'L' : '');
+  if (src.mats.has(k)) return src.mats.get(k);
   const opts = { side: THREE.DoubleSide };
-  if (tex) { opts.map = tex; opts.alphaTest = 0.5; } else opts.vertexColors = true;
-  const m = shading ? new THREE.MeshLambertMaterial(opts) : new THREE.MeshBasicMaterial(opts);
-  materials.set(k, m);
+  if (key !== 'c') { opts.map = texture(src, key); opts.alphaTest = 0.5; }
+  if (key === 'c' || kind === 'level') opts.vertexColors = true;
+  if (kind !== 'free') opts.clippingPlanes = [cutPlane];
+  if (kind === 'level' && !$('lvBack').checked) opts.side = THREE.FrontSide;
+  const m = lit ? new THREE.MeshLambertMaterial(opts) : new THREE.MeshBasicMaterial(opts);
+  src.mats.set(k, m);
   return m;
 }
-
-// one part mesh -> THREE.Mesh with a group per texture
-const geoCache = new Map();
-function buildMesh(mi) {
-  let g = geoCache.get(mi);
-  if (!g) {
-    const m = data.meshes[mi], V = m.v;
-    const groups = new Map();   // key -> {pos, uv, col}
-    for (const f of m.f) {
-      const key = f.t ? 't' + f.t[0] + ':' + f.t[1] : 'c';
-      if (!groups.has(key)) groups.set(key, { pos: [], uv: [], col: [], t: f.t });
-      const G = groups.get(key);
-      const tris = f.i.length === 4 ? [[0, 1, 2], [1, 3, 2]] : [[0, 1, 2]];
-      for (const tr of tris) for (const k of tr) {
-        const vi = f.i[k];
-        G.pos.push(V[vi * 3], V[vi * 3 + 1], V[vi * 3 + 2]);
-        if (f.t) G.uv.push((f.t[2 + k * 2] + 0.5) / 256, (f.t[3 + k * 2] + 0.5) / 256);
-        else { const c = f.c[k]; G.col.push(c[0] / 255, c[1] / 255, c[2] / 255); }
+// {key: {pos, uv, col}} -> one geometry with a group per key
+function groupedGeometry(groups) {
+  const geo = new THREE.BufferGeometry(), keys = [...groups.keys()];
+  let n = 0;
+  for (const G of groups.values()) n += G.pos.length / 3;
+  const pos = new Float32Array(3 * n), uv = new Float32Array(2 * n), col = new Float32Array(3 * n);
+  let at = 0;
+  keys.forEach((k, i) => {
+    const G = groups.get(k), c = G.pos.length / 3;
+    pos.set(G.pos, 3 * at); uv.set(G.uv, 2 * at); col.set(G.col, 3 * at);
+    geo.addGroup(at, c, i);
+    at += c;
+  });
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return { geo, keys };
+}
+const lin = c => Math.pow(c, 2.2);   // the PS1 works on screen colours; three.js wants linear light
+// one model -> THREE.Mesh (null when the source has no such model)
+function buildMesh(src, mi, kind = 'free') {
+  let g = src.geo.get(mi);
+  if (g === undefined) {
+    const m = src.mesh(mi);
+    g = null;
+    if (m && m.f.length) {
+      const V = m.v, groups = new Map();
+      for (const f of m.f) {
+        const key = f.t ? texKey(f.t) : 'c';
+        if (!groups.has(key)) groups.set(key, { pos: [], uv: [], col: [] });
+        const G = groups.get(key);
+        for (const k of f.i.length === 4 ? [0, 1, 2, 1, 3, 2] : [0, 1, 2]) {
+          const vi = f.i[k];
+          G.pos.push(V[vi * 3], V[vi * 3 + 1], V[vi * 3 + 2]);
+          if (f.t) { G.uv.push((f.t[2 + k * 2] + 0.5) / 256, (f.t[3 + k * 2] + 0.5) / 256); G.col.push(1, 1, 1); }
+          else { const c = f.c[k]; G.uv.push(0, 0); G.col.push(lin(c[0] / 255), lin(c[1] / 255), lin(c[2] / 255)); }
+        }
       }
+      g = groupedGeometry(groups);
+      g.geo.computeVertexNormals();
     }
-    const geo = new THREE.BufferGeometry(), pos = [], uv = [], col = [], mats = [];
-    let start = 0;
-    for (const [key, G] of groups) {
-      const n = G.pos.length / 3;
-      pos.push(...G.pos);
-      if (G.t) { uv.push(...G.uv); for (let i = 0; i < n; i++) col.push(1, 1, 1); }
-      else { col.push(...G.col); for (let i = 0; i < n; i++) uv.push(0, 0); }
-      geo.addGroup(start, n, mats.length);
-      mats.push({ key, t: G.t });
-      start += n;
-    }
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    geo.computeVertexNormals();
-    g = { geo, mats };
-    geoCache.set(mi, g);
+    src.geo.set(mi, g);
   }
-  const mats = g.mats.map(m => material(m.key, m.t ? texture(m.t[0], m.t[1]) : null));
-  return new THREE.Mesh(g.geo, mats);
+  if (!g) return null;
+  const mesh = new THREE.Mesh(g.geo, g.keys.map(k => material(src, k, kind)));
+  mesh.userData.remat = () => { mesh.material = g.keys.map(k => material(src, k, kind)); };   // after Shading changed
+  return mesh;
+}
+// a character -> its joints as a tree. The first joint sits at the character's own position: the game does not add
+// the offset the skeleton file gives for it (checked against the live joint records).
+function buildParts(src, ch, kind, tag = {}) {
+  const group = new THREE.Group(), parts = [], meshes = [], stack = [];
+  ch.parts.forEach((p, s) => {
+    const o = new THREE.Object3D();
+    if (s) o.position.set(p.off[0], p.off[1], p.off[2]);
+    o.quaternion.copy(gameToLocal(p.q));
+    const d = Math.max(1, p.depth);
+    stack.length = Math.min(stack.length, d - 1);
+    (stack.length ? stack[stack.length - 1] : group).add(o);
+    stack.push(o);
+    parts.push(o);
+    const m = p.mesh >= 0 ? buildMesh(src, p.mesh, kind) : null;
+    if (m) { Object.assign(m.userData, tag, { slot: s }); o.add(m); meshes.push(m); }
+  });
+  return { group, parts, meshes };
 }
 
 // ---------------------------------------------------------------- quaternions
@@ -332,31 +985,12 @@ const localToGame = l => [-l.x, -l.y, -l.z, l.w];
 // ---------------------------------------------------------------- actors
 function makeActor(ci, from) {
   const ch = data.characters[ci];
-  const a = from || { uid: uidNext++, char: ci, name: ch.name, pos: ch.pos.slice(), yaw: 0, keys: [] };
+  const a = from || { uid: uidNext++, char: ci, name: ch.name, pos: ch.pos.slice(), yaw: ch.yaw || 0, keys: [] };
   if (from) uidNext = Math.max(uidNext, from.uid + 1);
-  a.group = new THREE.Group();
-  a.parts = [];
-  a.meshes = [];
-  const stack = [];
-  ch.parts.forEach((p, s) => {
-    const o = new THREE.Object3D();
-    o.position.set(p.off[0], p.off[1], p.off[2]);
-    o.quaternion.copy(gameToLocal(p.q));
-    o.userData = { actor: a, slot: s };
-    const d = Math.max(1, p.depth);
-    stack.length = d - 1;
-    (stack.length ? stack[stack.length - 1] : a.group).add(o);
-    stack.push(o);
-    a.parts.push(o);
-    if (p.mesh >= 0) {
-      const m = buildMesh(p.mesh);
-      m.userData = { actor: a, slot: s };
-      o.add(m);
-      a.meshes.push(m);
-    }
-  });
-  a.start = a.parts.map(o => o.quaternion.clone());     // the save state's pose
+  Object.assign(a, buildParts(data.msrc, ch, 'free', { actor: a }));
+  a.start = a.parts.map(o => o.quaternion.clone());     // the pose it was added with
   world.add(a.group);
+  a.group.visible = tab === 'pose';
   placeGroup(a);
   if (!a.keys.length) a.keys.push(captureKey(a, 0));
   return a;
@@ -434,7 +1068,7 @@ const round3 = v => Math.round(v * 1000) / 1000;
 function selectActor(a, slot = -1) {
   sel = a; selSlot = slot; selKey = -1;
   attachGizmo();
-  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); refreshLibrary(); drawBar();
+  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); refreshLibrary(); refreshLevelAnims(); drawBar();
 }
 // cutscene pose library: poses of this character's id, else of any character with the same bones
 function libraryFor(a) {
@@ -449,13 +1083,18 @@ function refreshLibrary() {
   const L = libraryFor(sel), el = $('pSel');
   el.innerHTML = '<option value="-1">' + (L.length ? `(${L.length} poses)` : '(none)') + '</option>' +
     L.map((p, i) => `<option value="${i}">${p.src}</option>`).join('');
+  $('pLoadRow').hidden = !disc || !data || !!data.poses;
 }
 function applyLibrary(i) {
   const L = libraryFor(sel);
   if (!sel || i < 0 || i >= L.length) return;
   pushUndo();
+  applyBones(L[i].bones);
+  commitEdit(); refreshBonePanel(false);
+}
+function applyBones(bones) {   // {bone: game quaternion} -> the selected actor
   const ch = charOf(sel);
-  for (const [b, q] of Object.entries(L[i].bones)) {
+  for (const [b, q] of Object.entries(bones)) {
     const slot = ch.bones[+b];
     if (slot === undefined || slot === 255) continue;
     const l = gameToLocal(q);
@@ -465,8 +1104,50 @@ function applyLibrary(i) {
       sel.parts[slot].quaternion.copy(swing.multiply(twist(sel.parts[slot].quaternion)));
     } else sel.parts[slot].quaternion.copy(l);
   }
+}
+$('pLoad').onclick = async () => {   // all poses the family strikes in the streamed cutscenes
+  const d = disc;
+  $('pLoad').disabled = true;
+  try {
+    const P = await RugDisc.cutscenePoses(d, 45, p => { $('pLoad').textContent = `Reading… ${Math.round(p * 100)}%`; });
+    d.poses = P;
+    if (disc === d && data) { data.poses = P; refreshLibrary(); }
+  } catch (e) { alert(e.message); }
+  $('pLoad').disabled = false; $('pLoad').textContent = 'Read the cutscenes';
+};
+// the open level's own animations as poses
+let poseAnims = [];
+function refreshLevelAnims() {
+  poseAnims = sel && data.bundle ? RugDisc.animsFor(data.bundle.lv, charOf(sel).skeleton) : [];
+  $('paSel').innerHTML = '<option value="-1">' + (poseAnims.length ? `(${poseAnims.length} animations)` : '(none)') + '</option>' +
+    poseAnims.map((a, i) => `<option value="${i}">${animName(a)} (${a.count})</option>`).join('');
+  $('paFrame').max = 0; $('paN').textContent = ''; $('paKeys').disabled = true;
+}
+function applyFrame(first) {
+  const a = poseAnims[+$('paSel').value];
+  if (!sel || !a) return;
+  if (first) pushUndo();
+  const k = Math.min(+$('paFrame').value, a.count - 1);
+  applyBones(RugDisc.poseAt(a, a.main.at[k]).q);
+  $('paN').textContent = `${k + 1} / ${a.count}`;
   commitEdit(); refreshBonePanel(false);
 }
+$('paSel').onchange = () => { const a = poseAnims[+$('paSel').value]; $('paKeys').disabled = !a; $('paFrame').value = 0; $('paFrame').max = a ? a.count - 1 : 0; applyFrame(true); };
+$('paFrame').onpointerdown = () => { if (poseAnims[+$('paSel').value]) pushUndo(); };
+$('paFrame').oninput = () => applyFrame(false);
+$('paKeys').onclick = () => {
+  const a = poseAnims[+$('paSel').value];
+  if (!sel || !a) return;
+  pushUndo();
+  const keys = [];
+  const t = a.ticks;
+  for (const at of a.main.at) { applyBones(RugDisc.poseAt(a, at).q); keys.push({ ...captureKey(sel, at / TICKS), ease: 'linear' }); }
+  if (a.mode !== 'once') keys.push({ ...structuredClone(keys[0]), t: t / TICKS });   // back to the first frame, so it loops
+  sel.keys = keys; selKey = -1; time = 0; length = Math.max(length, t / TICKS);
+  if (actors.length === 1) length = t / TICKS;
+  $('tLen').value = round3(length);
+  applyTime(); refreshActors(); saveLocal();
+};
 $('pSel').onchange = () => applyLibrary(+$('pSel').value);
 const stepLib = d => { const el = $('pSel'), n = el.options.length - 1; if (n < 1) return; let v = +el.value + d; if (v < 0) v = n - 1; if (v >= n) v = 0; el.value = v; applyLibrary(v); };
 $('pPrev').onclick = () => stepLib(-1);
@@ -499,7 +1180,7 @@ function refreshActorPanel() {
     el.innerHTML = `<div class="row"><label>Name</label><input type="text" id="aName" style="width:180px"></div>
       <div class="row"><label>x</label><input type="number" id="aX"><label>y</label><input type="number" id="aY"></div>
       <div class="row"><label>z</label><input type="number" id="aZ"><label>yaw</label><input type="number" id="aYaw" step="5"></div>
-      <div class="hint">${ch.name}: character id ${ch.id.toString(16)}, skeleton ${ch.skeleton}. Exported from room ${ch.room} at ${ch.pos.join(', ')}.</div>`;
+      <div class="hint">${ch.name}: character id ${ch.id.toString(16)}, skeleton ${ch.skeleton}. ${ch.room < 255 ? `Starts in room ${ch.room} at ${ch.pos.join(', ')}.` : 'Not placed in this level.'}</div>`;
     const upd = () => {
       pushUndo();
       sel.name = $('aName').value;
@@ -614,75 +1295,206 @@ $('bar').addEventListener('pointerdown', e => {
 });
 new ResizeObserver(drawBar).observe($('bar'));
 
-// ---------------------------------------------------------------- level (rooms + props, from the export's "level" / "props")
-let levelGroup = null, propGroup = null, levelMeshes = [], levelBox = null;
-const cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e9);   // keeps display y <= constant
-const levelMats = [];
-function levelMaterial(tex) {
-  const m = new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, clippingPlanes: [cutPlane],
-    side: $('lvBack').checked ? THREE.DoubleSide : THREE.FrontSide });
-  levelMats.push(m);
-  return m;
+
+// ---------------------------------------------------------------- the disc
+let disc = null, gameIdx = null, loadSeq = 0;
+const bundles = new Map();   // db -> {lv, src (rooms), msrc (models)}: the levels in memory
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const SKEL = { 1: 'Tommy', 2: 'Chuckie', 3: 'Angelica', 4: 'Phil', 5: 'Lil', 6: 'Spike', 7: 'Grandpa', 8: 'Stu', 9: 'Reptar', 13: 'DiDi',
+  10: 'Shop clerk (dark hair)', 11: 'Shop clerk (blond)', 12: 'Goose', 14: 'Cat', 15: 'Vacuum cleaner', 16: 'Mr. Friend', 17: 'Alien DiDi',
+  18: 'Alien Grandpa', 19: 'Alien Stu', 20: 'Alien Spike', 21: 'Goose 21', 22: 'Gorilla', 23: 'Lobster', 24: 'Fish (yellow)', 25: 'Fish (orange)',
+  26: 'Fish (blue)', 27: 'Stu 27', 28: 'Spike 28', 33: 'Lobster (blue)', 34: 'Twin on a trike', 35: 'Robot', 37: 'Susie', 39: 'Rat', 41: 'Jack-in-the-box',
+  43: 'Ghost', 44: 'Tommy (night)', 45: 'Spike (night)' };   // the disc has no names: these say what the model looks like
+const HUB_ID = { 1: 0x5D4, 2: 0x6F0, 3: 0x258, 4: 0x261, 5: 0x260, 6: 0xE, 7: 0xD, 8: 0xF, 13: 0x10 };   // the script ids of the family
+const skelName = (n, old) => (!old && SKEL[n]) || 'Character ' + n;
+
+async function bundle(db) {
+  if (bundles.has(db)) { const b = bundles.get(db); bundles.delete(db); bundles.set(db, b); return b; }
+  const d = disc, lv = await RugDisc.loadLevel(d, db);
+  if (d !== disc) throw new Error('the disc was changed');
+  if (bundles.has(db)) return bundles.get(db);
+  // textures the disc does not have: two pages of Ice Cream Mountain, the test level's walls (their palettes are empty)
+  const hole = lv.old ? tp => (tp & 31) === 24 || (tp & 31) === 25 : db === 0 ? tp => (tp & 31) === 22 : null, mesh = i => lv.mesh(i);
+  const src = new Source(lv.vram, mesh, hole), b = { lv, src, msrc: lv.donorVram ? new Source(lv.donorVram, mesh) : src };
+  bundles.set(db, b);
+  for (const [k, o] of bundles) {   // keep a few levels
+    if (bundles.size <= 6) break;
+    if (o === b || o === (data && data.bundle) || o === (shown && shown.b)) continue;
+    bundles.delete(k); o.src.dispose(); o.msrc.dispose();
+  }
+  return b;
 }
-const lit = c => Math.pow(c / 128, 2.2);   // the PS1 multiplies the texel by c/128 in screen colour space
+// a skeleton as a character: parts in the first frame of its own action 0 (standing; else the build pose)
+function character(lv, skel) {
+  const S = lv.skels.get(skel);
+  if (!S) return null;
+  const idle = RugDisc.animsFor(lv, skel).find(a => a.own), q0 = idle ? RugDisc.poseAt(idle, 0).q : {};
+  const parts = S.parts.map((p, s) => ({ depth: p.depth, off: p.off, q: q0[S.bones.indexOf(s)] || [0, 0, 0, 4096], mesh: lv.banks.has(p.bank) ? p.bank : -1 }));
+  return { skeleton: skel, name: skelName(skel, lv.old), bones: S.bones, parts, has: parts.filter(p => p.mesh >= 0).length };
+}
+// a disc level -> the page's level data (the same shape a posekit.py export gives)
+function levelData(b, db) {
+  const lv = b.lv, chars = [], cache = new Map(), placed = new Set(), count = {};
+  const get = s => { if (!cache.has(s)) cache.set(s, character(lv, s)); return cache.get(s); };
+  const push = (c, more) => {
+    count[c.name] = (count[c.name] || 0) + 1;
+    chars.push({ ...c, ...more, name: c.name + (count[c.name] > 1 ? ' ' + count[c.name] : '') });
+  };
+  for (const o of lv.objects) if (o.skel !== undefined) {
+    const c = get(o.skel);
+    if (!c || !c.has) { o.shown = false; continue; }
+    placed.add(o.skel);
+    o.name = c.name; o.ch = c;
+    if (!o.cut) push(c, { id: o.script & 0xFFFF, pos: o.pos.slice(), room: o.room, yaw: round3(2 * Math.atan2(o.q[1], o.q[3]) * R2D) });
+  }
+  for (const s of lv.skels.keys()) { const c = placed.has(s) ? null : get(s); if (c && c.has) push(c, { id: HUB_ID[s] || 0, pos: [0, 0, 0], room: 255, yaw: 0 }); }
+  return { db, name: lv.name, bundle: b, src: b.src, msrc: b.msrc, level: lv.level, characters: chars, objects: lv.objects, pickups: lv.pickups,
+    path: lv.path, poses: disc.poses || null };
+}
+async function openDisc(blob, name, handle) {
+  $('discInfo').textContent = 'Reading ' + name + '…';
+  let d;
+  try { d = await RugDisc.Disc.open(blob); } catch (e) { $('discInfo').textContent = e.message; return false; }
+  for (const b of bundles.values()) { b.src.dispose(); b.msrc.dispose(); }
+  bundles.clear(); gameIdx = null; showModel(null); disc = d;
+  const list = d.levels();
+  $('discInfo').textContent = `${name} (${d.boot}): ${list.length} levels.`;
+  $('bReopen').hidden = true; $('levelRow').hidden = false;
+  $('lvSel').innerHTML = list.map(n => `<option value="${n}">${esc(RugDisc.LEVELS[n] || 'Level ' + n)}</option>`).join('');
+  if (handle) remember(handle);
+  const last = +(localStorage.getItem('posekit.level') ?? 1);
+  await openLevel(list.includes(last) ? last : list[0]);
+  return true;
+}
+async function openLevel(db) {
+  if (!disc) return;
+  const seq = ++loadSeq;
+  $('lvSel').value = db;
+  $('status').textContent = 'Loading…';
+  try {
+    const b = await bundle(db);
+    if (seq !== loadSeq) return;   // another level was picked meanwhile
+    setData(levelData(b, db));
+    localStorage.setItem('posekit.level', db);
+  } catch (e) { console.error(e); $('status').textContent = 'Could not read this level: ' + e.message; }
+}
+$('lvSel').onchange = () => { openLevel(+$('lvSel').value); $('lvSel').blur(); };
+const stepLevel = d => { const s = $('lvSel'), n = s.options.length; if (n) openLevel(+s.options[(s.selectedIndex + d + n) % n].value); };
+$('lvPrev').onclick = () => stepLevel(-1);
+$('lvNext').onclick = () => stepLevel(1);
+// the picked file is remembered (Chrome / Edge): one click opens it again next time
+const store = (mode, fn) => new Promise((ok, no) => {
+  const r = indexedDB.open('posekit', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('files');
+  r.onerror = () => no(r.error);
+  r.onsuccess = () => { const q = fn(r.result.transaction('files', mode).objectStore('files')); q.onsuccess = () => { ok(q.result); r.result.close(); }; q.onerror = () => no(q.error); };
+});
+const remember = h => store('readwrite', s => s.put(h, 'disc')).catch(e => console.warn(e));
+async function fromHandle(h) { const f = await h.getFile(); await openDisc(f, f.name, h); }
+$('bDisc').onclick = async () => {
+  if (!window.showOpenFilePicker) { $('fDisc').click(); return; }
+  try { const [h] = await showOpenFilePicker({ types: [{ description: 'PlayStation disc image', accept: { 'application/octet-stream': ['.bin', '.img'] } }] }); await fromHandle(h); }
+  catch (e) { if (e.name !== 'AbortError') $('discInfo').textContent = e.message; }
+};
+$('fDisc').onchange = e => { const f = e.target.files[0]; if (f) openDisc(f, f.name); e.target.value = ''; };
+async function reopen() {
+  if (!window.showOpenFilePicker) return;
+  const h = await store('readonly', s => s.get('disc')).catch(() => null);
+  if (!h || disc) return;
+  if (await h.queryPermission({ mode: 'read' }) === 'granted') { try { await fromHandle(h); return; } catch (e) { /* moved: ask again */ } }
+  $('bReopen').textContent = 'Reopen ' + h.name.slice(0, 22) + (h.name.length > 22 ? '…' : ''); $('bReopen').title = h.name;
+  $('bReopen').hidden = false;
+  $('bReopen').onclick = async () => {
+    try { if (await h.requestPermission({ mode: 'read' }) === 'granted') await fromHandle(h); }
+    catch (e) { $('discInfo').textContent = h.name + ' is not there any more. Pick it again with Open disc.'; $('bReopen').hidden = true; }
+  };
+}
+
+// ---------------------------------------------------------------- the level view
+let roomMeshes = [], levelBox = null, picked = null, roomSel = -1, cutY = -1e9;
+const levelRoot = new THREE.Group(), G = {};   // groups: rooms, props, chars, pick, path, unused
+for (const k of ['rooms', 'props', 'chars', 'pick', 'path', 'unused']) { G[k] = new THREE.Group(); levelRoot.add(G[k]); }
+world.add(levelRoot);
+const modelRoot = new THREE.Group();
+world.add(modelRoot);
+let marker = null;   // the frame around the selection
+const vlit = c => lin(c / 128);   // the PS1 multiplies the texel by c / 128
+const PICK_COL = [0xffd23f, 0xff7ab8, 0x6fe07a, 0x7ab8ff, 0xffa04d, 0xc58cff, 0x59e0d8, 0xffffff];
+const own = new Set();   // geometries / materials made for this level only
+const keep = x => { own.add(x); return x; };
+
+function place(o3, o) {   // the object's matrix is stored transposed: world = M^T v + position
+  const M = o.m;
+  o3.matrixAutoUpdate = false;
+  o3.matrix.set(M[0], M[3], M[6], o.pos[0], M[1], M[4], M[7], o.pos[1], M[2], M[5], M[8], o.pos[2], 0, 0, 0, 1);
+}
 function buildLevel() {
-  if (levelGroup) { world.remove(levelGroup); world.remove(propGroup); }
-  levelGroup = propGroup = null; levelMeshes = []; levelMats.length = 0; levelBox = null;
+  for (const g of Object.values(G)) g.clear();
+  for (const x of own) x.dispose();
+  own.clear(); roomMeshes = []; levelBox = null; select(null); roomSel = -1;
   const L = data.level;
-  if (!L) { $('lvShow').disabled = true; return; }
-  levelGroup = new THREE.Group();
-  const groups = new Map();   // texture entry key -> arrays
-  for (const room of L.rooms) {
-    const V = room.v, C = room.c, o = room.o;
+  if (!L) return;
+  const box = new THREE.Box3();
+  L.rooms.forEach((room, ri) => {
+    const V = room.v, C = room.c, o = room.o, groups = new Map();
     for (const f of room.f) {
-      const n = f.length - 1, t = L.tex[f[n]], key = t[0] + ':' + t[1];
-      if (!groups.has(key)) groups.set(key, { t, pos: [], uv: [], col: [] });
-      const G = groups.get(key);
+      const n = f.length - 1, t = L.tex[f[n]], key = texKey(t);
+      if (!groups.has(key)) groups.set(key, { pos: [], uv: [], col: [] });
+      const g = groups.get(key);
       for (const k of n === 4 ? [0, 2, 1, 1, 2, 3] : [0, 2, 1]) {   // the game's faces wind the other way round
         const vi = f[k];
-        G.pos.push(V[vi * 3] + o[0], V[vi * 3 + 1] + o[1], V[vi * 3 + 2] + o[2]);
-        G.uv.push((t[2 + k * 2] + 0.5) / 256, (t[3 + k * 2] + 0.5) / 256);
-        G.col.push(lit(C[vi * 3]), lit(C[vi * 3 + 1]), lit(C[vi * 3 + 2]));
+        g.pos.push(V[vi * 3] + o[0], V[vi * 3 + 1] + o[1], V[vi * 3 + 2] + o[2]);
+        g.uv.push((t[2 + k * 2] + 0.5) / 256, (t[3 + k * 2] + 0.5) / 256);
+        g.col.push(vlit(C[vi * 3]), vlit(C[vi * 3 + 1]), vlit(C[vi * 3 + 2]));
       }
     }
-  }
-  const box = new THREE.Box3();
-  for (const G of groups.values()) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(G.pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(G.uv, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(G.col, 3));
-    geo.computeBoundingBox(); box.union(geo.boundingBox);
-    const m = new THREE.Mesh(geo, levelMaterial(texture(G.t[0], G.t[1])));
-    m.userData.level = true;
-    levelGroup.add(m); levelMeshes.push(m);
-  }
+    if (!groups.size) { roomMeshes.push(null); return; }
+    const { geo, keys } = groupedGeometry(groups);
+    keep(geo).computeBoundingBox(); box.union(geo.boundingBox);
+    const m = new THREE.Mesh(geo, keys.map(k => material(data.src, k, 'level')));
+    m.userData = { room: ri };
+    G.rooms.add(m); roomMeshes.push(m);
+  });
   levelBox = box;   // game coordinates
-  world.add(levelGroup);
-  propGroup = new THREE.Group();
-  for (const p of data.props || []) {
-    const m = buildMesh(p.mesh);
-    // the object's matrix (obj+4) is stored transposed: world = M^T v + position
-    const M = p.m.map(v => v / 4096);
-    m.matrixAutoUpdate = false;
-    m.matrix.set(M[0], M[3], M[6], p.pos[0], M[1], M[4], M[7], p.pos[1], M[2], M[5], M[8], p.pos[2], 0, 0, 0, 1);
-    m.material = m.material.map(x => { const c = x.clone(); c.clippingPlanes = [cutPlane]; return c; });
-    m.userData.level = true;
-    propGroup.add(m); levelMeshes.push(m);
+  const cube = keep(new THREE.BoxGeometry(260, 260, 260)), red = keep(new THREE.MeshBasicMaterial({ color: 0xff4d4d, wireframe: true }));
+  for (const o of data.objects) {
+    let v = null;
+    if (o.ch && o.shown) { v = buildParts(data.msrc, o.ch, 'prop', { obj: o }).group; place(v, o); }
+    else if (o.shown) { v = buildMesh(data.msrc, o.bank, 'prop'); if (v) { v.userData.obj = o; place(v, o); } }
+    if (!v) { o.shown = false; v = new THREE.Mesh(cube, red); v.position.set(...o.pos); v.userData.obj = o; }
+    o.view = v;
+    (o.cut || !o.shown ? G.unused : o.ch ? G.chars : G.props).add(v);
   }
-  world.add(propGroup);
+  const gem = keep(new THREE.OctahedronGeometry(130)), mats = {};
+  for (const p of data.pickups) {
+    const m = mats[p.kind] ||= keep(new THREE.MeshBasicMaterial({ color: PICK_COL[p.kind & 7], clippingPlanes: [cutPlane] }));
+    p.view = new THREE.Mesh(gem, m); p.view.position.set(...p.pos); p.view.userData.obj = p;
+    G.pick.add(p.view);
+  }
+  if (data.path.length) {
+    const at = new Map(data.path.map(n => [n.n, n])), line = [], dots = [];
+    for (const n of data.path) { dots.push(...n.pos); for (const k of n.next) if (k && at.has(k)) line.push(...n.pos, ...at.get(k).pos); }
+    const mk = (a, C, m) => { const g = keep(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); G.path.add(new C(g, keep(m))); };
+    mk(line, THREE.LineSegments, new THREE.LineBasicMaterial({ color: 0x59e0d8, depthTest: false, transparent: true }));
+    mk(dots, THREE.Points, new THREE.PointsMaterial({ color: 0xffffff, size: 6, sizeAttenuation: false, depthTest: false, transparent: true }));
+  }
   const lo = Math.floor(box.min.y), hi = Math.ceil(box.max.y);
-  for (const id of ['lvCut', 'lvCutN']) { $(id).min = lo; $(id).max = hi; $(id).step = 64; $(id).value = lo; }
+  for (const id of ['lvCut', 'lvCutN']) { $(id).min = lo; $(id).max = hi; $(id).step = 64; }
   setCut(lo);
-  applyLevelVis();
+  applyLevelVis(); listRooms(); listObjects();
 }
-function setCut(y) { cutPlane.constant = -y + 1; $('lvCut').value = y; $('lvCutN').value = y; }   // keep game y >= cut
+function setCut(y) { cutY = y; cutPlane.constant = -y + 1; $('lvCut').value = y; $('lvCutN').value = y; }   // keep game y >= cut
 function applyLevelVis() {
-  if (!levelGroup) return;
-  levelGroup.visible = $('lvShow').checked; propGroup.visible = $('lvShow').checked && $('lvProps').checked;
+  const on = id => $(id).checked, pose = tab === 'pose', only = !pose && roomSel >= 0 && on('roomOnly');
+  levelRoot.visible = tab !== 'models';
+  G.rooms.visible = on('lvShow'); G.props.visible = on('lvProps');
+  G.chars.visible = !pose && on('lvChars'); G.pick.visible = !pose && on('lvPick');
+  G.path.visible = !pose && on('lvPath'); G.unused.visible = !pose && on('lvCutObj');
+  roomMeshes.forEach((m, i) => { if (m) m.visible = !only || i === roomSel; });
+  if (data) for (const o of data.objects) if (o.view) o.view.visible = !only || o.room === roomSel;
 }
-$('lvShow').onchange = applyLevelVis; $('lvProps').onchange = applyLevelVis;
-$('lvBack').onchange = () => { for (const m of levelMats) { m.side = $('lvBack').checked ? THREE.DoubleSide : THREE.FrontSide; m.needsUpdate = true; } };
+for (const id of ['lvShow', 'lvProps', 'lvChars', 'lvPick', 'lvPath', 'lvCutObj', 'roomOnly']) $(id).onchange = applyLevelVis;
+$('lvBack').onchange = () => { if (data) for (const [k, m] of data.src.mats) if (k.endsWith('level')) { m.side = $('lvBack').checked ? THREE.DoubleSide : THREE.FrontSide; m.needsUpdate = true; } };
 $('lvCut').oninput = () => setCut(+$('lvCut').value);
 $('lvCutN').onchange = () => setCut(+$('lvCutN').value);
 function lookDown(cx, cz, ySurface, extent) {   // game coordinates
@@ -695,25 +1507,319 @@ function lookDown(cx, cz, ySurface, extent) {   // game coordinates
 $('lvAerial').onclick = () => {
   if (!levelBox) return;
   const c = levelBox.getCenter(new THREE.Vector3()), sz = levelBox.getSize(new THREE.Vector3());
-  lookDown(c.x, c.z, levelBox.max.y, Math.max(sz.x, sz.z * camera.aspect) * Math.max(1, 1 / camera.aspect));
+  lookDown(c.x, c.z, levelBox.max.y, Math.max(sz.x / camera.aspect, sz.z));
 };
 $('lvAerialSel').onclick = () => { if (sel) lookDown(sel.pos[0], sel.pos[2], sel.pos[1], 6000); };
+$('lvInside').onclick = () => {   // the player: Tommy's object, else the first character
+  if (!data) return;
+  const o = data.objects.find(o => o.script === 0x5D4 && o.shown) || data.objects.find(o => o.ch && o.shown) || data.objects[0];
+  if (o) lookFrom(o.pos, 4200);
+};
+function lookFrom(p, dist) {   // look at a spot from a little above
+  orbit.target.set(p[0], -p[1], -p[2]);
+  camera.position.set(p[0] + dist * 0.35, -p[1] + dist * 0.45, -p[2] + dist * 0.8);
+  grid.position.set(Math.round(p[0] / 500) * 500, -p[1], Math.round(-p[2] / 500) * 500);
+}
+
+// ---------------------------------------------------------------- level lists + selection
+const hex = n => '0x' + (n & 0xFFFF).toString(16);
+const roomName = r => r === 255 || r === undefined ? 'outside every room' : 'room ' + r;
+const label = o => o.kind !== undefined ? 'Pickup (kind ' + o.kind + ')' : o.name || (o.bank ? 'Model ' + o.bank : 'No model');
+function listRooms() {
+  $('rooms').innerHTML = data.level.rooms.map((r, i) => `<div class="item" data-i="${i}"><span class="n">${i}</span> ${r.f.length} faces</div>`).join('');
+}
+function listObjects() {
+  const q = $('objFilter').value.trim().toLowerCase(), rm = /^room\s*(\d+)$/.exec(q), all = [...data.objects, ...data.pickups];
+  const list = all.filter(o => !q || (rm ? o.room === +rm[1] : (label(o) + ' ' + (o.id ?? '') + ' ' + (o.id !== undefined ? hex(o.id) : '')).toLowerCase().includes(q)));
+  list.sort((a, b) => !!b.ch - !!a.ch || (a.kind !== undefined) - (b.kind !== undefined));
+  $('objCount').textContent = `(${list.length})`;
+  $('objects').innerHTML = '';
+  for (const o of list) {
+    const d = document.createElement('div');
+    d.className = 'item' + (o === picked ? ' sel' : ''); d.o = o;
+    d.innerHTML = `${esc(label(o))} <span class="dim">${o.id !== undefined ? '#' + o.id : ''}${o.room !== undefined && o.room !== 255 ? ' · room ' + o.room : ''}${o.cut ? ' · unused' : o.shown === false ? ' · not shown' : ''}</span>`;
+    d.onclick = () => { reveal(o); select({ obj: o }); focus(); };
+    $('objects').appendChild(d);
+  }
+}
+$('objFilter').oninput = () => { if (data) listObjects(); };
+$('rooms').onclick = e => { const d = e.target.closest('.item'); if (d) { select({ room: +d.dataset.i }); focus(); } };
+function reveal(o) {   // switch on the layer it is in
+  const id = o.kind !== undefined ? 'lvPick' : o.cut || !o.shown ? 'lvCutObj' : o.ch ? 'lvChars' : 'lvProps';
+  if (!$(id).checked) { $(id).checked = true; applyLevelVis(); }
+}
+function select(s) {   // null, {obj} or {room}
+  if (marker) { marker.parent.remove(marker); marker.geometry.dispose(); marker.material.dispose(); marker = null; }
+  picked = s && s.obj || null; roomSel = s && s.room !== undefined ? s.room : -1;
+  for (const d of $('objects').children) d.classList.toggle('sel', !!picked && d.o === picked);
+  for (const d of $('rooms').children) d.classList.toggle('sel', +d.dataset.i === roomSel);
+  const cur = $('objects').querySelector('.sel') || $('rooms').querySelector('.sel');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+  const el = $('inspector');
+  if (!s) { el.innerHTML = 'Click something in the level, or pick it from the lists.'; applyLevelVis(); return; }
+  const rows = [], row = (k, v) => rows.push(`<tr><td>${k}</td><td>${v}</td></tr>`);
+  let title, buttons = '<button data-a="focus">Look at it</button>';
+  if (picked) {
+    const o = picked;
+    title = label(o);
+    if (o.id !== undefined) row('Object number', `${o.id} (${hex(o.id)})`);
+    if (o.script) row('Script id', hex(o.script));
+    if (o.skel !== undefined) row('Skeleton', o.skel);
+    if (o.bank) row('Model', o.bank);
+    if (o.room !== undefined) row('Room', o.room === 255 ? 'none' : o.room);
+    row('Position', o.pos.join(', '));
+    const m = o.bank && o.shown ? data.msrc.mesh(o.bank) : null;
+    if (m) row('Faces', m.f.length);
+    if (o.target > 0 && RugDisc.LEVELS[o.target]) { row('Leads to', esc(RugDisc.LEVELS[o.target])); if (disc) buttons += ` <button data-a="go">Open that level</button>`; }
+    if (o.cut) row('Note', 'listed in the level file, never shown by the game');
+    else if (o.shown === false) row('Note', o.bank || o.skel !== undefined ? "its model is not in this level's files" : 'has no model (a trigger or a helper)');
+    if (disc && data.bundle && o.shown && o.kind === undefined) buttons += ' <button data-a="model">Show the model</button>';
+    if (o.view) { marker = new THREE.BoxHelper(o.view, 0xffb648); marker.material.depthTest = false; marker.material.transparent = true; scene.add(marker); }
+  } else {
+    const r = data.level.rooms[roomSel];
+    title = 'Room ' + roomSel;
+    row('Faces', r.f.length); row('Vertices', r.v.length / 3); row('Centre', r.o.join(', '));
+    row('Objects', data.objects.filter(o => o.room === roomSel).length);
+    const m = roomMeshes[roomSel];
+    if (m) { marker = new THREE.Box3Helper(m.geometry.boundingBox, 0xffb648); world.add(marker); }
+  }
+  el.className = '';
+  el.innerHTML = `<b>${esc(title)}</b><table>${rows.join('')}</table><div class="row">${buttons}</div>`;
+  const act = { focus, go: () => openLevel(picked.target),
+    model: () => { const o = picked; setTab('models'); showModel({ kind: o.skel !== undefined ? 'skel' : 'bank', num: o.skel ?? o.bank }, data.db); } };
+  for (const b of el.querySelectorAll('button')) b.onclick = act[b.dataset.a];
+  applyLevelVis();
+}
+
+// ---------------------------------------------------------------- the model viewer
+let shown = null, scopeGame = false, tileList = [], thumbBusy = false;
+const thumbs = new Map(), wanted = new Set();   // finished pictures, tiles in view without one
+const TH = 88;
+let thumbR = null;
+const thumbScene = new THREE.Scene(), thumbWorld = new THREE.Group(), thumbCam = new THREE.PerspectiveCamera(30, 1, 1, 400000);
+thumbWorld.rotation.x = Math.PI; thumbScene.add(thumbWorld); thumbScene.background = new THREE.Color(0x2b2f38);
+const entryName = (e, old) => e.kind === 'skel' ? skelName(e.num, old) : 'Model ' + e.num;
+const modelOf = (b, e) => e.kind === 'skel' ? (c => c && c.has ? { ch: c, ...buildParts(b.msrc, c, 'free') } : null)(character(b.lv, e.num))
+  : (m => m && { group: new THREE.Group().add(m), parts: [], meshes: [m] })(buildMesh(b.msrc, e.num));
+const look = new THREE.Vector3(0.55, 0.35, -1).normalize();   // characters face this way
+function frameOn(cam, obj, pad) {
+  const box = new THREE.Box3().setFromObject(obj), c = box.getCenter(new THREE.Vector3()), r = Math.max(20, box.getSize(new THREE.Vector3()).length() / 2);
+  const d = r / Math.sin(cam.fov * Math.PI / 360) * pad;
+  cam.position.copy(c).addScaledVector(look, d); cam.lookAt(c);
+  return { c, d, box };
+}
+const watchTiles = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) wanted.add(e.target); else wanted.delete(e.target); drawThumbs(); }, { root: $('left'), rootMargin: '200px' });
+async function drawThumbs() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  try {
+    while (wanted.size && disc) {
+      const el = wanted.values().next().value, e = el.e, key = e.db + e.kind + e.num;
+      wanted.delete(el); watchTiles.unobserve(el);
+      let c = thumbs.get(key);
+      if (!c) {
+        c = document.createElement('canvas'); c.width = c.height = TH;
+        try {
+          const b = await bundle(e.db), m = modelOf(b, e);
+          if (m) {
+            if (!thumbR) { thumbR = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true }); thumbR.setSize(TH, TH); }
+            thumbWorld.clear(); thumbWorld.add(m.group); thumbWorld.updateMatrixWorld(true);
+            frameOn(thumbCam, m.group, 1);
+            thumbR.render(thumbScene, thumbCam);
+            c.getContext('2d').drawImage(thumbR.domElement, 0, 0, TH, TH);
+            thumbWorld.clear();
+          }
+        } catch (x) { console.warn(key, x); }
+        thumbs.set(key, c);
+        await new Promise(r => setTimeout(r));
+      }
+      el.prepend(c.parentNode ? cloneCanvas(c) : c);
+    }
+  } finally { thumbBusy = false; }
+}
+function cloneCanvas(c) { const d = document.createElement('canvas'); d.width = d.height = TH; d.getContext('2d').drawImage(c, 0, 0); return d; }
+async function listModels() {
+  if (tab !== 'models') return;
+  if (!disc || !data || !data.bundle) { $('mdInfo').textContent = 'Open your disc first.'; $('tiles').innerHTML = ''; return; }
+  let list;
+  if (scopeGame) {
+    if (!gameIdx) { const d = disc; const ix = await RugDisc.gameIndex(d, p => { $('mdInfo').textContent = `Reading every level… ${Math.round(p * 100)}%`; }); if (d !== disc) return; gameIdx = ix; }
+    const sort = m => [...m].map(([k, dbs]) => ({ k, num: +k.replace('x', ''), old: k[0] === 'x', dbs })).sort((a, b) => a.old - b.old || a.num - b.num);
+    list = [...sort(gameIdx.skels).map(x => ({ kind: 'skel', num: x.num, db: x.dbs[0], old: x.old })), ...sort(gameIdx.banks).map(x => ({ kind: 'bank', num: x.num, db: x.dbs[0], old: x.old }))];
+  } else {
+    const lv = data.bundle.lv, db = data.db;
+    list = [...lv.skels.keys()].filter(s => lv.skels.get(s).parts.some(p => lv.banks.has(p.bank))).map(num => ({ kind: 'skel', num, db, old: lv.old }))
+      .concat([...lv.banks.keys()].sort((a, b) => a - b).map(num => ({ kind: 'bank', num, db, old: lv.old })));
+  }
+  const q = $('mdFilter').value.trim().toLowerCase(), users = usersOf();
+  if (q) list = list.filter(e => entryName(e, e.old).toLowerCase().includes(q) || (e.kind === 'bank' && !e.old && (users.get(String(e.num)) || []).some(id => String(id) === q || hex(id) === q)));
+  watchTiles.disconnect(); wanted.clear();
+  $('mdInfo').textContent = `${list.filter(e => e.kind === 'skel').length} characters, ${list.filter(e => e.kind === 'bank').length} models` + (scopeGame ? ' in the whole game' : '');
+  const box = $('tiles');
+  box.innerHTML = '';
+  for (const e of list) {
+    const d = document.createElement('div');
+    d.className = 'tile'; d.e = e; d.title = entryName(e, e.old) + (scopeGame ? '\n' + RugDisc.LEVELS[e.db] : '');
+    d.innerHTML = `<span>${esc(e.kind === 'skel' ? entryName(e, e.old) : e.num)}</span>`;
+    d.onclick = () => showModel(e, e.db);
+    box.appendChild(d); watchTiles.observe(d);
+  }
+  markTile();
+}
+let userMap = null;
+function usersOf() {   // model number -> object numbers that use it (the game's object table)
+  if (userMap && userMap.d === disc) return userMap.m;
+  const m = new Map(), T = disc.template;
+  for (let id = 0; 56 * id + 56 <= T.n; id++) if (!(T.u32(56 * id) & 1)) { const k = String(T.u16(56 * id + 0x10)); if (!m.has(k)) m.set(k, []); m.get(k).push(id); }
+  userMap = { d: disc, m };
+  return m;
+}
+function markTile() { for (const d of $('tiles').children) d.classList.toggle('sel', !!shown && d.e.kind === shown.e.kind && d.e.num === shown.e.num && !!d.e.old === shown.b.lv.old); }
+let showSeq = 0;
+async function showModel(e, db) {
+  const seq = ++showSeq;
+  if (!e) { modelRoot.clear(); shown = null; anim = null; $('animBox').hidden = true; $('modelInfo').textContent = 'Pick a model on the left.'; return; }
+  const b = await bundle(db);
+  if (seq !== showSeq) return;
+  const m = modelOf(b, e);
+  modelRoot.clear(); anim = null;
+  if (!m) { shown = null; $('modelInfo').textContent = 'Nothing to draw.'; $('animBox').hidden = true; return; }
+  const same = shown && shown.e.kind === e.kind && shown.e.num === e.num;
+  shown = { e, db, b, ...m };
+  modelRoot.add(m.group);
+  const lv = b.lv, rows = [], row = (k, v) => rows.push(`<tr><td>${k}</td><td>${v}</td></tr>`);
+  const faces = m.ch ? m.ch.parts.reduce((a, p) => a + (p.mesh >= 0 ? b.msrc.mesh(p.mesh).f.length : 0), 0) : b.msrc.mesh(e.num).f.length;
+  modelRoot.updateMatrixWorld(true);
+  const f = frameOn(camera, m.group, 1.15), sz = f.box.getSize(new THREE.Vector3());
+  if (tab === 'models') { orbit.target.copy(f.c); grid.position.set(0, f.box.min.y, 0); } else views.models = null;
+  row(m.ch ? 'Skeleton' : 'Model', e.num);
+  row('Faces', faces); row('Size', [sz.x, sz.y, sz.z].map(Math.round).join(' × '));
+  if (m.ch) { row('Parts', m.ch.parts.length); if (m.ch.has < m.ch.parts.length) row('', (m.ch.parts.length - m.ch.has) + " parts have no model in this level"); }
+  else if (!lv.old) { const u = usersOf().get(String(e.num)) || []; if (u.length) row('Object numbers', u.slice(0, 12).join(', ') + (u.length > 12 ? '…' : '')); }
+  const here = lv.objects.filter(o => o.shown && (m.ch ? o.skel === e.num : o.bank === e.num));
+  row('In this level', here.length ? here.length + (here.length === 1 ? ' time' : ' times') : 'in its files, not placed');
+  const key = (lv.old ? 'x' : '') + e.num, dbs = gameIdx ? (m.ch ? gameIdx.skels : gameIdx.banks).get(key) || [db] : null;
+  $('modelInfo').className = '';
+  $('modelInfo').innerHTML = `<b>${esc(entryName(e, lv.old))}</b><table>${rows.join('')}</table>` +
+    `<div class="row"><label style="min-width:0">From</label>` + (dbs ? `<select id="mdDb" style="width:190px">${dbs.map(d => `<option value="${d}"${d === db ? ' selected' : ''}>${esc(RugDisc.LEVELS[d])}</option>`).join('')}</select>` : esc(lv.name)) + `</div><div class="row">` +
+    (here.length ? '<button id="mdGo">Find it in the level</button>' : '') + (dbs ? '' : '<button id="mdAll">Which levels have it?</button>') + '</div>';
+  if ($('mdDb')) $('mdDb').onchange = () => showModel(e, +$('mdDb').value);
+  if ($('mdAll')) $('mdAll').onclick = async () => { $('mdAll').textContent = 'Looking…'; gameIdx ||= await RugDisc.gameIndex(disc); showModel(e, db); };
+  if ($('mdGo')) $('mdGo').onclick = async () => {
+    if (data.db !== db || !data.bundle) await openLevel(db);
+    const o = data.objects.filter(o => o.shown && (m.ch ? o.skel === e.num : o.bank === e.num)), i = o.indexOf(picked);
+    setTab('level');
+    if (o.length) { const n = o[(i + 1) % o.length]; reveal(n); select({ obj: n }); focus(); }
+  };
+  markTile();
+  const list = m.ch ? RugDisc.animsFor(lv, e.num) : [];
+  $('animBox').hidden = !list.length;
+  if (list.length) {
+    const n = list.filter(a => a.own).length, how = a => a.mode === 'pingpong' ? ' · back and forth' : a.mode === 'once' ? ' · stops at the end' : a.ends ? '' : ' · loops';
+    $('animHint').textContent = (n ? "Action numbers are the game's." : 'The game has no actions for this character in this level.') + (n < list.length ? ' The dimmed ones belong to others with the same bones, or are started some other way.' : '');
+    $('anims').innerHTML = list.map((a, i) => `<div class="item${a.own ? '' : ' other'}" data-i="${i}">${animName(a)} <span class="dim">${a.count} frame${a.count > 1 ? 's' : ''} · ${(a.ticks / TICKS).toFixed(2)} s${a.own ? how(a) : ''}</span></div>`).join('');
+    shown.anims = list;
+    playAnim(Math.max(0, same && lastSlot >= 0 ? list.findIndex(a => a.slot === lastSlot) : 0));
+  }
+}
+$('mdLevel').onclick = () => { scopeGame = false; $('mdLevel').classList.add('on'); $('mdGame').classList.remove('on'); listModels(); };
+$('mdGame').onclick = () => { scopeGame = true; $('mdGame').classList.add('on'); $('mdLevel').classList.remove('on'); listModels(); };
+$('mdFilter').oninput = () => listModels();
+
+// ---- animations
+let anim = null, animT = 0, animOn = true, animSpeed = 1, lastSlot = -1;
+const animName = a => a.own ? 'Action' + (a.actions.length > 1 ? 's ' : ' ') + a.actions.slice(0, 3).join(', ') + (a.actions.length > 3 ? '…' : '') : 'Animation #' + a.slot;
+function playAnim(i) {
+  if (!shown || !shown.anims || !shown.anims[i]) return;
+  anim = shown.anims[i]; animT = 0; lastSlot = anim.slot;
+  for (const d of $('anims').children) d.classList.toggle('sel', +d.dataset.i === i);
+  $('anFrame').max = anim.count - 1;
+  drawAnim();
+}
+function drawAnim() {
+  const P = RugDisc.poseAt(anim, animT), S = shown.ch.bones, M = anim.main, n = anim.count;
+  for (const b in P.q) { const o = shown.parts[S[b]]; if (o) o.quaternion.copy(gameToLocal(P.q[b])); }
+  shown.group.position.y = P.y;
+  let k = 0;
+  while (k < n - 1 && M.at[k + 1] <= animT) k++;
+  $('anFrame').value = k; $('anFrameN').textContent = `${k + 1} / ${n}`;
+}
+function stepAnim(dt) {   // an action that plays once: hold the end for a moment, then again
+  animT += dt * TICKS * animSpeed;
+  const round = anim.mode === 'once' ? anim.ticks + 0.6 * TICKS : anim.ticks;
+  if (animT >= round) animT = anim.layers.every(l => l.ticks === anim.ticks) || anim.mode === 'once' ? animT % round : animT;
+  drawAnim();
+}
+const setAnimOn = v => { animOn = v; $('anPlay').textContent = v ? '❚❚ Pause' : '▶ Play'; };
+$('anims').onclick = e => { const d = e.target.closest('.item'); if (d) playAnim(+d.dataset.i); };
+$('anPlay').onclick = () => setAnimOn(!animOn);
+$('anSpeed').onchange = () => { animSpeed = +$('anSpeed').value; };
+$('anFrame').oninput = () => { if (!anim) return; setAnimOn(false); animT = anim.main.at[+$('anFrame').value]; drawAnim(); };
+
+// ---------------------------------------------------------------- tabs
+let tab = 'level';
+const views = {};   // the camera of the level / pose tabs and of the model tab
+function setTab(t) {
+  if (t !== tab) {
+    const slot = x => x === 'models' ? 'models' : 'level';
+    if (slot(t) !== slot(tab)) {
+      views[slot(tab)] = [camera.position.clone(), orbit.target.clone(), grid.position.clone()];
+      const v = views[slot(t)];
+      tab = t;
+      if (v) { camera.position.copy(v[0]); orbit.target.copy(v[1]); grid.position.copy(v[2]); }
+      else if (shown && t === 'models') { const f = frameOn(camera, shown.group, 1.15); orbit.target.copy(f.c); grid.position.set(0, f.box.min.y, 0); }
+    }
+    tab = t;
+  }
+  document.body.dataset.tab = t;
+  for (const b of document.querySelectorAll('[data-go]')) b.classList.toggle('on', b.dataset.go === t);
+  modelRoot.visible = t === 'models';
+  for (const a of actors) a.group.visible = t === 'pose';
+  if (marker) marker.visible = t === 'level';
+  if (t === 'pose') attachGizmo(); else { tc.detach(); if (playing) togglePlay(); }
+  grid.visible = t === 'models' || !data;
+  applyLevelVis(); offerRestore();
+  if (t === 'models') { listModels(); if (!shown && data && data.bundle) { const c = data.characters[0]; if (c) showModel({ kind: 'skel', num: c.skeleton }, data.db); } }
+  if (t === 'pose') drawBar();
+}
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => setTab(b.dataset.go);
 
 // ---------------------------------------------------------------- picking
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
 let downAt = null;
-renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
-renderer.domElement.addEventListener('pointerup', e => {
-  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || tc.dragging || e.button !== 0) return;
+function aim(e) {
   const r = renderer.domElement.getBoundingClientRect();
   mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
   ray.setFromCamera(mouse, camera);
-  if (e.shiftKey && sel && levelMeshes.length) {   // put the selected actor on the clicked spot
-    const h = ray.intersectObjects(levelMeshes.filter(m => m.parent.visible), false)[0];
+}
+const seen = o => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+function hitLevel(all) {   // the first thing under the ray that is drawn (not cut away)
+  const list = [G.rooms, G.props].concat(all ? [G.chars, G.pick, G.unused] : []).filter(g => g.visible);
+  return ray.intersectObjects(list, true).find(h => seen(h.object) && world.worldToLocal(h.point.clone()).y >= cutY - 1);
+}
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; if (document.activeElement) document.activeElement.blur(); });
+renderer.domElement.addEventListener('dblclick', e => {
+  if (tab === 'models' || !data) return;
+  aim(e);
+  const h = hitLevel(true);
+  if (h) orbit.target.copy(h.point);
+});
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || tc.dragging || e.button !== 0 || !data || tab === 'models') return;
+  aim(e);
+  if (tab === 'level') {
+    const h = hitLevel(true);
+    if (!h) { select(null); return; }
+    let o = h.object;
+    while (o && !o.userData.obj && o.userData.room === undefined) o = o.parent;
+    if (o) select(o.userData.obj ? { obj: o.userData.obj } : { room: o.userData.room });
+    return;
+  }
+  if (e.shiftKey && sel) {   // put the selected actor on the clicked spot
+    const h = hitLevel(false);
     if (h) {
       pushUndo();
-      const p = world.worldToLocal(h.point.clone());
-      sel.pos = [Math.round(p.x), Math.round(p.y), Math.round(p.z)];
+      sel.pos = standOn(charOf(sel), h.point);
       placeGroup(sel);
       if (autoKey) setKey(sel); else for (const k of sel.keys) k.pos = sel.pos.slice();
       refreshActorPanel(); refreshActors(); drawBar(); saveLocal();
@@ -726,35 +1832,54 @@ renderer.domElement.addEventListener('pointerup', e => {
   while (slot > 0 && charOf(actor).bones.indexOf(slot) < 0) slot = actor.parts.indexOf(actor.parts[slot].parent);   // fixed part: its parent
   if (actor !== sel) selectActor(actor, tc.mode === 'rotate' ? slot : -1); else selectSlot(slot);
 });
+// a spot on the floor -> the character's position: its hip, which the skeleton file puts this far above the feet
+function standOn(ch, point) {
+  const p = world.worldToLocal(point.clone());
+  return [Math.round(p.x), Math.round(p.y + ch.parts[0].off[1]), Math.round(p.z)];
+}
 
 // ---------------------------------------------------------------- files
-function loadChars(json) {
+function loadChars(json) {   // a posekit.py export: one level as it was in a save state
   if (json.posekit !== 1) throw new Error('not a posekit character export');
-  for (const a of actors) world.remove(a.group);
-  actors = []; sel = null; selSlot = -1;
-  texCache.clear(); materials.clear(); geoCache.clear();
-  data = json;
-  const bin = atob(json.vram);
-  vram = new Uint16Array(bin.length / 2);
+  const bin = atob(json.vram), vram = new Uint16Array(bin.length / 2);
   for (let i = 0; i < vram.length; i++) vram[i] = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8;
-  $('addChar').innerHTML = data.characters.map((c, i) => `<option value="${i}">${c.name}</option>`).join('');
-  $('fileInfo').textContent = `Level db ${data.db}: ${data.characters.length} characters.`;
+  const src = new Source(vram, i => json.meshes[i]);
+  setData({ db: json.db, name: 'Export of level ' + json.db, src, msrc: src, level: json.level, characters: json.characters, poses: json.poses || [], pickups: [], path: [],
+    objects: (json.props || []).map(p => ({ id: p.model, room: p.room, pos: p.pos, m: p.m.map(v => v / 4096), bank: p.mesh, shown: true, name: 'Object ' + p.model })) });
+  setTab('pose');
+}
+function setData(d) {   // show a level, from the disc or from an export
+  if (playing) togglePlay();
+  for (const a of actors) world.remove(a.group);
+  tc.detach();
+  actors = []; sel = null; selSlot = -1; undoStack = []; redoStack = [];
+  if (fileHandle) { fileHandle = null; $('live').checked = false; }   // the open project belongs to the level it was made in
+  const old = data;
+  data = d;
+  if (old && !old.bundle) old.src.dispose();
+  $('addChar').innerHTML = d.characters.map((c, i) => `<option value="${i}">${esc(c.name)}</option>`).join('');
+  $('fileInfo').textContent = `${d.name}: ${d.characters.length} characters.`;
   $('drop').style.display = 'none';
   buildLevel();
-  if (levelBox) $('lvAerial').click();
-  const pending = localProject();
-  if (pending && pending.db === data.db && confirm('Restore the last session\'s scene (' + pending.actors.length + ' actors)?')) openProject(pending);
-  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); drawBar();
+  if (tab === 'models') { views.level = null; const keepCam = [camera.position.clone(), orbit.target.clone(), grid.position.clone()]; $('lvAerial').click(); views.level = [camera.position.clone(), orbit.target.clone(), grid.position.clone()]; camera.position.copy(keepCam[0]); orbit.target.copy(keepCam[1]); grid.position.copy(keepCam[2]); }
+  else $('lvAerial').click();
+  $('status').textContent = '';
+  refreshActors(); refreshActorPanel(); refreshBones(); refreshBonePanel(true); refreshLibrary(); refreshLevelAnims(); drawBar();
+  setTab(tab);
+}
+function offerRestore() {   // the scene last worked on in this level
+  const p = data && !actors.length ? localProject() : null, n = p && p.db === data.db ? p.actors.length : 0;
+  $('bRestore').hidden = !n; $('bRestore').textContent = `Restore last scene (${n} actor${n === 1 ? '' : 's'})`;
+  $('bRestore').onclick = () => { openProject(p); offerRestore(); };
 }
 function addActor(ci) {
   pushUndo();
   const a = makeActor(ci);
-  if (levelMeshes.length && levelGroup.visible && !(data.characters[ci].room < 255)) {   // parked off the map: put it where the view looks
+  if (levelBox && !(data.characters[ci].room < 255)) {   // parked off the map: put it where the view looks
     ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-    const h = ray.intersectObjects(levelMeshes.filter(m => m.parent.visible), false)[0];
+    const h = hitLevel(false);
     if (h) {
-      const p = world.worldToLocal(h.point.clone());
-      a.pos = [Math.round(p.x), Math.round(p.y), Math.round(p.z)];
+      a.pos = standOn(charOf(a), h.point);
       for (const k of a.keys) k.pos = a.pos.slice();
       placeGroup(a);
     }
@@ -763,7 +1888,7 @@ function addActor(ci) {
   actors.push(a);
   selectActor(a);
   focus();
-  saveLocal();
+  saveLocal(); offerRestore();
 }
 function removeActor() {
   if (!sel || !confirm('Remove ' + sel.name + ' and its keys?')) return;
@@ -800,8 +1925,12 @@ function projectJSON() {
   };
 }
 const round6 = v => Math.round(v * 1e6) / 1e6;
-function openProject(p) {
-  if (!data) { alert('Load the character export first.'); return; }
+async function openProject(p) {
+  const h = fileHandle, live = $('live').checked;
+  if (disc && (!data || data.db !== p.db) && disc.levels().includes(p.db)) await openLevel(p.db);   // a project belongs to one level
+  fileHandle = h; $('live').checked = live && !!h;
+  if (!data) { alert('Open your disc first.'); return; }
+  setTab('pose');
   for (const a of actors) world.remove(a.group);
   actors = []; sel = null; tc.detach();
   length = p.length || 4; mode = p.playback || 'loop';
@@ -809,14 +1938,14 @@ function openProject(p) {
   for (const pa of p.actors) {
     let ci = data.characters.findIndex(c => c.id === pa.id && c.skeleton === pa.skeleton);
     if (ci < 0) ci = data.characters.findIndex(c => c.skeleton === pa.skeleton);
-    if (ci < 0) { alert('No character with skeleton ' + pa.skeleton + ' (' + pa.character + ') in this export: skipped.'); continue; }
+    if (ci < 0) { alert('No character with skeleton ' + pa.skeleton + ' (' + pa.character + ') in this level: skipped.'); continue; }
     const keys = pa.keys.map(k => ({ t: k.t, ease: k.ease || 'smooth', pos: k.pos, yaw: k.yaw || 0, q: k.local }));
     const a = makeActor(ci, { uid: pa.uid, char: ci, name: pa.name, pos: keys[0].pos.slice(), yaw: keys[0].yaw, keys });
     actors.push(a);
   }
   time = 0; undoStack = []; redoStack = [];
   if (actors.length) selectActor(actors[0]);
-  applyTime(); refreshActors(); focus();
+  applyTime(); refreshActors(); focus(); offerRestore();
 }
 function download(name, text) {
   const u = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -830,7 +1959,7 @@ async function writeHandle() {
   const w = await fileHandle.createWritable();
   await w.write(projText());
   await w.close();
-  $('fileInfo').textContent = `Level db ${data.db}: ${data.characters.length} characters. Saved to ${fileHandle.name} at ${new Date().toLocaleTimeString()}.`;
+  $('fileInfo').textContent = `${data.name}. Saved to ${fileHandle.name} at ${new Date().toLocaleTimeString()}.`;
 }
 async function saveProject(as) {
   if (!data) return;
@@ -857,8 +1986,8 @@ async function liveWrite() {   // Live: every change goes to the file (one write
   if (livePending) { livePending = false; liveWrite(); }
 }
 $('live').onchange = () => { if ($('live').checked && !fileHandle) saveProject(true).then(() => { if (!fileHandle) $('live').checked = false; }); };
-function saveLocal() { if (data) { try { localStorage.setItem('posekit.last', JSON.stringify(projectJSON())); } catch (e) { /* full */ } liveWrite(); } }
-function localProject() { try { return JSON.parse(localStorage.getItem('posekit.last')); } catch (e) { return null; } }
+function saveLocal() { if (data) { try { localStorage.setItem('posekit.last.' + data.db, JSON.stringify(projectJSON())); } catch (e) { /* full */ } liveWrite(); } }
+function localProject() { try { return JSON.parse(localStorage.getItem('posekit.last.' + data.db) || localStorage.getItem('posekit.last')); } catch (e) { return null; } }
 function readFile(f, fn) { const r = new FileReader(); r.onload = () => { try { fn(JSON.parse(r.result)); } catch (e) { alert(f.name + ': ' + e.message); } }; r.readAsText(f); }
 $('bLoadChars').onclick = () => $('fChars').click();
 $('fChars').onchange = e => { const f = e.target.files[0]; if (f) readFile(f, loadChars); e.target.value = ''; };
@@ -877,9 +2006,15 @@ $('bSaveAs').onclick = () => saveProject(true);
 view.addEventListener('dragover', e => e.preventDefault());
 view.addEventListener('drop', e => {
   e.preventDefault();
-  const f = e.dataTransfer.files[0];
+  const f = e.dataTransfer.files[0], it = e.dataTransfer.items[0];
+  if (f && !/\.json$/i.test(f.name)) {   // a disc image
+    const h = it && it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
+    h.then(h => openDisc(f, f.name, h && h.kind === 'file' ? h : null));
+    return;
+  }
   if (f) readFile(f, j => j.posekit === 1 ? loadChars(j) : j.posekit_project ? (projName = f.name, openProject(j)) : alert('Unknown file'));
 });
+
 
 // ---------------------------------------------------------------- buttons
 $('bAdd').onclick = () => data && addActor(+$('addChar').value);
@@ -896,13 +2031,22 @@ $('mLocal').onclick = () => { $('mLocal').classList.toggle('on'); if (tc.mode ==
 $('mShade').onclick = () => {
   shading = !shading; $('mShade').classList.toggle('on', shading);
   sun.intensity = shading ? 2.2 : 0; scene.children.find(o => o.isAmbientLight).intensity = shading ? 0.9 : 1;
-  for (const a of actors) for (const m of a.meshes) m.material = m.material.map(x => {
-    const tex = x.map; const key = [...materials.entries()].find(([, v]) => v === x)[0].slice(0, -1);
-    return material(key, tex);
-  });
+  for (const a of actors) for (const m of a.meshes) m.userData.remat();
+  if (shown) for (const m of shown.meshes) m.userData.remat();
 };
 function focus() {
-  if (!sel) return;
+  if (tab === 'models') { if (shown) { const f = frameOn(camera, shown.group, 1.15); orbit.target.copy(f.c); } return; }
+  let what = sel && sel.group;
+  if (tab === 'level') {
+    what = picked && picked.view || roomSel >= 0 && roomMeshes[roomSel];
+    if (!what) { if (!picked) $('lvAerial').click(); return; }
+    const box = new THREE.Box3().setFromObject(what), c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length();
+    const dir = camera.position.clone().sub(orbit.target).normalize();
+    if (dir.y > 0.75 || dir.y < 0.1) { dir.y = 0; if (dir.lengthSq() < 1e-4) dir.set(0.35, 0, 0.8); dir.normalize(); dir.y = 0.5; dir.normalize(); }
+    orbit.target.copy(c); camera.position.copy(c).addScaledVector(dir, Math.max(1500, r * (picked ? 2.2 : 0.9)));
+    return;
+  }
+  if (!what) return;
   const box = new THREE.Box3().setFromObject(sel.group), c = box.getCenter(new THREE.Vector3());
   const r = Math.max(400, box.getSize(new THREE.Vector3()).length());
   const dir = camera.position.clone().sub(orbit.target).normalize();
@@ -931,7 +2075,7 @@ function togglePlay() {
 $('tKey').onclick = () => { if (sel) { pushUndo(); setKey(sel); drawBar(); refreshActors(); saveLocal(); } };
 $('tDelKey').onclick = deleteKey;
 function deleteKey() {
-  if (!sel) return;
+  if (!sel || tab !== 'pose') return;
   const i = selKey >= 0 ? selKey : keyAt(sel, time);
   if (i < 0) return;
   if (sel.keys.length === 1) { alert('An actor needs at least one key.'); return; }
@@ -950,8 +2094,17 @@ function stepKey(dir) {
   if (i < 0) i = dir > 0 ? 0 : K.length - 1;
   selKey = i; time = K[i].t; $('tEase').value = K[i].ease; applyTime();
 }
+const held = new Set();   // fly keys
+addEventListener('keyup', e => held.delete(e.code));
+addEventListener('blur', () => held.clear());
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.target.tagName === 'SELECT') return;
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code)) { held.add(e.code); return; }
+  if (!e.ctrlKey && !e.metaKey && '123'.includes(e.key)) { setTab(['level', 'models', 'pose'][e.key - 1]); return; }
+  if (e.key === 'f') { focus(); return; }
+  if (tab === 'models' && e.key === ' ') { e.preventDefault(); setAnimOn(!animOn); return; }
+  if (tab === 'level' && e.key === 'Escape') { select(null); return; }
+  if (tab !== 'pose') return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
   else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Z')) { e.preventDefault(); redo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveProject(false); }
@@ -963,11 +2116,11 @@ addEventListener('keydown', e => {
   else if (e.key === 'r') setMode('rotate');
   else if (e.key === 'g') setMode('translate');
   else if (e.key === 'l') $('mLocal').click();
-  else if (e.key === 'f') focus();
 });
 
 // ---------------------------------------------------------------- loop
-let last = performance.now();
+let last = performance.now(), shiftKey = false;
+for (const t of ['keydown', 'keyup']) addEventListener(t, e => { shiftKey = e.shiftKey; });
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (playing && actors.length) {
@@ -979,14 +2132,28 @@ function frame(now) {
     if (h) h.style.left = (time / length * $('bar').clientWidth) + 'px';
     $('tTime').value = round3(time);
   }
+  if (tab === 'models' && anim && animOn) stepAnim(dt);
+  if (held.size) {   // fly: the view and the point it turns around move together
+    const f = camera.getWorldDirection(new THREE.Vector3()), r = new THREE.Vector3().crossVectors(f, camera.up).normalize(), v = new THREE.Vector3(), on = k => held.has(k) ? 1 : 0;
+    v.addScaledVector(f, on('KeyW') - on('KeyS')).addScaledVector(r, on('KeyD') - on('KeyA')); v.y += on('KeyE') - on('KeyQ');
+    v.multiplyScalar(dt * (shiftKey ? 4 : 1) * Math.min(20000, Math.max(tab === 'models' ? 500 : 4000, camera.position.distanceTo(orbit.target))));
+    camera.position.add(v); orbit.target.add(v);
+  }
   orbit.update();
   renderer.render(scene, camera);
-  if (sel) $('status').textContent = `${sel.name}  at ${sel.pos.join(', ')}  yaw ${round3(sel.yaw)}   t ${round3(time)} s` +
+  if (tab === 'level' && data) $('status').textContent = `${data.name} · camera ${Math.round(camera.position.x)}, ${Math.round(-camera.position.y)}, ${Math.round(-camera.position.z)}` + (picked ? ' · ' + label(picked) : roomSel >= 0 ? ' · ' + roomName(roomSel) : '');
+  else if (tab === 'models') $('status').textContent = shown ? entryName(shown.e, shown.b.lv.old) + ' · ' + shown.b.lv.name : '';
+  else if (tab === 'pose' && !sel) $('status').textContent = data ? data.name : '';
+  else if (sel) $('status').textContent = `${sel.name}  at ${sel.pos.join(', ')}  yaw ${round3(sel.yaw)}   t ${round3(time)} s` +
     (selSlot >= 0 ? `   bone ${charOf(sel).bones.indexOf(selSlot)} ${boneName(charOf(sel), charOf(sel).bones.indexOf(selSlot))}` : '');
   requestAnimationFrame(frame);
 }
 resize();
+setTab('level');
+grid.visible = true;
 requestAnimationFrame(frame);
+reopen();
+window.pk = { openDisc, openLevel, setTab, showModel, select, focus, THREE, camera, orbit, get data() { return data; }, get shown() { return shown; }, get actors() { return actors; } };   // for tests, from the console
 </script>
 </body>
 </html>

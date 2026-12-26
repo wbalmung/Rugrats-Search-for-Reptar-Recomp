@@ -312,6 +312,17 @@ last cell, 4 = no ceiling), room.
 
 **`LP`:** `u32` count, then 96 bytes per object: type, id, position, rotation. Tommy is type 1, id 11.
 
+**Animations** (`ANM`, `FRM`, `ROT`; read by `tools/posekit.html`):
+
+- `ANM`: 1280 slots x {`u16` first frame (0xFFFF = none), `u16` frames}.
+- `FRM`: {`u16` event, `u16` time, `u16` first ROT entry, `u16` entries}. The time is how long the blend *into* that frame takes, in
+  1/60 s; the loader multiplies it by 5 and the game counts at 300 per second.
+- `ROT`: 8 bytes, a bone number and a rotation (4096 = 1), or a movement of the whole body (first word, bit 29).
+- An action number picks a row of **four slots that play together**: legs, right arm, left arm, body and head. -1 = that part is
+  left alone. The tables are in the exe, per skeleton; a table of flags per action comes right before Tommy's (1 = ends, 2 = loop,
+  4 = back and forth, 8 = stop on the last frame, 0x20 = the movement entries move the character).
+- A character's position is its first joint (the hip). The game does not add the root offset stored in the skeleton.
+
 The older format on the disc for Ice Cream Mountain is described at the top of `runtime/icecream.c`.
 
 ## Cut levels
